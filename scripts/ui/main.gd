@@ -14,6 +14,7 @@ const Game = preload("res://scripts/core/game.gd")
 const Board = preload("res://scripts/ui/board.gd")
 const CardView = preload("res://scripts/ui/card_view.gd")
 const CardBacks = preload("res://scripts/ui/card_backs.gd")
+const HeroSkins = preload("res://scripts/ui/hero_skins.gd")
 const KeyNavScript = preload("res://scripts/ui/key_nav.gd")
 const GamepadScript = preload("res://scripts/ui/gamepad.gd")
 const CardDB = preload("res://scripts/core/card_db.gd")
@@ -29,6 +30,7 @@ const FileDialogs = preload("res://scripts/ui/file_dialogs.gd")
 const Updater = preload("res://scripts/net/updater.gd")
 const AILevels = preload("res://scripts/ai/ai_levels.gd")
 const Backdrop = preload("res://scripts/ui/backdrop.gd")
+const Winter = preload("res://scripts/ui/winter.gd")
 const TrainRun = preload("res://scripts/train/train_run.gd")
 const RunScreen = preload("res://scripts/ui/run_screen.gd")
 const DailyBoard = preload("res://scripts/net/daily_board.gd")
@@ -45,6 +47,7 @@ const HeroSelect = preload("res://scripts/ui/main/hero_select.gd")
 const TrainMenu = preload("res://scripts/ui/main/train_menu.gd")
 const Lobby = preload("res://scripts/ui/main/lobby.gd")
 const Watch = preload("res://scripts/ui/main/watch.gd")
+const FriendCast = preload("res://scripts/ui/main/friend_cast.gd")
 const Ranked = preload("res://scripts/ui/main/ranked.gd")
 const SandboxStart = preload("res://scripts/ui/main/sandbox_start.gd")
 const Social = preload("res://scripts/net/social.gd")
@@ -58,7 +61,7 @@ const BACK_TEXTS := ["Назад", "Закрыть", "Готово", "Позже
 const GAME_VERSION := "альфа 0.3.3"
 ## Build number of this version: the updater offers builds with a bigger one.
 ## Raise it with GAME_VERSION, then tools/publish.ps1 hands the new version out.
-const GAME_BUILD := 64
+const GAME_BUILD := 68
 const DISCORD_LINK := "https://discord.gg/hDNwrYtvy"
 const TIMER_STEPS := [30, 45, 60, 90, 120, 180, 300]   # seconds per turn the room creator can pick
 ## Interface scale steps in the settings: windows and texts grow, the table shrinks back to fit the screen.
@@ -181,6 +184,7 @@ var hero_select := HeroSelect.new(self)
 var train_menu := TrainMenu.new(self)
 var lobby := Lobby.new(self)
 var watch := Watch.new(self)
+var friend_cast := FriendCast.new(self)     # our match for friends who watch it (the eye on our row)
 var ranked := Ranked.new(self)
 var sandbox_start := SandboxStart.new(self)
 
@@ -231,6 +235,7 @@ func _ready() -> void:
 	if not Board.SPEEDS.has(Board.turn_speed):
 		Board.turn_speed = 1.0
 	CardView.foil_on = bool(_load_setting("ui", "foil", true))
+	Winter.on = bool(_load_setting("ui", "winter", Winter.season()))
 	CardBacks.pick(str(_load_setting("ui", "card_back", CardBacks.CLASSIC)))
 	ui_zoom = float(_load_setting("ui", "zoom", 1.0))
 	WoodUI.font_scale = float(_load_setting("ui", "font", 1.0))
@@ -270,6 +275,7 @@ func _ready() -> void:
 	backdrop = Backdrop.new()
 	backdrop.pinned = str(_load_setting("ui", "background", ""))
 	bg_layer.add_child(backdrop)
+	bg_layer.add_child(Winter.snowfall())
 	stage = Control.new()
 	stage.size = Vector2(1920, 1080)
 	stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -503,6 +509,7 @@ func show_title() -> void:
 	mat.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	mat.add_theme_stylebox_override("panel", WoodUI.window(30, 28))
 	column.add_child(mat)
+	Winter.cap(mat, 3)
 	var buttons := VBoxContainer.new()
 	buttons.add_theme_constant_override("separation", 14)
 	mat.add_child(buttons)
@@ -714,6 +721,7 @@ func _mode_tile(text: String, color: Color, cards: Array, on_press: Callable) ->
 	line.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	v.add_child(line)
 	b.set_meta("game", text)
+	Winter.cap(b, seed)
 	return b
 
 
@@ -798,6 +806,12 @@ func show_settings() -> void:
 	var bg := WoodUI.button(_background_text(), UI.PURPLE, 24, bsize)
 	bg.pressed.connect(func(): _pick_background(func(): bg.text = _background_text()))
 	left.add_child(bg)
+	var winter := WoodUI.button(_winter_text(), UI.PURPLE, 24, bsize)
+	winter.pressed.connect(func():
+		Winter.set_on(not Winter.on, get_tree())
+		_save_setting("ui", "winter", Winter.on)
+		winter.text = _winter_text())
+	left.add_child(winter)
 	var backs := WoodUI.button("Рубашка карт", UI.PURPLE, 24, bsize)
 	backs.pressed.connect(_pick_card_back)
 	left.add_child(backs)
@@ -1094,6 +1108,10 @@ func _font_text() -> String:
 	return "Шрифт: %d%%" % roundi(WoodUI.font_scale * 100.0)
 
 
+func _winter_text() -> String:
+	return "Новый год: " + ("вкл" if Winter.on else "выкл")
+
+
 func _foil_text() -> String:
 	return "Блеск карт: " + ("вкл" if CardView.foil_on else "выкл")
 
@@ -1363,6 +1381,7 @@ func start_ai_game(heroes: Array = []) -> void:
 	game.journal = []
 	_new_board()
 	board.enable_ai(agent, 1, 0)
+	_own_seat(0)
 	board.set_hands_hidden(true)
 	var fname: String = game.players[first].name
 	var first_text := "Первым ходишь ты (%s)!" % fname if first == 0 else "Первым ходит ИИ (%s)!" % fname
@@ -1729,9 +1748,9 @@ func _on_game_over(winner: int, note := "") -> void:
 		pair.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		pic_box.add_child(pair)
 		for s2 in [winner, winner + 2]:
-			pair.add_child(_hero_card_rect(game.players[s2].hero_card, Vector2(180, 245) if phone_layout else Vector2(300, 400)))
+			pair.add_child(_hero_card_rect(game.players[s2].hero_card, Vector2(180, 245) if phone_layout else Vector2(300, 400), _seat_nick(s2)))
 	else:
-		var portrait := _hero_card_rect(ps.hero_card, Vector2(260, 330) if phone_layout else Vector2(380, 450))
+		var portrait := _hero_card_rect(ps.hero_card, Vector2(260, 330) if phone_layout else Vector2(380, 450), _seat_nick(winner))
 		portrait.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		pic_box.add_child(portrait)
 	if phone_layout:
@@ -1879,6 +1898,7 @@ func _on_game_over(winner: int, note := "") -> void:
 
 func _end_game() -> void:
 	watch.on_end_game()
+	friend_cast.stop()
 	_keep_replay()
 	_stop_rejoin()
 	_close_link_overlay()
@@ -2621,15 +2641,29 @@ func _pop_in(node: Control) -> void:
 
 ## Picture of a hero card (it carries the hero's ability text).
 ## A hero card picture; up to 160 wide it is the small copy (sharp enough at that size on 4K).
-func _hero_card_rect(card: String, sz: Vector2) -> TextureRect:
+## `nick`: the account that plays it, its own picture of the card if it has one (HeroSkins).
+func _hero_card_rect(card: String, sz: Vector2, nick := "") -> TextureRect:
 	var r := TextureRect.new()
-	r.texture = load(CardDB.hero_thumb(card) if sz.x <= 160.0 else CardDB.hero_image(card))
+	if card == CardDB.NO_HERO:
+		nick = ""
+	r.texture = load(HeroSkins.thumb(nick, card) if sz.x <= 160.0 else HeroSkins.image(nick, card))
 	r.material = CardView.SHARP
 	r.custom_minimum_size = sz
 	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return r
+
+
+## The account that plays a seat of the table ("" for the AI, a guest, a hot-seat game).
+func _seat_nick(seat: int) -> String:
+	return String(board.seat_nicks.get(seat, "")) if board != null else ""
+
+
+## A game against the AI: the player's seat shows the account's own hero card pictures.
+func _own_seat(seat: int) -> void:
+	if account.logged_in():
+		board.set_seat_nick(seat, account.nick)
 
 
 ## Full-screen curtain: hides the table until the right player clicks.
@@ -2687,7 +2721,7 @@ func _curtain(p: int, title: String, text: String, button_text: String, coin := 
 		coin_node.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(coin_node)
 		coin_node.set_meta("face", face)
-	var portrait := _hero_card_rect(ps.hero_card, Vector2(220, 300) if phone_layout else Vector2(300, 360))
+	var portrait := _hero_card_rect(ps.hero_card, Vector2(220, 300) if phone_layout else Vector2(300, 360), _seat_nick(p))
 	row.add_child(portrait)
 	if phone_layout:
 		v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -2876,8 +2910,9 @@ func social_status() -> Array:
 	if board != null:
 		if net.mode == "relay" and net.room_code != "" and _replay == null:
 			# The room and its seat token: the server names the player of the seat in its log.
-			return ["game", net.room_code, "friends", net.seat_token(), inv]
-		return ["watch" if net.mode == "watch" or _replay != null else ("game" if _mode != "run" else "train"), "", "friends", "", inv]
+			return ["game", net.room_code, "friends", net.seat_token(), inv, "", online_duel()]
+		return ["watch" if net.mode == "watch" or _replay != null else ("game" if _mode != "run" else "train"), "", "friends", "", inv,
+			"", online_duel()]
 	if run_screen != null:
 		return ["train", "", "friends", "", inv]
 	if net.mode == "relay" and net.room_code != "" and net.is_host and net.tour.is_empty():
@@ -2888,6 +2923,34 @@ func social_status() -> Array:
 	if net.mode == "watch":
 		return ["watch", "", "friends", "", inv]
 	return ["menu", "", "friends", "", inv]
+
+
+## We play a match for two against a person online now (any: a room, a quick game, ranked, a direct link).
+func online_duel() -> bool:
+	return board != null and online and not net.team and game != null and game.journal != null \
+		and game.players.size() == 2 and _replay == null and seat >= 0 and game.phase != "over"
+
+
+## The eye on a friend's row: watches their match by its watch code, from wherever we are.
+func watch_friend(code: String) -> void:
+	if board != null and online and game != null and game.phase != "over":
+		social_ui.toast("Сначала закончи игру", [], 3.0)
+		return
+	watch.stop()
+	watch._close_window()
+	if board != null or run_screen != null:
+		if online and net.mode != "watch":
+			net.leave()
+		_end_game()
+		show_title()
+	if net.mode != "":
+		net.leave()
+	if _lobby_root != null:
+		lobby._close_lobby()
+	for ch in overlay.get_children():
+		_close_overlay(ch)
+	_overlay_open = false
+	watch.watch_code(code)
 
 
 ## The player waits in a room of their own: players online can be called into it.

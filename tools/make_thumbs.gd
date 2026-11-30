@@ -2,6 +2,7 @@ extends SceneTree
 ## Small copies of the pictures that menus show small: they load many times faster than
 ## the full scans (945x1260), which made the hero selection stop for over a second.
 ##   - every hero card -> assets/heroes/thumbs/ (the hero grid, the seats, the lobbies)
+##   - every exclusive hero card picture -> assets/heroes/skins/thumbs/ (the hero panels)
 ##   - every card -> assets/cards/thumbs/ (the deck tiles: own decks show any three cards)
 ## 320 px wide: three times a hero tile and over three times a deck tile's card, sharp on 4K too.
 ## Kept like tools/make_sharp.gd's pictures: every mip level shrunk by Lanczos, so they stay
@@ -12,6 +13,7 @@ extends SceneTree
 
 const CardDB = preload("res://scripts/core/card_db.gd")
 const MakeSharp = preload("res://tools/make_sharp.gd")
+const HeroSkins = preload("res://scripts/ui/hero_skins.gd")
 
 const WIDTH := 320
 const QUALITY := 0.92
@@ -22,6 +24,8 @@ func _initialize() -> void:
 	var pics := {}       # source -> thumbnail
 	for id: String in CardDB.hero_card_ids():
 		var src := String(CardDB.hero_card(id)["image"])
+		pics[src] = CardDB.thumb_path(src)
+	for src: String in HeroSkins.all_scans():
 		pics[src] = CardDB.thumb_path(src)
 	for id: String in CardDB.card_ids():
 		if FileAccess.file_exists(CardDB.scan_path(id)):

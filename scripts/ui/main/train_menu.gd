@@ -297,6 +297,7 @@ func start_run_fight() -> void:
 	m.run.note_go()
 	m._new_board()
 	m.board.enable_ai(agent, 1, 0)
+	m._own_seat(0)
 	m.board.set_hands_hidden(true)
 	var enemy: String = m.game.players[1].name
 	var text := "%s: %s, %d HP.\n%s" % [RunScreen.KINDS[door["kind"]]["name"], enemy, int(door["hp"]),

@@ -5,6 +5,7 @@ extends SceneTree
 ## same memory, file size and loading time as an imported picture, much sharper when small.
 ##   - every card scan and the back (assets/cards/) -> assets/cards/sharp/<name>.res
 ##   - every hero card (assets/heroes/) -> assets/heroes/sharp/<name>.res
+##   - every exclusive hero card picture (assets/heroes/skins/) -> assets/heroes/skins/sharp/<name>.res
 ##   - every card back to pick from (card_backs/) -> card_backs/sharp/<name>.res
 ## Командные карты are turned upright here, so the game does not turn them while it plays.
 ## The scans themselves are set to "skip" on import: only the copies go into the game.
@@ -21,7 +22,7 @@ const SKIP_IMPORT := "[remap]\n\nimporter=\"skip\"\n"
 func _initialize() -> void:
 	PortableCompressedTexture2D.set_keep_all_compressed_buffers(true)
 	var pics := []
-	for dir: String in ["res://assets/cards", "res://assets/heroes", "res://card_backs"]:
+	for dir: String in ["res://assets/cards", "res://assets/heroes", "res://assets/heroes/skins", "res://card_backs"]:
 		for f: String in DirAccess.get_files_at(dir):
 			if f.get_extension().to_lower() in ["webp", "png", "jpg", "jpeg"]:
 				pics.append(dir.path_join(f))

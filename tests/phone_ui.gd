@@ -12,6 +12,7 @@ const MainScene := preload("res://scenes/main.tscn")
 const CardDB = preload("res://scripts/core/card_db.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
+const Winter = preload("res://scripts/ui/winter.gd")
 
 var out_dir := "user://shots_phone"
 var phone := true
@@ -39,6 +40,7 @@ func _initialize() -> void:
 	main = MainScene.instantiate()
 	main.phone_layout = phone
 	root.add_child(main)
+	Winter.set_on(true, self)      # the New Year look: its snow and drifts are shot too
 	_run()
 
 
@@ -406,6 +408,18 @@ func _menus() -> void:
 	main.social_ui.show_panel()
 	await _wait(0.6)
 	await _check("social")
+	# Rows of friends as the server gives them (no server here): the eye of a friend in a game fits.
+	var list: VBoxContainer = main.social_ui._list
+	if list != null:
+		for ch in list.get_children():
+			ch.queue_free()
+		for r in [{"nick": "Blitz_29", "st": "menu", "fr": "friend", "rk": 1},
+				{"nick": "BrownBubbles", "st": "game", "fr": "friend", "rk": 5},
+				{"nick": "MiMiK", "st": "game", "fr": "friend", "rk": 6, "wc": "ABCDEF"},
+				{"nick": "Doc", "st": "game", "fr": "", "rk": 3}]:
+			list.add_child(main.social_ui._row(r))
+		await _wait(0.3)
+		await _check("social_friends")
 	main.social_ui.toggle()
 	await _wait(0.4)
 

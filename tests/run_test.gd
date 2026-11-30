@@ -485,7 +485,7 @@ func _check_sets() -> void:
 
 
 ## The rules of items in an engine game, the ones a short check can see: Свисток Финна,
-## Варежки Ледяного короля, Забор Древесного, Желание Призмо. Then fights between random
+## Варежки Ледяного короля, Забор Деревяшки, Желание Призмо. Then fights between random
 ## players with every rule on both sides: each must end.
 func _check_item_rules(games: int) -> void:
 	var g := Game.new()
@@ -502,7 +502,7 @@ func _check_item_rules(games: int) -> void:
 	await g.freeze(0, 1)
 	_expect(not g.is_frozen(0, 1), "Варежки Ледяного короля: the land froze")
 	await g._put_creature(0, pig, 0)
-	_expect(g.def_of(0, 0) == 6, "Забор Древесного: DEF %d on the edge" % g.def_of(0, 0))
+	_expect(g.def_of(0, 0) == 6, "Забор Деревяшки: DEF %d on the edge" % g.def_of(0, 0))
 	await g.damage_player(0, 100)
 	_expect(g.players[0].hp == 1 and g.phase != "over", "Желание Призмо: hp %d, %s" % [g.players[0].hp, g.phase])
 	await g.damage_player(0, 100)

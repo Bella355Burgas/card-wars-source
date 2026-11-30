@@ -236,7 +236,7 @@ func _cam() -> Transform2D:
 
 
 func shake(strength := 1.0) -> void:
-	_shake = maxf(_shake, strength)
+	_shake = minf(maxf(_shake, strength), 1.4)
 
 
 func flash(color := Color.WHITE, amount := 0.85) -> void:

@@ -6,6 +6,7 @@ extends RefCounted
 const UI = preload("res://scripts/ui/ui_kit.gd")
 const PaperBox = preload("res://scripts/ui/paper_box.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
+const Winter = preload("res://scripts/ui/winter.gd")
 
 const BOLD := preload("res://assets/fonts/BalsamiqSans-Bold.ttf")
 const REGULAR := preload("res://assets/fonts/BalsamiqSans-Regular.ttf")
@@ -306,6 +307,7 @@ static func button(s: String, color: Color, size := 26, min_size := Vector2(0, 5
 	b.add_theme_color_override("font_outline_color", INK)
 	b.add_theme_constant_override("outline_size", 6)
 	_paper_states(b, color, hash(s) % 97)
+	Winter.cap(b, hash(s) % 97)
 	return b
 
 
@@ -326,6 +328,38 @@ static func copy_button(color: Color, side := 64) -> Button:
 			var r := Rect2(at, sheet)
 			icon.draw_rect(r.grow(2.0 * u), INK)
 			icon.draw_rect(r, PAPER if at == front else PAPER_DARK))
+	icon.resized.connect(icon.queue_redraw)
+	b.add_child(icon)
+	return b
+
+
+## The «watch» button: no text, a paper eye (a friend's row: watch their match).
+static func eye_button(color: Color, side := 54) -> Button:
+	var k := font_scale
+	var b := button("", color, 26, Vector2(side, side) * k)
+	b.custom_minimum_size = b.custom_minimum_size.max(Vector2(side, side) * k)
+	var icon := Control.new()
+	icon.set_anchors_preset(Control.PRESET_FULL_RECT)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.draw.connect(func():
+		var u := minf(icon.size.x, icon.size.y) / 64.0
+		var c := icon.size * 0.5
+		var w := 22.0 * u       # half the width of the eye
+		var h := 13.0 * u       # half its height
+		var n := 16
+		var pts := PackedVector2Array()
+		for i in n + 1:         # the upper lid, left to right
+			var t := float(i) / n
+			pts.append(c + Vector2(-w + 2.0 * w * t, -h * sin(PI * t)))
+		for i in range(n - 1, 0, -1):   # the lower lid, back
+			var t := float(i) / n
+			pts.append(c + Vector2(-w + 2.0 * w * t, h * sin(PI * t)))
+		var outline := pts.duplicate()
+		outline.append(pts[0])
+		icon.draw_colored_polygon(pts, PAPER)
+		icon.draw_polyline(outline, INK, 3.0 * u, true)
+		icon.draw_circle(c, 8.0 * u, INK, true, -1.0, true)
+		icon.draw_circle(c + Vector2(-2.5, -2.5) * u, 2.5 * u, PAPER, true, -1.0, true))
 	icon.resized.connect(icon.queue_redraw)
 	b.add_child(icon)
 	return b

@@ -4,13 +4,20 @@ extends Control
 ## the next. They stand still: a slow zoom moved them by parts of a pixel and looked
 ## jerky. The next picture loads in the background meanwhile, so the change never
 ## stalls the game. A picture may be pinned instead (Настройки → Фон): it stays.
+## With the New Year look on (winter.gd) only the winter pictures come one after another,
+## without it only the others.
+
+const Winter = preload("res://scripts/ui/winter.gd")
 
 const PICTURES := [
 	"res://assets/bg/tree_fort.jpg", "res://assets/bg/daisies.jpg", "res://assets/bg/giant_tree.jpg",
 	"res://assets/bg/moon_lake.jpg", "res://assets/bg/starry_night.jpg", "res://assets/bg/fireflies.jpg",
 	"res://assets/bg/earth.jpg",
+	"res://assets/bg/winter_snowy_fort.jpg", "res://assets/bg/winter_forest.jpg", "res://assets/bg/winter_snow_golem.jpg",
+	"res://assets/bg/winter_snowman.jpg", "res://assets/bg/winter_fireplace.jpg",
 ]
-const NAMES := ["Домик на дереве", "Ромашки", "Большое дерево", "Лунное озеро", "Звёздная ночь", "Светлячки", "Земля"]
+const NAMES := ["Домик на дереве", "Ромашки", "Большое дерево", "Лунное озеро", "Звёздная ночь", "Светлячки", "Земля",
+	"Домик в снегу", "Зимний лес", "Дом снежного голема", "Снеговик", "У камина"]
 const HOLD := 16.0          # seconds a picture stays
 const FADE := 2.5           # seconds of the cross-fade
 
@@ -37,12 +44,29 @@ func _ready() -> void:
 		r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(r)
 		_layers.append(r)
-	_order = range(PICTURES.size())
-	_order.shuffle()
+	add_to_group("winter")
+	_make_order()
 	if pinned != "":
 		_show(pinned, true)
 	else:
 		_show_next(true)
+
+
+## The pictures that come one after another: the winter ones in the New Year look.
+func _make_order() -> void:
+	_order = []
+	for i in PICTURES.size():
+		if PICTURES[i].get_file().begins_with("winter_") == Winter.on:
+			_order.append(i)
+	_order.shuffle()
+	_at = -1
+
+
+## The New Year look turned on or off: the pictures of the other season come.
+func refresh() -> void:
+	_make_order()
+	if pinned == "" and not _layers.is_empty():
+		_show_next()
 
 
 ## Pins a picture (a path of PICTURES), or "" for one after another again.

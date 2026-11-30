@@ -625,14 +625,14 @@ func t_hero_cake() -> void:
 func t_hero_tree_trunks() -> void:
 	g.players[0].hero_card = "tree_trunks"
 	hand(0, "cow")
-	ok(not g.can_hero_power(0), "Тётушка Древесная: needs a pie card")
+	ok(not g.can_hero_power(0), "Деревяшка: needs a pie card")
 	hand(0, "pied_piper")
-	ok(not g.can_hero_power(0), "Тётушка Древесная: Крысолов (Pied Piper) is no pie")
+	ok(not g.can_hero_power(0), "Деревяшка: Крысолов (Pied Piper) is no pie")
 	hand(0, "pieclops")
 	await g.cmd_hero_power(0)
-	ok(g.players[0].actions == 3 and g.players[0].hand.size() == 2, "Тётушка Древесная: discard a pie, gain 1 action")
+	ok(g.players[0].actions == 3 and g.players[0].hand.size() == 2, "Деревяшка: discard a pie, gain 1 action")
 	hand(0, "piestorm")
-	ok(not g.can_hero_power(0), "Тётушка Древесная: once per turn")
+	ok(not g.can_hero_power(0), "Деревяшка: once per turn")
 
 
 func t_hero_lich() -> void:
@@ -733,12 +733,12 @@ func t_hero_cosmic_owl() -> void:
 func t_hero_huntress() -> void:
 	g.players[0].hero_card = "huntress_wizard"
 	await g._hero_event(0, "setup")
-	ok(String(g.players[0].hero_state.get("word", "")).length() >= 3, "Охотница-волшебница: a word is chosen")
+	ok(String(g.players[0].hero_state.get("word", "")).length() >= 3, "Охотница-колдунья: a word is chosen")
 	g.players[0].hero_state["word"] = "одноглазое"
 	var t = await put(1, "drooling_dude", 2)
 	var c = hand(0, "evil_eye")
 	await g.cmd_play(0, c.uid, 0)
-	ok(t.damage == 1, "Охотница-волшебница: a card with the word gives 1 damage")
+	ok(t.damage == 1, "Охотница-колдунья: a card with the word gives 1 damage")
 
 
 func t_hero_magic_man() -> void:
@@ -761,7 +761,7 @@ func t_hero_abracadaniel() -> void:
 	ok(g.players[0].deck.back() == d, "Абракадэниел: other cards stay on top")
 
 
-## A building takes its cost in actions. Only a printed 0 (Фонтан милашности of Тётушка Древесная,
+## A building takes its cost in actions. Only a printed 0 (Фонтан милашности of Деревяшка,
 ## Аванпост попугаев…), an improved card or a train item makes it free.
 func t_undo() -> void:
 	g.journal = []

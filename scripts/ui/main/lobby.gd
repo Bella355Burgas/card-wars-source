@@ -896,6 +896,8 @@ func start_net_game(seed_value: int, first: int, my_seat: int, heroes: Array, ti
 	m.hero_select.close_net()
 	m._new_board()
 	m.board.enable_net(m.net, m.seat, timer, undo)
+	if m.account.logged_in():
+		m.board.set_seat_nick(m.seat, m.account.nick)
 	m.board.show_chat_button(true)
 	m.board.set_chat_unread(m.social.unread_total())
 	m.board.desync.connect(_on_desync)
@@ -973,6 +975,7 @@ func _show_foe() -> void:
 		return
 	var board = m.board
 	board.set_foe(foe, false)
+	board.set_seat_nick(1 - m.seat, foe)
 	board.friend_requested.connect(_add_friend.bind(board))
 	if not m.account.logged_in() or foe == m.account.nick:
 		return

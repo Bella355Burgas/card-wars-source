@@ -167,7 +167,7 @@ func hero_building_cake(p, _lane) -> void:
 			await g.heal_creature(p, l, 2)
 
 
-# Тётушка Древесная
+# Деревяшка
 # «Пирог» in the name: the Russian name, or the English one (Pie, Pieclops… but not Pied Piper).
 func _is_pie(c) -> bool:
 	var ru: String = c.card_name().to_lower()
@@ -184,7 +184,7 @@ func hero_power_ok_tree_trunks(p) -> bool:
 
 
 func hero_power_tree_trunks(p) -> void:
-	if await g.force_discard(p, 1, "Тётушка Древесная: сбрось пирог, чтобы получить 1 действие", _is_pie, true) == 0:
+	if await g.force_discard(p, 1, "Деревяшка: сбрось пирог, чтобы получить 1 действие", _is_pie, true) == 0:
 		return
 	_use(p)
 	await g.gain_actions(p, 1)
@@ -338,7 +338,7 @@ func hero_power_cosmic_owl(p) -> void:
 	await say("%s перекладывает верхние карты колоды." % players(p).name)
 
 
-# Охотница-волшебница
+# Охотница-колдунья
 func _words(name: String) -> Array:
 	var out := []
 	var cur := ""
@@ -365,16 +365,16 @@ func hero_setup_huntress_wizard(p) -> void:
 	if words.is_empty():
 		return
 	var pick = await g.pick_option(p, words,
-		"%s, Охотница-волшебница: выбери слово. Карты с ним в названии будут ранить врагов" % players(p).name)
+		"%s, Охотница-колдунья: выбери слово. Карты с ним в названии будут ранить врагов" % players(p).name)
 	players(p).hero_state["word"] = String(pick)
-	await say("Охотница-волшебница (%s) выбирает слово «%s»." % [players(p).name, pick])
+	await say("Охотница-колдунья (%s) выбирает слово «%s»." % [players(p).name, pick])
 
 
 func hero_played_huntress_wizard(p, c) -> void:
 	var w: String = players(p).hero_state.get("word", "")
 	if w == "" or not _words(c.card_name()).has(w):
 		return
-	var t = await g.pick_creature(p, g.foes(p), "Охотница-волшебница: «%s» — нанеси 1 урон существу соперника" % w)
+	var t = await g.pick_creature(p, g.foes(p), "Охотница-колдунья: «%s» — нанеси 1 урон существу соперника" % w)
 	if t != null:
 		await hit(t["p"], t["lane"], 1, p)
 

@@ -176,7 +176,7 @@ func def_of(p: int, lane: int, c: CardInst, d: int) -> int:
 	return d
 
 
-## DEF the hero's items give p's creature: Забор Древесного, Шлем Банановой стражи,
+## DEF the hero's items give p's creature: Забор Деревяшки, Шлем Банановой стражи,
 ## Колпак Отшельника, Кирпич Конфетного замка.
 func _item_def(p: int, lane: int, c: CardInst) -> int:
 	var d := 0

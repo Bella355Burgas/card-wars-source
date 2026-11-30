@@ -34,6 +34,7 @@ const Replay = preload("res://scripts/core/replay.gd")
 const TrainRun = preload("res://scripts/train/train_run.gd")
 const TrainWagons = preload("res://scripts/train/train_wagons.gd")
 const CardBacks = preload("res://scripts/ui/card_backs.gd")
+const HeroSkins = preload("res://scripts/ui/hero_skins.gd")
 const SandboxPanel = preload("res://scripts/ui/sandbox_panel.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
 
@@ -149,6 +150,7 @@ var seated := false              # more than two seats (2 на 2, на трои�
 var _duel_layout: Array = []     # [control, position, size] of the playmat table, kept while the round one is up
 var viewer := 0
 var hide_hands := false
+var replay_own := -1            # a friend's match watched live (friend_cast.gd): only this seat's hand is open
 var views: Dictionary = {}
 
 var world: Node2D
@@ -200,7 +202,8 @@ var _hover_view = null
 var _hover_hero := -1          # side whose hero panel is under the mouse
 var _peek_view = null          # a finger hovers over nothing: the card it last tapped is shown on the left
 var _peek_hero := -1           # ... or the hero panel it last tapped
-var _hero_pics := {}           # hero card -> its full picture, or its path while it is read (_hero_card_texture)
+var _hero_pics := {}           # a full hero card picture's path -> the picture, or the path while it is read (_hero_card_texture)
+var seat_nicks := {}           # seat -> the account playing it: its exclusive hero card picture (HeroSkins)
 var _drag_view = null
 var _drag_offset := Vector2.ZERO
 var _press_view = null
@@ -354,8 +357,8 @@ func _prefetch_cards() -> void:
 				if not ids.has(c.id):
 					ids.append(c.id)
 	CardView.prefetch(ids, true)
-	for ps in game.players:
-		_hero_card_texture(ps.hero_card, true)
+	for i in game.players.size():
+		_hero_card_texture(game.players[i].hero_card, true, i)
 
 
 ## 2 на 2: AI seats and the people at this PC. With nobody at it the table only watches.
@@ -405,6 +408,7 @@ func enable_replay(steps: Array, seat: int, pos := 0) -> void:
 	local_player = -1
 	viewer = seat
 	hide_hands = false
+	replay_own = -1
 	for key in hero_ui:
 		hero_ui[key]["side"] = -1
 	sync()
@@ -1691,7 +1695,8 @@ func sync() -> void:
 			seen[c.uid] = true
 			var mate: bool = teams and side != viewer and not game.is_foe(viewer, side)
 			var show: bool = ((bottom and (_plays(side) or _watching())) or mate or replay_steps != null \
-				or sandbox != null or game.train.hand_shown(viewer, side)) and not hide_hands
+				or sandbox != null or game.train.hand_shown(viewer, side)) and not hide_hands \
+				and (replay_own < 0 or side == replay_own)
 			v.set_face_up(show)
 			v.set_secret(false)
 			v.set_upgraded(c.upgraded)
@@ -1706,7 +1711,7 @@ func sync() -> void:
 				v.target_scale = 0.38 if teams else P_S_HAND
 			v.z_index = 30 + i
 			v.lift = 0.3
-			if (replay_steps != null or sandbox != null) and not teams and not bottom:
+			if ((replay_steps != null and (replay_own < 0 or side == replay_own)) or sandbox != null) and not teams and not bottom:
 				# A replay shows the other hand too: upright, so it can be read.
 				lay = _open_hand_layout(i, n)
 				v.target_pos = lay[0]
@@ -2059,7 +2064,7 @@ func _update_hud() -> void:
 			ui["side"] = side
 			var col := UI.hero_color(ps.hero)
 			ui["panel"].add_theme_stylebox_override("panel", WoodUI.plate(col, 4, 14 if key == "top" else 15, 20))
-			ui["portrait"].texture = _hero_card_texture(ps.hero_card)
+			ui["portrait"].texture = _hero_card_texture(ps.hero_card, false, side)
 			var tag := ""
 			if ai_vs_ai:
 				tag = " (ИИ)"
@@ -2249,7 +2254,7 @@ func _update_team_panel(key: String) -> void:
 		ui["panel"].add_theme_stylebox_override("panel", WoodUI.plate(col, 4, 14 if key == "top" else 15, 20))
 		for k in 2:
 			var ps = game.players[seats[k]]
-			ui["portrait" if k == 0 else "portrait2"].texture = _hero_card_texture(ps.hero_card)
+			ui["portrait" if k == 0 else "portrait2"].texture = _hero_card_texture(ps.hero_card, false, seats[k])
 			var name_l: Label = ui["name" if k == 0 else "name2"]
 			name_l.text = ps.name + _seat_tag(seats[k])
 			_fit_font(name_l, 98.0, 18, 11)
@@ -2573,21 +2578,34 @@ func _fit_font(l: Label, width: float, max_size: int, min_size: int) -> void:
 
 ## The hero panel's card: the small copy is sharp at that size (main.gd reads them at the title).
 ## `big` (the preview, the right click): the full picture once it is read in the background,
-## the small copy until then.
-func _hero_card_texture(id: String, big := false) -> Texture2D:
+## the small copy until then. `side`: the seat it is for, whose account may have its own picture of it.
+func _hero_card_texture(id: String, big := false, side := -1) -> Texture2D:
 	if id == CardDB.NO_HERO:
 		return load(CardDB.NO_HERO_PICTURE)       # played without a hero: the back of a card
 	if not CardDB.has_hero_card(id):
 		return null
+	var nick := String(seat_nicks.get(side, ""))
 	if big:
-		var path := CardDB.hero_image(id)
-		if not _hero_pics.has(id):
-			_hero_pics[id] = load(path) if ResourceLoader.has_cached(path) 				else path if ResourceLoader.load_threaded_request(path) == OK else null
-		if _hero_pics[id] is String and ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			_hero_pics[id] = ResourceLoader.load_threaded_get(path)
-		if _hero_pics[id] is Texture2D:
-			return _hero_pics[id]
-	return load(CardDB.hero_thumb(id))
+		var path := HeroSkins.image(nick, id)
+		if not _hero_pics.has(path):
+			_hero_pics[path] = load(path) if ResourceLoader.has_cached(path) 				else path if ResourceLoader.load_threaded_request(path) == OK else null
+		if _hero_pics[path] is String and ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			_hero_pics[path] = ResourceLoader.load_threaded_get(path)
+		if _hero_pics[path] is Texture2D:
+			return _hero_pics[path]
+	return load(HeroSkins.thumb(nick, id))
+
+
+## The account that plays a seat: its hero card shows with that account's own picture, if it has one.
+func set_seat_nick(side: int, nick: String) -> void:
+	if String(seat_nicks.get(side, "")) == nick:
+		return
+	seat_nicks[side] = nick
+	if game != null and side < game.players.size():
+		_hero_card_texture(game.players[side].hero_card, true, side)
+	for key in hero_ui:
+		hero_ui[key]["side"] = -1
+	_update_hud()
 
 
 ## Takes the hero pictures still being read, so the loader does not keep them.
@@ -2659,7 +2677,7 @@ func _show_preview() -> void:
 		hero = _peek_hero
 	if v == null and hero >= 0:
 		var ps = game.players[hero]
-		preview_rect.texture = _hero_card_texture(ps.hero_card, true)
+		preview_rect.texture = _hero_card_texture(ps.hero_card, true, hero)
 		var hc: Dictionary = CardDB.hero_card(ps.hero_card) if CardDB.has_hero_card(ps.hero_card) else {}
 		var info := "Карта героя: %s" % hc.get("name", "")
 		if hc.has("note"):
@@ -3388,7 +3406,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			if v != null and v.face_up and not v.secret:
 				_open_inspect(v.card_id)
 			elif _hero_panel_at(hud.get_local_mouse_position()) >= 0:
-				_open_inspect_texture(_hero_card_texture(game.players[_hero_panel_at(hud.get_local_mouse_position())].hero_card, true))
+				var side := _hero_panel_at(hud.get_local_mouse_position())
+				_open_inspect_texture(_hero_card_texture(game.players[side].hero_card, true, side))
 			return
 		if mb.button_index != MOUSE_BUTTON_LEFT:
 			return
@@ -4811,8 +4830,12 @@ func _wait(t: float) -> void:
 	await get_tree().create_timer(t / _speed()).timeout
 
 
+## The strongest screen shake: big hits (crits on far train cars deal hundreds) must not throw the field around.
+const MAX_SCREEN_SHAKE := 0.6
+
+
 func shake_screen(amount: float) -> void:
-	_shake = maxf(_shake, amount)
+	_shake = clampf(maxf(_shake, amount), 0.0, MAX_SCREEN_SHAKE)
 
 
 func play(ev: Dictionary) -> void:
@@ -4899,9 +4922,9 @@ func play(ev: Dictionary) -> void:
 			var amount: int = ev["amount"]
 			if v != null and amount > 0:
 				v.flash(Color(1.0, 0.25, 0.2), 0.75)
-				v.shake(0.5 + amount * 0.12)
-				UI.float_text(world, v.position + Vector2(randf_range(-20, 20), -60), "−%d" % amount, Color(1.0, 0.35, 0.3), 54 + amount * 3)
-				UI.burst(world, v.position, Color(1.0, 0.55, 0.3), 10 + amount * 3, 360.0, 7.0)
+				v.shake(0.5 + mini(amount, 8) * 0.12)
+				UI.float_text(world, v.position + Vector2(randf_range(-20, 20), -60), "−%d" % amount, Color(1.0, 0.35, 0.3), 54 + mini(amount, 10) * 3)
+				UI.burst(world, v.position, Color(1.0, 0.55, 0.3), 10 + mini(amount, 10) * 3, 360.0, 7.0)
 				UI.sfx("hit")
 			sync()
 			await _wait(0.24 if amount > 0 else 0.05)
@@ -4909,7 +4932,7 @@ func play(ev: Dictionary) -> void:
 			var amount: int = ev["amount"]
 			var pos := hero_anchor(ev["p"])
 			UI.float_text(hud, pos + Vector2(180, -20), "−%d" % amount, Color(1.0, 0.3, 0.25), 76 + mini(amount, 10) * 3, 110.0, 1.1)
-			UI.burst(hud, pos, Color(1.0, 0.3, 0.25), 20 + amount * 3, 520.0, 10.0)
+			UI.burst(hud, pos, Color(1.0, 0.3, 0.25), 20 + mini(amount, 10) * 3, 520.0, 10.0)
 			var ui: Dictionary = hero_ui[_panel_key(ev["p"])]
 			_shake_panel(ui["panel"])
 			shake_screen(0.25 + amount * 0.05)
@@ -5140,8 +5163,15 @@ func _flip_land_anim(side: int, lane: int) -> void:
 
 
 func _shake_panel(panel: Control) -> void:
+	# Hits in a row: start from the resting place, not from where the last shake left the panel.
+	var old: Tween = panel.get_meta("shake_tw", null)
+	if old != null and old.is_valid():
+		old.kill()
+		panel.position = panel.get_meta("shake_base", panel.position)
 	var base := panel.position
+	panel.set_meta("shake_base", base)
 	var tw := panel.create_tween()
+	panel.set_meta("shake_tw", tw)
 	for i in 6:
 		tw.tween_property(panel, "position", base + Vector2(randf_range(-12, 12), randf_range(-8, 8)), 0.04)
 	tw.tween_property(panel, "position", base, 0.05)

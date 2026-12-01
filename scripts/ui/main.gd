@@ -22,6 +22,7 @@ const BugReport = preload("res://scripts/net/bug_report.gd")
 const BugReportDialog = preload("res://scripts/ui/bug_report_dialog.gd")
 const UI = preload("res://scripts/ui/ui_kit.gd")
 const CustomDecks = preload("res://scripts/core/custom_decks.gd")
+const DeckShare = preload("res://scripts/net/deck_share.gd")
 const DeckBuilder = preload("res://scripts/ui/deck_builder.gd")
 const DeckTiles = preload("res://scripts/ui/deck_tiles.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
@@ -2998,7 +2999,8 @@ func send_game_chat(text: String) -> void:
 func _got_game_chat(nick: String, text: String, me := false) -> void:
 	social.add(Social.GAME, {"nick": nick, "text": text, "me": me})
 	if board != null and online:
-		board.add_chat_log(nick, text)
+		var deck := DeckShare.decode(text)        # a deck sent in the chat: its name, not its code
+		board.add_chat_log(nick, text if deck.is_empty() else "делится колодой «%s»" % deck["name"])
 
 
 # ================================================================ settings

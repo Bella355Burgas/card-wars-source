@@ -13,6 +13,7 @@ const CardDB = preload("res://scripts/core/card_db.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
 const Winter = preload("res://scripts/ui/winter.gd")
+const DeckShare = preload("res://scripts/net/deck_share.gd")
 
 var out_dir := "user://shots_phone"
 var phone := true
@@ -420,6 +421,26 @@ func _menus() -> void:
 			list.add_child(main.social_ui._row(r))
 		await _wait(0.3)
 		await _check("social_friends")
+	# A deck sent in a private chat (deck_share.gd): its box with the fan and «Забрать колоду», then
+	# «Колода», the list of own decks to send.
+	var ids: Array = CardDB.pool_ids()
+	var deck := {}
+	for i in 14:
+		deck[ids[i * 5]] = 3
+	var friend := "Очень_длинный_ник"
+	main.social.add(friend, {"nick": friend, "text": "Глянь мою колоду", "me": false})
+	main.social.add(friend, {"nick": friend, "text": DeckShare.encode({"name": "Ледяной натиск с очень длинным названием",
+		"lands": ["ice", "ice", "plain", "plain"], "deck": deck, "hero": CardDB.hero_card_ids()[0]}), "me": false})
+	main.social_ui.show_panel("chat", friend)
+	await _wait(0.8)
+	await _check("chat_deck")
+	for b: Button in main.social_ui.find_children("*", "Button", true, false):
+		if b.text == "Колода" and b.is_visible_in_tree():
+			b.pressed.emit()
+			break
+	await _wait(0.5)
+	await _check("deck_picker")
+	main.social.chats.erase(friend)
 	main.social_ui.toggle()
 	await _wait(0.4)
 

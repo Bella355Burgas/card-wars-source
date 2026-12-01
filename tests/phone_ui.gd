@@ -358,6 +358,58 @@ func _run() -> void:
 	quit(1 if fails > 0 else 0)
 
 
+## «Оформление ПК-версии» on a phone: the button, then the settings and the main menu in the PC
+## layout at the phone's resolution (only the out-of-screen check), then back to the phone one.
+func _pc_look() -> void:
+	var kept = main._load_setting("ui", "pc_look", null)
+	main.phone_device = true
+	main.show_settings()
+	await _wait(0.5)
+	await _check("settings_phone_device")
+	_settings_button("Оформление ПК").pressed.emit()
+	await _wait(0.6)
+	if main.phone_layout or Phone.active or not bool(main._load_setting("ui", "pc_look", false)):
+		fails += 1
+		problems["pc_look"] = ["the PC look did not turn on"]
+		print("FAIL pc_look: still the phone layout")
+	phone = false
+	await _check("settings_pc_look")
+	await _close_overlays()
+	main.show_title()
+	await _wait(0.6)
+	await _check("title_pc_look")
+	main.show_settings()
+	await _wait(0.5)
+	_settings_button("Оформление ПК").pressed.emit()
+	await _wait(0.6)
+	phone = true
+	if not main.phone_layout or not Phone.active:
+		fails += 1
+		problems["phone_look"] = ["the phone layout did not come back"]
+		print("FAIL phone_look: still the PC layout")
+	await _check("settings_phone_again")
+	await _close_overlays()
+	main.phone_device = false
+	if kept == null:
+		var cfg := ConfigFile.new()
+		cfg.load(main.SETTINGS_PATH)
+		if cfg.has_section_key("ui", "pc_look"):
+			cfg.erase_section_key("ui", "pc_look")
+		cfg.save(main.SETTINGS_PATH)
+	else:
+		main._save_setting("ui", "pc_look", kept)
+	main.show_title()
+	await _wait(0.4)
+
+
+func _settings_button(prefix: String) -> Button:
+	for b in main.overlay.find_children("*", "Button", true, false):
+		if b.text.begins_with(prefix) and b.is_visible_in_tree():
+			return b
+	push_error("no button " + prefix)
+	return Button.new()
+
+
 func _menus() -> void:
 	main.show_title()
 	await _wait(0.6)
@@ -370,6 +422,8 @@ func _menus() -> void:
 	await _wait(0.5)
 	await _check("settings")
 	await _close_overlays()
+	if phone:
+		await _pc_look()
 	if not phone:
 		main.show_controls()
 		await _wait(0.5)
@@ -387,10 +441,21 @@ func _menus() -> void:
 	await _wait(0.5)
 	await _check("card_back")
 	await _close_overlays()
+	main._rules_at = 0
 	main.show_rules()
 	await _wait(0.5)
 	await _check("rules")
 	await _close_overlays()
+	# English (the «Язык» setting) and the longest section, «Жетоны»: the text scrolls on its sheet.
+	var lang = main._load_setting("ui", "lang", "ru")
+	main._save_setting("ui", "lang", "en")
+	main._rules_at = 5
+	main.show_rules()
+	await _wait(0.5)
+	await _check("rules_en")
+	await _close_overlays()
+	main._save_setting("ui", "lang", lang)
+	main._rules_at = 0
 	main.show_replays()
 	await _wait(0.5)
 	await _check("replays")
@@ -635,6 +700,16 @@ func _game() -> void:
 	await _wait(1.0)
 	await _check("board_start")
 	var b = main.board
+	# Watchers of our match: their number in the corner, the list under it when pressed.
+	b.set_spectators(["gerk", "BrownBubbles", "Длинный_ник_зрителя"])
+	b._spec_button.pressed.emit()
+	await _check("board_spectators")
+	var many := []
+	for i in 20:
+		many.append("Зритель_%d" % (i + 1))
+	b.set_spectators(many)
+	await _check("board_spectators_20")
+	b.set_spectators([])
 	var p: int = main.game.turn_player
 	b._open_inspect(main.game.players[p].hand[0].id)
 	await _wait(0.5)

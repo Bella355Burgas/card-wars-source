@@ -176,9 +176,9 @@ func _refresh_pill() -> void:
 		m.board.set_chat_unread(social.unread_total())
 	for key in _tabs:
 		if key == "chat":
-			_set_badge(_tabs[key].get_child(0), social.unread_total())
+			_set_badge(_tabs[key].get_meta("badge"), social.unread_total())
 		elif key == "friends":
-			_set_badge(_tabs[key].get_child(0), social.requests.size())
+			_set_badge(_tabs[key].get_meta("badge"), social.requests.size())
 	_refresh_chips()
 
 
@@ -211,7 +211,9 @@ func _build_panel() -> void:
 	v.add_child(head)
 	for key in ["online", "friends", "chat"]:
 		var b := WoodUI.tab({"online": "Онлайн", "friends": "Друзья", "chat": "Чат"}[key], 24, Vector2(150, 54))
-		b.add_child(_badge())
+		var badge := _badge()
+		b.add_child(badge)
+		b.set_meta("badge", badge)       # not child 0: the New Year snow cap may come first
 		b.pressed.connect(_show_tab.bind(key))
 		head.add_child(b)
 		_tabs[key] = b
@@ -607,7 +609,6 @@ func _answer_watch(nick: String) -> void:
 		social.say(nick, Social.WATCH_NONE)
 		return
 	social.say(nick, Social.WATCH_CODE + code)
-	toast("%s смотрит твою игру" % nick, [], 4.0, "watch:" + nick)
 
 
 ## The private messages of the eye (Social.WATCH_*): true when the message was one of them and is handled.
@@ -615,6 +616,13 @@ func _watch_message(ch: String, msg: Dictionary) -> bool:
 	if msg.get("me", false) or msg.get("sys", false) or ch == Social.COMMON or ch == Social.GAME:
 		return false
 	var text := String(msg.get("text", "")).strip_edges()
+	if text == Social.WATCH_ON or text == Social.WATCH_OFF:
+		if msg.get("live", false):
+			if text == Social.WATCH_ON:
+				m.friend_cast.spectator_on(ch)
+			else:
+				m.friend_cast.spectator_off(ch)
+		return true
 	if text == Social.WATCH_ASK:
 		_answer_watch(ch)
 		return true

@@ -23,6 +23,7 @@ const BugReportDialog = preload("res://scripts/ui/bug_report_dialog.gd")
 const UI = preload("res://scripts/ui/ui_kit.gd")
 const CustomDecks = preload("res://scripts/core/custom_decks.gd")
 const DeckShare = preload("res://scripts/net/deck_share.gd")
+const RulesText = preload("res://scripts/ui/rules_text.gd")
 const DeckBuilder = preload("res://scripts/ui/deck_builder.gd")
 const DeckTiles = preload("res://scripts/ui/deck_tiles.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
@@ -62,7 +63,7 @@ const BACK_TEXTS := ["Назад", "Закрыть", "Готово", "Позже
 const GAME_VERSION := "альфа 0.3.3"
 ## Build number of this version: the updater offers builds with a bigger one.
 ## Raise it with GAME_VERSION, then tools/publish.ps1 hands the new version out.
-const GAME_BUILD := 68
+const GAME_BUILD := 69
 const DISCORD_LINK := "https://discord.gg/hDNwrYtvy"
 const TIMER_STEPS := [30, 45, 60, 90, 120, 180, 300]   # seconds per turn the room creator can pick
 ## Interface scale steps in the settings: windows and texts grow, the table shrinks back to fit the screen.
@@ -108,11 +109,14 @@ var phone_layout := OS.has_feature("mobile"):
 	set(v):
 		phone_layout = v
 		Phone.active = v
+## A real phone (tests set it): only there «Оформление ПК-версии» is offered (ui/pc_look).
+var phone_device := OS.has_feature("mobile")
 var _warming := []              # paths _warm_up is reading
 var _warm_kept := []            # what it has read: kept, so a load() of it is instant
 var _hero_pics := {}            # path -> full hero card picture read while heroes are picked (null while reading)
 const HERO_PICS_KEPT := 6
 var _pause_root: Control = null
+var _rules_at := 0              # the section of «Правила» opened last
 var _last_heroes: Array = ["finn", "jake"]    # picks: "deck" or "deck@hero card"
 var _mode := ""                      # the game on the table: "hotseat" | "ai" | "aivsai" | "net" | "run"
 var run = null                       # «Бесконечный поезд»: the run going on (train_run.gd)
@@ -242,6 +246,8 @@ func _ready() -> void:
 	WoodUI.font_scale = float(_load_setting("ui", "font", 1.0))
 	if not WoodUI.FONTS.has(WoodUI.font_scale):
 		WoodUI.font_scale = 1.0
+	if phone_device and bool(_load_setting("ui", "pc_look", false)):
+		phone_layout = false
 	Phone.active = phone_layout
 	if not zooms().has(ui_zoom):
 		ui_zoom = 1.0
@@ -384,6 +390,7 @@ func _layout() -> void:
 
 func _process(_delta: float) -> void:
 	_animate_title()
+	friend_cast.tick()
 	var pill := board == null and run_screen == null and _open_builder() == null
 	if pill and phone_layout:
 		# A phone: windows take the whole screen, the corner button would lie on them.
@@ -740,7 +747,13 @@ func show_settings() -> void:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 16)
 	panel.add_child(v)
-	v.add_child(_title("Настройки"))
+	var close := WoodUI.button("Готово", UI.GREEN, 28, Vector2(300, 62))
+	close.pressed.connect(func(): _close_overlay(root))
+	if phone_layout:
+		# A phone: «Готово» in the header, the five rows of buttons fit the screen's height.
+		v.add_child(_phone_header("Настройки", close))
+	else:
+		v.add_child(_title("Настройки"))
 	var left: Container
 	var right: Container
 	var bsize := Vector2(400, 60)
@@ -840,6 +853,25 @@ func show_settings() -> void:
 			var w := get_window()
 			w.mode = Window.MODE_WINDOWED if w.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN)
 		right.add_child(full)
+	var lang := WoodUI.button(_lang_text(), UI.BLUE, 24, bsize)
+	lang.pressed.connect(func():
+		_save_setting("ui", "lang", "en" if rules_lang() == "ru" else "ru")
+		lang.text = _lang_text())
+	right.add_child(lang)
+	if phone_device:
+		var pc := WoodUI.button(_pc_look_text(), UI.BLUE, 24, bsize)
+		pc.pressed.connect(func():
+			_save_setting("ui", "pc_look", phone_layout)
+			if board != null or run_screen != null or _open_builder() != null:
+				# The table and the train are made for one layout: the next launch takes it.
+				pc.text = _pc_look_text(not phone_layout)
+				social_ui.toast("Применится после перезапуска", [], 3.0)
+				return
+			root.queue_free()
+			_overlay_open = false
+			_set_phone_look(not phone_layout)
+			show_settings())
+		right.add_child(pc)
 	var rules := WoodUI.button("Правила", UI.ORANGE, 24, bsize)
 	rules.pressed.connect(show_rules)
 	right.add_child(rules)
@@ -854,10 +886,9 @@ func show_settings() -> void:
 			_close_overlay(root)
 			show_gamepad())
 		right.add_child(pad_b)
-	var close := WoodUI.button("Готово", UI.GREEN, 28, Vector2(300, 62))
-	close.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	close.pressed.connect(func(): _close_overlay(root))
-	v.add_child(close)
+	if not phone_layout:
+		close.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		v.add_child(close)
 	_pop_in(v)
 
 
@@ -1109,6 +1140,35 @@ func _font_text() -> String:
 	return "Шрифт: %d%%" % roundi(WoodUI.font_scale * 100.0)
 
 
+## The language of the rules (ui/lang): "ru" or "en". The rest of the game is in Russian.
+func rules_lang() -> String:
+	return "en" if str(_load_setting("ui", "lang", "ru")) == "en" else "ru"
+
+
+func _lang_text() -> String:
+	return "Язык: " + rules_lang().to_upper()
+
+
+func _pc_look_text(on := not phone_layout) -> String:
+	return "Оформление ПК-версии: " + ("вкл" if on else "выкл")
+
+
+## «Оформление ПК-версии» on a phone, at once: the scale, the main menu and the friends panel
+## are made again for the other layout (a game or the train waits for the next launch).
+func _set_phone_look(phone: bool) -> void:
+	phone_layout = phone
+	if not zooms().has(ui_zoom):
+		ui_zoom = 1.0
+	apply_zoom()
+	var layer := social_ui.get_parent()
+	social_ui.queue_free()
+	social_ui = SocialPanel.new()
+	social_ui.setup(self)
+	layer.add_child(social_ui)
+	if title_root != null:
+		show_title()
+
+
 func _winter_text() -> String:
 	return "Новый год: " + ("вкл" if Winter.on else "выкл")
 
@@ -1135,7 +1195,12 @@ func _clear_title() -> void:
 		title_root = null
 
 
+## «Правила»: the sections at the left, the chosen one on a sheet of paper at the right.
+## The language is the «Язык» setting (ui/lang): English changes only these rules for now.
 func show_rules() -> void:
+	var lang := rules_lang()
+	var en := lang == "en"
+	var sections: Array = RulesText.sections(lang, OS.has_feature("mobile"))
 	var root := _overlay_root(Color(0.03, 0.02, 0.07, 0.86))
 	var center := FitCenter.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1144,9 +1209,32 @@ func show_rules() -> void:
 	panel.add_theme_stylebox_override("panel", _panel_box())
 	center.add_child(panel)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 14)
+	v.add_theme_constant_override("separation", 10 if phone_layout else 14)
 	panel.add_child(v)
-	v.add_child(_title("Правила"))
+	var title := "Rules" if en else "Правила"
+	var ok := WoodUI.button("Got it!" if en else "Понятно!", UI.GREEN, 30, Vector2(260, 64))
+	ok.pressed.connect(func(): _close_overlay(root))
+	if phone_layout:
+		v.add_child(_phone_header(title, ok))
+	else:
+		v.add_child(_title(title))
+	var room := FitCenter.safe_rect(root)
+	var k := WoodUI.font_scale
+	var tab_w := (230.0 if phone_layout else 300.0) * k
+	var w := minf(1500.0, room.size.x - (60.0 if phone_layout else 150.0))
+	var h := maxf(260.0, room.size.y - ((130.0 if phone_layout else 250.0) * k))
+	var body := HBoxContainer.new()
+	body.add_theme_constant_override("separation", 14)
+	v.add_child(body)
+	# The sections: a list that scrolls when it is taller than the window (a phone).
+	var tabs_scroll := ScrollContainer.new()
+	tabs_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	tabs_scroll.custom_minimum_size = Vector2(tab_w, h)
+	body.add_child(tabs_scroll)
+	var tabs := VBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 8)
+	tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tabs_scroll.add_child(tabs)
 	# A sheet of paper as big as the screen allows: ink letters read best on it.
 	var sheet := PanelContainer.new()
 	var sb := WoodUI.paper(WoodUI.PAPER, 0.0, 12)
@@ -1155,64 +1243,38 @@ func show_rules() -> void:
 	sb.content_margin_top = 14
 	sb.content_margin_bottom = 14
 	sheet.add_theme_stylebox_override("panel", sb)
-	v.add_child(sheet)
-	var room := FitCenter.safe_rect(root)
+	body.add_child(sheet)
 	var text := RichTextLabel.new()
 	text.bbcode_enabled = true
-	text.custom_minimum_size = Vector2(minf(1150.0, room.size.x - 150.0), maxf(300.0, room.size.y - 250.0 * WoodUI.font_scale))
+	text.custom_minimum_size = Vector2(maxf(300.0, w - tab_w - 14.0 - 38.0), h - 28.0)
 	text.add_theme_font_override("normal_font", WoodUI.REGULAR)
 	text.add_theme_font_override("bold_font", WoodUI.BOLD)
 	text.add_theme_font_size_override("normal_font_size", WoodUI.fs(22))
 	text.add_theme_font_size_override("bold_font_size", WoodUI.fs(23))
 	text.add_theme_color_override("default_color", WoodUI.INK)
-	text.text = RULES_TEXT.replace("#ffd75a", "#a3501c").replace("#9fe7ff", "#2a6585")
-	if OS.has_feature("mobile"):
-		text.text = text.text.replace("ПКМ — рассмотреть любую открытую карту. Пробел — ускорить анимации. F11 — полный экран. Esc — меню.",
-			"Подержи палец на открытой карте, чтобы рассмотреть её. Кнопка «Назад» — меню.").replace("кликни", "нажми") \
-			.replace("Клик по", "Нажатие на")
 	sheet.add_child(text)
-	var back := WoodUI.button("Понятно!", UI.GREEN, 30, Vector2(260, 64))
-	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	back.pressed.connect(func(): _close_overlay(root))
-	v.add_child(back)
+	var buttons: Array = []
+	var pick := func(i: int) -> void:
+		_rules_at = i
+		text.text = "[font_size=%d][b]%s[/b][/font_size]
+
+%s" % [WoodUI.fs(28), sections[i][0], sections[i][1]]
+		text.scroll_to_line(0)
+		for j in buttons.size():
+			WoodUI.set_tab(buttons[j], j == i)
+	for i in sections.size():
+		var b := WoodUI.tab(sections[i][0], 22, Vector2(tab_w - 12.0, 54))
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(pick.bind(i))
+		tabs.add_child(b)
+		buttons.append(b)
+	pick.call(clampi(_rules_at, 0, sections.size() - 1))
+	if not phone_layout:
+		ok.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		v.add_child(ok)
 	_pop_in(v)
-
-
-const RULES_TEXT := """[b][color=#ffd75a]Цель.[/color][/b] Снизь жизни соперника с 25 до 0.
-
-[b][color=#ffd75a]Герои и колоды.[/color][/b] Перед игрой каждый выбирает героя — это его колода из 40 карт и 4 земли. Земли бывают: Синие равнины, Кукурузные поля, Милые земли, Бесплодные болота, Песчаные и Ледяные земли, а у Лича — Призрачные. Колоды Лича и Древесной Ветви — фанатские, из мода для Tabletop Simulator.
-
-[b][color=#ffd75a]Подготовка.[/color][/b] Первый игрок определяется монеткой. У героев с землями двух типов (Лимонохват, Гантер, Пупырка, Марселин) игрок сам расставляет свои 4 земли. Каждый берёт 5 карт; один раз за игру можно сменить стартовую руку.
-
-[b][color=#ffd75a]Поле.[/color][/b] Четыре зоны. В зоне на твоей стороне лежит земля; на ней может стоять одно твоё существо, а под ней — одно строение. Существо атакует только то, что напротив в той же зоне.
-
-[b][color=#ffd75a]Ход.[/color][/b]
-1. Все твои карты подготавливаются (встают прямо).
-2. Возьми карту.
-3. Потрать 2 действия: разыгрывай карты, применяй способности или бери карту за 1 действие. Остаток действий в конце хода пропадает.
-4. Приём (флюп): поверни своё существо или строение, чтобы применить способность «ПРИЁМ >>>». Повёрнутое существо не атакует в этот ход, но защищается.
-5. Атака: все неповёрнутые существа обязаны атаковать (порядок выбираешь сам). Если напротив есть существо — оба наносят урон одновременно. Если пусто — урон получает сам соперник.
-
-[b][color=#ffd75a]Розыгрыш карт.[/color][/b] Стоимость в кружке — это и число действий, и сколько земель нужного типа ты должен контролировать. Радужным картам подходит любая земля. Перевёрнутые земли не считаются ни за какой тип. Карты стоимостью 0 можно играть в свой ход всегда.
-Существо можно сыграть в любую свою зону. Если там уже стоит твоё неповёрнутое существо, оно заменяется и уходит в сброс. Строения кладутся под землю и заменяются так же. Заклинания срабатывают и уходят в сброс.
-
-[b][color=#9fe7ff]Лёд.[/color][/b] Карты Ледяного Короля и Гантера замораживают земли (Ледяной жетон). На замёрзшую землю нельзя играть существ и строения. В свой ход можно потратить 1 действие и растопить лёд на своей земле — кликни по замёрзшей земле.
-
-[b][color=#ffd75a]Урон.[/color][/b] Урон на существах сохраняется между ходами. Когда урон достигает защиты, существо погибает и уходит в сброс владельца. «Восстановить урон» — снять урон с существа, «восстановить HP» — вернуть жизни игроку (не больше 25).
-
-[b][color=#ffd75a]Важно.[/color][/b] Первый игрок в самый первый ход не может применять приёмы и атаковать. Предела руки нет; пустая колода не приводит к поражению. Если у способности есть подходящая цель, её нужно выбрать.
-
-[b][color=#9fe7ff]Управление.[/color][/b] Перетащи карту из руки в зону — или кликни по карте, а затем по подсвеченной зоне. Клик по своему существу или строению открывает меню: Приём, способность, атака. Клик по своей колоде — взять карту за действие. ПКМ — рассмотреть любую открытую карту. Пробел — ускорить анимации. F11 — полный экран. Esc — меню.
-
-[b][color=#ffd75a]2 на 2.[/color][/b] Две команды по два игрока, напарники сидят друг напротив друга, ходы идут по кругу. У команды общие 40 жизней. Две твои земли смотрят на соперника слева, две — на соперника справа: существо атакует того, кто напротив его зоны. Средние две земли считаются соседними. Первые три игрока в свой первый ход не применяют приёмы и не атакуют. «Противник» в тексте карты — любой из двух соперников: если это важно, его выбираешь ты; «каждое существо противника» — существа обоих. Жетонов льда сколько угодно, как в игре вдвоём. Пустые места занимает ИИ, по сети — на ПК создателя комнаты.
-
-[b][color=#ffd75a]На троих.[/color][/b] Каждый сам за себя, у каждого 25 жизней, ходы идут по кругу. Две твои земли смотрят на соперника слева, две — на соперника справа. Первые два игрока в свой первый ход не применяют приёмы и не атакуют. «Противник» в тексте карты — любой из двух: если это важно, его выбираешь ты; «каждое существо противника» — существа обоих. Кто первым теряет все жизни, выбывает: его карты уходят со стола, а двое оставшихся доигрывают 1 на 1 на обычном поле, зона против зоны. Выбывший смотрит партию до конца. Побеждает последний.
-
-[b][color=#9fe7ff]На одном устройстве.[/color][/b] Играйте вдвоём за одним устройством: между ходами экран закрывается шторкой, чтобы соперник не подглядел твою руку. Если соперник должен выбрать карту из своей руки в твой ход, на экране появятся его карты — отвернись.
-
-[b][color=#9fe7ff]По сети.[/color][/b] Оба игрока подключаются к одной сети Radmin VPN (или сидят в одной локальной сети) и выбирают своих героев. Один нажимает «Создать игру» и сообщает другу свой адрес (в Radmin он вида 26.x.x.x), второй вводит этот адрес и жмёт «Подключиться». Если Windows спросит про брандмауэр — разреши доступ. У обоих должна быть одна и та же версия игры.
-Если связь пропала, партия не сбрасывается: она встаёт на паузу. Гость нажимает «Переподключиться» (или ждёт — игра сама пытается вернуться), и партия продолжается с того же места.
-"""
 
 
 # ================================================================ hero selection
@@ -1288,10 +1350,12 @@ func _new_board() -> void:
 	_battle_track = ""
 	stage.add_child(board)
 	board.start(game)
+	board.set_spectators(friend_cast.spectators)
 	_layout()
 	board.game_finished.connect(_on_game_over)
 	board.menu_requested.connect(show_pause)
-	board.chat_requested.connect(func(): social_ui.show_panel("chat", Social.GAME))
+	# Watching, the chat is the common one (the players' match chat is theirs).
+	board.chat_requested.connect(func(): social_ui.show_panel("chat", Social.COMMON if watch.active else Social.GAME))
 	board.items_requested.connect(_toggle_run_items)
 
 
@@ -2924,6 +2988,17 @@ func social_status() -> Array:
 	if net.mode == "watch":
 		return ["watch", "", "friends", "", inv]
 	return ["menu", "", "friends", "", inv]
+
+
+## The nicks of an online match for two by seat ("" where unknown): the watchers' hero panels.
+func match_nicks(my_seat: int) -> Array:
+	if not net.tour.is_empty() and net.tour.get("names") is Array and net.tour["names"].size() == 2:
+		return [String(net.tour["names"][0]), String(net.tour["names"][1])]
+	var out := ["", ""]
+	if my_seat == 0 or my_seat == 1:
+		out[my_seat] = account.nick
+		out[1 - my_seat] = _remote_nick
+	return out
 
 
 ## We play a match for two against a person online now (any: a room, a quick game, ranked, a direct link).

@@ -484,6 +484,7 @@ func _online() -> void:
 	main.ranked.show_rank()
 	await _wait(0.7)
 	await _check("rank")
+	await _leaderboard()
 	await _close_overlays()
 	await _rank_draft()
 	main.show_title()
@@ -509,6 +510,25 @@ func _online() -> void:
 	await _close_overlays()
 	main.show_title()
 	await _wait(0.3)
+
+
+## The «Лидерборд» window (leaderboard.gd) with made-up players: long nicks, a crown row, our own
+## row pinned under the list, and the list moving under a finger.
+func _leaderboard() -> void:
+	var lb = main.ranked.leaderboard
+	lb.show()
+	await _wait(0.3)
+	var players := []
+	for i in 20:
+		players.append({"nick": "Очень_длинный_ник_%d" % i if i % 4 == 1 else "player%d" % i, "av": "", "st": 11 - i / 2,
+			"pts": 3000 - i * 120, "w": 50 - i, "l": 10 + i, "rb": i == 0})
+	var nick: String = main.account.nick
+	main.account.nick = "gerk"
+	lb.fill({"op": "r_top", "players": players, "me": {"nick": "gerk", "st": 3, "pts": 400, "w": 9, "l": 8, "place": 57}})
+	main.account.nick = nick
+	await _wait(0.5)
+	await _check("leaderboard")
+	lb.close()
 
 
 ## The bans and the pick of a ranked match (no server: its state is set here), every deck in

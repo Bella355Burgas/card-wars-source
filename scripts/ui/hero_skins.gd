@@ -10,6 +10,11 @@ const CardDB = preload("res://scripts/core/card_db.gd")
 ## Nick in lower case -> {hero card -> the scan of its skin}.
 const SKINS := {
 	"f2f": {"billy": "res://assets/heroes/skins/billy_f2f.webp"},
+	# «Призмо 355»: drawn by Bella355Burgas, the tournament winner's prize.
+	"bella": {
+		"prismo_classic": "res://assets/heroes/skins/prismo_classic_355.webp",
+		"prismo": "res://assets/heroes/skins/prismo_355.webp",
+	},
 }
 
 

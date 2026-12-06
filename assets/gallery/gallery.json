@@ -1,0 +1,9 @@
+{
+	"pictures": [
+		{"file": "zimniy_les.png", "title": "Зимний лес", "author": "Заглушка"},
+		{"file": "zakat_nad_polem.png", "title": "Закат над полем", "author": "Заглушка"},
+		{"file": "nochnoy_zamok.png", "title": "Ночной замок", "author": "Заглушка"},
+		{"file": "konfetnye_holmy.png", "title": "Конфетные холмы", "author": "Заглушка"},
+		{"file": "gory_u_morya.png", "title": "Горы у моря", "author": "Заглушка"}
+	]
+}

@@ -20,6 +20,7 @@ const GamepadScript = preload("res://scripts/ui/gamepad.gd")
 const CardDB = preload("res://scripts/core/card_db.gd")
 const BugReport = preload("res://scripts/net/bug_report.gd")
 const BugReportDialog = preload("res://scripts/ui/bug_report_dialog.gd")
+const GalleryScript = preload("res://scripts/ui/gallery.gd")
 const UI = preload("res://scripts/ui/ui_kit.gd")
 const CustomDecks = preload("res://scripts/core/custom_decks.gd")
 const DeckShare = preload("res://scripts/net/deck_share.gd")
@@ -546,12 +547,15 @@ func show_title() -> void:
 	version.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	version.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	title_root.add_child(version)
-	# The bottom left corner: our Discord over the report button.
+	# The bottom left corner: the gallery, our Discord, the report button.
 	var corner := VBoxContainer.new()
 	corner.add_theme_constant_override("separation", 10)
 	corner.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 8)
 	corner.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	title_root.add_child(corner)
+	var gallery := WoodUI.button("Галерея", WoodUI.ORANGE, 20, Vector2(290, 50))
+	gallery.pressed.connect(show_gallery)
+	corner.add_child(gallery)
 	var discord := WoodUI.button("Наш Discord", WoodUI.BLUE, 20, Vector2(290, 50))
 	discord.pressed.connect(func(): OS.shell_open(DISCORD_LINK))
 	corner.add_child(discord)
@@ -562,6 +566,16 @@ func show_title() -> void:
 	_fit_title_column.call_deferred()
 	_offer_update.call_deferred()
 	_warn_folder.call_deferred()
+
+
+## «Галерея»: the players' drawings in a dark hall lit by torches (gallery.gd).
+func show_gallery() -> void:
+	if _overlay_open:
+		return
+	var root := _overlay_root(Color(0, 0, 0, 1))
+	var g := GalleryScript.new()
+	root.add_child(g)
+	g.closed.connect(func(): _close_overlay(root))
 
 
 ## The menu takes the part of the screen nothing hides (the cutout of a phone, the edges).

@@ -11,6 +11,7 @@ export_presets.cfg
 # Pictures, music and sounds come from an installed game (README)
 /assets/*
 !/assets/fonts/
+!/assets/gallery/
 /card_backs/
 /icon/
 game_path.txt

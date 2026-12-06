@@ -28,6 +28,9 @@ func _wait(s: float) -> void:
 func _run() -> void:
 	await _wait(3.0)
 	await _shot("gallery_1_menu.png")
+	# A second argument: the address of a test list on a server.
+	if OS.get_cmdline_user_args().size() > 1:
+		load("res://scripts/ui/gallery.gd").server_list = OS.get_cmdline_user_args()[1]
 	main.show_gallery()
 	await _wait(0.75)
 	await _shot("gallery_2_intro_a.png")
@@ -40,7 +43,25 @@ func _run() -> void:
 	g.step(1)
 	await _wait(1.0)
 	await _shot("gallery_5_scrolled.png")
+	# The end of the row: a picture from the server is there when the test gave one.
+	var back_to: float = g.target
+	g.target = g._hi()
+	await _wait(1.2)
+	await _shot("gallery_5b_end.png")
+	g.target = back_to
+	await _wait(1.0)
 	g.open_picture(g.current())
 	await _wait(0.6)
 	await _shot("gallery_6_zoom.png")
+	g.close_picture()
+	await _wait(0.4)
+	g.close()
+	await _wait(0.45)
+	await _shot("gallery_7_exit_a.png")
+	await _wait(0.4)
+	await _shot("gallery_8_exit_b.png")
+	await _wait(0.65)
+	await _shot("gallery_9_exit_dark.png")
+	await _wait(1.0)
+	await _shot("gallery_10_menu_again.png")
 	quit()

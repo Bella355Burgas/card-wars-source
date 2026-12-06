@@ -8,6 +8,11 @@ extends Control
 ## The drawings: assets/gallery/ (README.md there). gallery.json lists them with the name and
 ## the author; a picture in the folder that is not on the list still hangs, under its file name.
 ##
+## From the server: when SERVER_LIST is set, the hall also takes the drawings the moderator
+## approved there (the Telegram bot puts them in that list): they are downloaded once and kept
+## in user://gallery_cache, the last list too, so they show without the internet as well.
+## The list's format and the plan for the bot: assets/gallery/README.md.
+##
 ## Light: the hall is one rect drawn by a shader (gallery_hall.gdshader) that gets the torches on
 ## the screen as uniforms, and each flame is a small rect with its own shader. Nothing is redrawn
 ## by the script each frame (the leaves on the menu once lagged for that).
@@ -21,6 +26,17 @@ const HALL := preload("res://shaders/gallery_hall.gdshader")
 const DIR := "res://assets/gallery/"
 const LIST := "res://assets/gallery/gallery.json"
 const PICS := ["png", "jpg", "jpeg", "webp"]
+## The list of approved drawings on the server (JSON, like gallery.json, with "url" in place of
+## "file"). Empty: only the folder. For example "https://home-server.tail8c9fef.ts.net/gallery/list.json".
+const SERVER_LIST := ""
+static var server_list := SERVER_LIST    # a test can point it at its own server
+## Where players send their drawings (the Telegram bot): the button «Прислать рисунок» opens it.
+## Empty: no button. For example "https://t.me/имя_бота".
+const SUBMIT_LINK := ""
+const CACHE := "user://gallery_cache/"
+const MAX_BYTES := 8 * 1024 * 1024   # a bigger picture from the server is not taken
+const WIND := preload("res://shaders/gallery_wind.gdshader")
+const SMOKE := preload("res://shaders/gallery_smoke.gdshader")
 
 # The hall in units of the 1080-high stage.
 const BOX := Vector2(500, 375)       # the picture with its mat
@@ -52,6 +68,10 @@ var _hover := -1
 var _zoom: Control
 var _zoom_i := -1
 var _loading := {}                   # path -> frame index, while a picture loads in the background
+var _downloads: Array = []           # frame indexes waiting for their picture from the server
+var _http: HTTPRequest               # one request at a time: the list, then the pictures
+var _http_busy := false
+var _closing := false
 
 
 ## The drawings to hang: the list first, then the pictures in the folder that are not on it.
@@ -101,6 +121,8 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true
 	items = load_items()
+	for it in _cached_remote():
+		_add_remote_item(it)
 	var black := ColorRect.new()
 	black.color = Color.BLACK
 	black.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -137,6 +159,12 @@ func _ready() -> void:
 	scroll = _start_scroll()
 	target = scroll
 	_play_intro()
+	if server_list != "":
+		_http = HTTPRequest.new()
+		_http.timeout = 12.0
+		_http.body_size_limit = MAX_BYTES
+		add_child(_http)
+		_fetch_list()
 
 
 ## KeyNav (key_nav.gd) leaves the arrows to the hall.
@@ -225,6 +253,14 @@ func _add_frame(i: int) -> void:
 
 
 func _load_picture(i: int) -> void:
+	if items[i].has("url"):
+		var cached := _cache_path(items[i]["url"])
+		if FileAccess.file_exists(cached):
+			_set_image(i, FileAccess.get_file_as_bytes(cached))
+		else:
+			_downloads.append(i)
+			_next_download()
+		return
 	var path: String = DIR + items[i]["file"]
 	if ResourceLoader.exists(path):
 		if ResourceLoader.load_threaded_request(path, "Texture2D") == OK:
@@ -236,6 +272,115 @@ func _load_picture(i: int) -> void:
 	var img := Image.load_from_file(ProjectSettings.globalize_path(path))
 	if img != null and not img.is_empty():
 		frames[i]["pic"].texture = ImageTexture.create_from_image(img)
+
+
+# ---------------------------------------------------------------- the server
+
+func _cache_path(url: String) -> String:
+	var ext := url.get_extension().to_lower().get_slice("?", 0)
+	return CACHE + url.md5_text() + "." + (ext if PICS.has(ext) else "img")
+
+
+## The list from the last time: the drawings show at once, even without the internet.
+func _cached_remote() -> Array:
+	if server_list == "" or not FileAccess.file_exists(CACHE + "list.json"):
+		return []
+	return _parse_remote(FileAccess.get_file_as_string(CACHE + "list.json"))
+
+
+func _parse_remote(text: String) -> Array:
+	var data = JSON.parse_string(text)
+	if data is Dictionary:
+		data = data.get("pictures", [])
+	if not (data is Array):
+		return []
+	var out: Array = []
+	for d in data:
+		if d is Dictionary and str(d.get("url", "")) != "":
+			var url := str(d["url"])
+			if not url.begins_with("http"):
+				url = server_list.get_base_dir().path_join(url)
+			out.append({"url": url, "file": url.get_file(), "title": str(d.get("title", "")),
+				"author": str(d.get("author", ""))})
+	return out
+
+
+func _add_remote_item(it: Dictionary) -> bool:
+	for old in items:
+		if old.get("url", "") == it["url"]:
+			return false
+	items.append(it)
+	return true
+
+
+func _fetch_list() -> void:
+	_http_busy = true
+	_http.request_completed.connect(_on_list, CONNECT_ONE_SHOT)
+	if _http.request(server_list) != OK:
+		_http_busy = false
+
+
+func _on_list(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	_http_busy = false
+	if result == HTTPRequest.RESULT_SUCCESS and code == 200:
+		var text := body.get_string_from_utf8()
+		var fresh := _parse_remote(text)
+		DirAccess.make_dir_recursive_absolute(CACHE)
+		var f := FileAccess.open(CACHE + "list.json", FileAccess.WRITE)
+		if f != null:
+			f.store_string(text)
+			f.close()
+		var added := false
+		for it in fresh:
+			if _add_remote_item(it):
+				added = true
+				_add_torch(items.size())
+				torches.back()["ignite"] = 0.0 if _intro_on else 1.0
+				_add_frame(items.size() - 1)
+		if added:
+			_layout()
+	_next_download()
+
+
+func _next_download() -> void:
+	if _http == null or _http_busy or _downloads.is_empty() or _closing:
+		return
+	var i: int = _downloads.pop_front()
+	_http_busy = true
+	_http.request_completed.connect(_on_picture.bind(i), CONNECT_ONE_SHOT)
+	if _http.request(items[i]["url"]) != OK:
+		_http_busy = false
+		_next_download()
+
+
+func _on_picture(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray, i: int) -> void:
+	_http_busy = false
+	if result == HTTPRequest.RESULT_SUCCESS and code == 200 and _set_image(i, body):
+		DirAccess.make_dir_recursive_absolute(CACHE)
+		var f := FileAccess.open(_cache_path(items[i]["url"]), FileAccess.WRITE)
+		if f != null:
+			f.store_buffer(body)
+			f.close()
+	_next_download()
+
+
+## A picture from bytes (png, jpg or webp): false when it is not a picture.
+func _set_image(i: int, bytes: PackedByteArray) -> bool:
+	if bytes.size() < 12:
+		return false
+	var img := Image.new()
+	var err := ERR_FILE_UNRECOGNIZED
+	# By the first bytes of the file, not by its name.
+	if bytes[0] == 0x89 and bytes[1] == 0x50 and bytes[2] == 0x4E and bytes[3] == 0x47:
+		err = img.load_png_from_buffer(bytes)
+	elif bytes[0] == 0xFF and bytes[1] == 0xD8:
+		err = img.load_jpg_from_buffer(bytes)
+	elif bytes.slice(0, 4).get_string_from_ascii() == "RIFF" and bytes.slice(8, 12).get_string_from_ascii() == "WEBP":
+		err = img.load_webp_from_buffer(bytes)
+	if err != OK or img.is_empty():
+		return false
+	frames[i]["pic"].texture = ImageTexture.create_from_image(img)
+	return true
 
 
 func texture_of(i: int) -> Texture2D:
@@ -251,6 +396,11 @@ func _build_ui() -> void:
 	back.name = "Back"
 	back.pressed.connect(close)
 	ui.add_child(back)
+	if SUBMIT_LINK != "":
+		var send := WoodUI.button("Прислать рисунок", WoodUI.GO, 22, Vector2(260, 60))
+		send.name = "Send"
+		send.pressed.connect(func(): OS.shell_open(SUBMIT_LINK))
+		ui.add_child(send)
 	var title := WoodUI.label("Галерея", 64, WoodUI.GOLD, 14)
 	title.name = "Title"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -313,6 +463,8 @@ func _layout() -> void:
 	_hall_mat.set_shader_parameter("unit", u)
 	var back: Control = ui.get_node("Back")
 	back.position = Vector2(24, 24) * u
+	if ui.has_node("Send"):
+		ui.get_node("Send").position = Vector2(24 + 200 + 16, 24) * u
 	var title: Label = ui.get_node("Title")
 	title.size = Vector2(size.x, 0)
 	title.position = Vector2(0, 10 * u)
@@ -530,7 +682,7 @@ func _skip_intro() -> void:
 # ---------------------------------------------------------------- input
 
 func _gui_input(event: InputEvent) -> void:
-	if _zoom != null:
+	if _zoom != null or _closing:
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -581,7 +733,7 @@ func _frame_at(at: Vector2) -> int:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not (event is InputEventKey and event.pressed) or not is_visible_in_tree() or is_queued_for_deletion():
+	if not (event is InputEventKey and event.pressed) or not is_visible_in_tree() or is_queued_for_deletion() 			or _closing:
 		return
 	var k := event as InputEventKey
 	var dir := 0
@@ -734,5 +886,76 @@ func close_picture(now := false) -> void:
 	tw.tween_callback(z.queue_free)
 
 
+# ---------------------------------------------------------------- the way out
+
+## A gust runs through the hall from left to right: each torch bends and goes out with a wisp of
+## smoke, the pictures sink into the dark, and only then the menu comes back.
 func close() -> void:
-	closed.emit()
+	if _closing:
+		return
+	_closing = true
+	close_picture(true)
+	if _intro != null:
+		_intro.kill()
+	_intro_on = false
+	_spark.visible = false
+	_spark_light = 0.0
+	_hover = -1
+	target = scroll
+	for b in ui.find_children("*", "BaseButton", true, false):
+		(b as BaseButton).disabled = true
+	create_tween().tween_property(ui, "modulate:a", 0.0, 0.25)
+	var gust := ColorRect.new()
+	gust.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	gust.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var gm := ShaderMaterial.new()
+	gm.shader = WIND
+	gm.set_shader_parameter("rect_size", size)
+	gust.material = gm
+	add_child(gust)
+	move_child(gust, ui.get_index())
+	var blown := {}
+	var tw := create_tween()
+	tw.tween_method(func(f: float):
+		gm.set_shader_parameter("front", f)
+		var at := f * (size.x + 900.0 * u) - 300.0 * u
+		for i in torches.size():
+			if not blown.has(i) and (i * _slot() - scroll) * u < at:
+				blown[i] = true
+				_blow(i), 0.0, 1.0, 1.2)
+	tw.tween_callback(func():
+		for tr in torches:
+			tr["ignite"] = 0.0)
+	# A moment of dark, then back to the menu.
+	tw.tween_interval(0.55)
+	tw.tween_callback(func(): closed.emit())
+
+
+func _blow(i: int) -> void:
+	var tr: Dictionary = torches[i]
+	var x: float = i * _slot() - scroll
+	if tr["ignite"] <= 0.0 or x < -150.0 or x > _view_w() + 150.0:
+		tr["ignite"] = 0.0
+		return
+	var mat: ShaderMaterial = tr["flame"]
+	var tw := create_tween()
+	tw.tween_method(func(v): mat.set_shader_parameter("wind", v), 0.0, 1.0, 0.18)
+	tw.parallel().tween_method(func(v): tr["ignite"] = v, float(tr["ignite"]), 0.0, 0.38) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN).set_delay(0.06)
+	tw.tween_callback(_smoke.bind(i))
+
+
+func _smoke(i: int) -> void:
+	var t: Control = torches[i]["node"]
+	var puff := ColorRect.new()
+	puff.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	puff.size = Vector2(110, 230) * u
+	puff.position = Vector2(-40, -225) * u
+	var m := ShaderMaterial.new()
+	m.shader = SMOKE
+	m.set_shader_parameter("seed", float(i) * 1.37)
+	puff.material = m
+	t.add_child(puff)
+	var tw := puff.create_tween()
+	tw.tween_method(func(v): m.set_shader_parameter("progress", v), 0.0, 1.0, 1.4)
+	tw.tween_callback(puff.queue_free)

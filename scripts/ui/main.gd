@@ -33,6 +33,7 @@ const Updater = preload("res://scripts/net/updater.gd")
 const AILevels = preload("res://scripts/ai/ai_levels.gd")
 const Backdrop = preload("res://scripts/ui/backdrop.gd")
 const Winter = preload("res://scripts/ui/winter.gd")
+const LeafCurtain = preload("res://scripts/ui/leaf_curtain.gd")
 const TrainRun = preload("res://scripts/train/train_run.gd")
 const RunScreen = preload("res://scripts/ui/run_screen.gd")
 const DailyBoard = preload("res://scripts/net/daily_board.gd")
@@ -95,6 +96,7 @@ const THEME_OF := {"finn": "finn", "fionna": "finn", "fern": "finn", "flame_prin
 const THEMES := ["finn", "jake", "bmo", "pb", "marceline", "ice_king", "lemongrab", "lsp"]
 var stage: Control
 var overlay: CanvasLayer
+var leaves                         # the season that covers the screen as a game starts (leaf_curtain.gd)
 var menu_layer: CanvasLayer        # the main menu, over the stage and under the windows
 var board = null
 var _folder_warned := false     # the warning about a folder the game cannot update in, once a launch
@@ -293,6 +295,8 @@ func _ready() -> void:
 	overlay = CanvasLayer.new()
 	overlay.layer = 20
 	add_child(overlay)
+	leaves = LeafCurtain.new()
+	add_child(leaves)
 	var social_layer := CanvasLayer.new()
 	social_layer.layer = 25
 	add_child(social_layer)
@@ -826,6 +830,11 @@ func show_settings() -> void:
 		_save_setting("ui", "winter", Winter.on)
 		winter.text = _winter_text())
 	left.add_child(winter)
+	var curtain := WoodUI.button(_curtain_text(), UI.PURPLE, 24, bsize)
+	curtain.pressed.connect(func():
+		LeafCurtain.pick(LeafCurtain.next_pick())
+		curtain.text = _curtain_text())
+	left.add_child(curtain)
 	var backs := WoodUI.button("Рубашка карт", UI.PURPLE, 24, bsize)
 	backs.pressed.connect(_pick_card_back)
 	left.add_child(backs)
@@ -1169,6 +1178,10 @@ func _set_phone_look(phone: bool) -> void:
 		show_title()
 
 
+func _curtain_text() -> String:
+	return "Анимация начала: " + LeafCurtain.pick_name(LeafCurtain.picked())
+
+
 func _winter_text() -> String:
 	return "Новый год: " + ("вкл" if Winter.on else "выкл")
 
@@ -1343,6 +1356,7 @@ func _prepare_local_game(first: int, humans: Array, coin_text: String, curtains:
 
 
 func _new_board() -> void:
+	_start_curtain()
 	if board != null:
 		board.queue_free()      # a game started over another one: its table goes
 	board = Board.new()
@@ -1357,6 +1371,24 @@ func _new_board() -> void:
 	# Watching, the chat is the common one (the players' match chat is theirs).
 	board.chat_requested.connect(func(): social_ui.show_panel("chat", Social.COMMON if watch.active else Social.GAME))
 	board.items_requested.connect(_toggle_run_items)
+
+
+## The season comes over the screen as it was (the menu), the table is made under it, and when the
+## season has covered it all it goes off to the right and shows the table. If something already
+## covers the screen (a clan assault waited under it), the game is ready: it goes now.
+func _start_curtain() -> void:
+	if leaves == null:
+		return
+	if leaves.covered:
+		leaves.blow()
+		return
+	if not LeafCurtain.enabled():
+		return
+	leaves.cover("", "")
+	leaves.hold = true
+	get_tree().create_timer(leaves._fall_time() + 0.35).timeout.connect(func():
+		if leaves.hold:
+			leaves.blow())
 
 
 ## Tab in a fight of «Бесконечный поезд»: the hero's items over the table, and away again.

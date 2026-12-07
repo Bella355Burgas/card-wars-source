@@ -32,7 +32,7 @@ const EDGE := 320.0               # how soft the edge of what comes in is (px)
 
 const CFG := "user://settings.cfg"  # «Настройки → Анимация начала игры» (ui/start_fx)
 const SEASONS := ["leaves", "snow", "spring", "summer"]
-const PICKS := ["", "leaves", "snow", "spring", "summer", "off"]   # "" = by the month
+const PICKS := ["", "random", "leaves", "snow", "spring", "summer", "off"]   # "" = by the month
 
 const COLORS := [Color("#e8a33c"), Color("#d9682b"), Color("#b8402a"), Color("#f2c94c"),
 	Color("#9b5a2a"), Color("#c98a2e"), Color("#7f9a3a"), Color("#a3b13f"), Color("#e07b39")]
@@ -104,7 +104,8 @@ func _ready() -> void:
 	_bake()
 
 
-## The player's pick in the settings: one of SEASONS, "" (by the month) or "off".
+## The player's pick in the settings: one of SEASONS, "" (by the month), "random" (another
+## season every game) or "off".
 static func picked() -> String:
 	var cf := ConfigFile.new()
 	cf.load(CFG)
@@ -130,11 +131,12 @@ static func pick_name(s: String) -> String:
 		"snow": return "зима"
 		"spring": return "весна"
 		"summer": return "лето"
+		"random": return "случайно"
 		"off": return "выкл"
 	return "по сезону"
 
 
-## The next pick for the settings button: по сезону → осень → зима → весна → лето → выкл.
+## The next pick for the settings button: по сезону → случайно → осень → зима → весна → лето → выкл.
 static func next_pick() -> String:
 	return PICKS[(PICKS.find(picked()) + 1) % PICKS.size()]
 
@@ -169,7 +171,10 @@ func cover(title: String, text: String, cancel := Callable()) -> void:
 		return
 	covered = true
 	var s := season if season != "" else picked()
-	mode = s if s in SEASONS else by_month()
+	if s == "random":
+		mode = SEASONS.pick_random()
+	else:
+		mode = s if s in SEASONS else by_month()
 	var img := get_viewport().get_texture().get_image()
 	_shot = ImageTexture.create_from_image(img) if img != null else null
 	_leaves.clear()
@@ -330,7 +335,6 @@ const FISH_KINDS := 6
 
 const WATER_SHADER := """
 shader_type canvas_item;
-uniform sampler2D screen_tex : hint_screen_texture, filter_linear;
 uniform float front = -100000.0;
 uniform float back = -100000.0;
 uniform float edge = 320.0;
@@ -373,7 +377,16 @@ void fragment() {
 	} else {
 		vec2 off = vec2(sin(px.y * 0.035 + t * 2.0) + sin(px.x * 0.021 + px.y * 0.017 - t * 1.3),
 			cos(px.x * 0.03 + t * 1.7) + cos(px.y * 0.019 - px.x * 0.013 + t * 1.1)) * 4.0 * f;
-		vec3 under = texture(screen_tex, SCREEN_UV + off * SCREEN_PIXEL_SIZE).rgb;
+		vec2 q = px + off;                             // the sandy bottom (nothing of the screen shows through)
+		float ripple = sin(q.y * 0.045 + sin(q.x * 0.006) * 3.0 + noise(q / 140.0) * 4.0);
+		vec3 under = mix(vec3(0.86, 0.78, 0.56), vec3(0.95, 0.88, 0.66), ripple * 0.5 + 0.5);
+		under = mix(under, vec3(0.62, 0.66, 0.48), smoothstep(0.55, 0.8, noise(q / 230.0)) * 0.7);   // weedy patches
+		vec2 pc = floor(q / 70.0);                     // pebbles and shells here and there
+		float ph = hash(pc + 11.0);
+		vec2 pp = (pc + 0.25 + 0.5 * vec2(hash(pc + 2.0), hash(pc + 5.0))) * 70.0;
+		float pr = 5.0 + 9.0 * hash(pc + 9.0);
+		float peb = step(0.8, ph) * smoothstep(pr, pr - 2.0, length(q - pp));
+		under = mix(under, mix(vec3(0.55, 0.52, 0.48), vec3(0.95, 0.72, 0.68), step(0.93, ph)), peb);
 		vec3 shallow = vec3(0.12, 0.66, 0.74);
 		vec3 deepc = vec3(0.02, 0.27, 0.48);
 		vec3 tint = mix(shallow, deepc, deep * 0.7);
@@ -585,9 +598,9 @@ func _draw_all() -> void:
 	if _shot != null:
 		_art.draw_texture_rect(_shot, Rect2(Vector2.ZERO, s), false)
 	match mode:
-		"leaves": _band(0.0, s.y, Color(0.22, 0.12, 0.05, 0.92), Color(0.16, 0.08, 0.03, 0.95), _cover_at)
-		"snow": _band(0.0, s.y, Color(0.84, 0.90, 0.97, 0.95), Color(0.74, 0.83, 0.94, 0.97), _cover_at)
-		"spring": _band(0.0, s.y, Color(0.30, 0.52, 0.20, 0.95), Color(0.14, 0.32, 0.10, 0.97), _cover_at)
+		"leaves": _band(0.0, s.y, Color(0.22, 0.12, 0.05), Color(0.16, 0.08, 0.03), _cover_at)
+		"snow": _band(0.0, s.y, Color(0.84, 0.90, 0.97), Color(0.74, 0.83, 0.94), _cover_at)
+		"spring": _band(0.0, s.y, Color(0.30, 0.52, 0.20), Color(0.14, 0.32, 0.10), _cover_at)
 		"summer":
 			return                        # the water (a shader) and the fish (_top) are over it
 	_draw_things()

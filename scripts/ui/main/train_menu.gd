@@ -14,6 +14,7 @@ const RunScreen = preload("res://scripts/ui/run_screen.gd")
 const DailyBoard = preload("res://scripts/net/daily_board.gd")
 const DailyScreen = preload("res://scripts/ui/daily_screen.gd")
 const FitCenter = preload("res://scripts/ui/fit_center.gd")
+const AlltimeScreen = preload("res://scripts/ui/train_alltime_screen.gd")
 
 const PROOF_PATH := "user://daily_proof.gz"
 
@@ -59,6 +60,11 @@ func open_run() -> void:
 		m._close_overlay(root)
 		show_daily_board())
 	v.add_child(board)
+	var records := WoodUI.button("Рекорды за всё время", Color(0.16, 0.6, 0.56), 30, Vector2(520, 70))
+	records.pressed.connect(func():
+		m._close_overlay(root)
+		show_alltime_board())
+	v.add_child(records)
 	var back := WoodUI.button("Назад", UI.PURPLE, 30, Vector2(520, 64))
 	back.pressed.connect(func():
 		m._close_overlay(root)
@@ -111,6 +117,22 @@ func show_daily_board() -> void:
 	screen.login_requested.connect(func():
 		m._close_overlay(root)
 		m.show_login(show_daily_board))
+
+
+## «Рекорды за всё время»: the best run of every player (train_alltime_screen.gd), over the game.
+## `-- --mock-train-board` on the command line fills it with made-up rows (until the server has it).
+func show_alltime_board() -> void:
+	var root := m._overlay_root(Color(0.03, 0.02, 0.07, 1.0))
+	root.add_child(WoodUI.table())
+	var center := FitCenter.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(center)
+	var screen = AlltimeScreen.new()
+	screen.setup(m.net.relay_url, m.account, "--mock-train-board" in OS.get_cmdline_user_args())
+	center.add_child(screen)
+	screen.closed.connect(func():
+		m._close_overlay(root)
+		open_run())
 
 
 ## A train of the day is over (lost or given up): its result is kept, sent to the table

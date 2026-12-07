@@ -102,6 +102,9 @@ var game = null
 var title_root: Control = null
 var net: Node
 var _overlay_open := false
+## The tabs of the settings window and the one open last (show_settings).
+const SETTINGS_TABS := [["sound", "Звук"], ["view", "Вид"], ["game", "Игра"]]
+var _settings_tab := "sound"
 var ui_zoom := 1.0
 ## A phone: everything twice as big (Phone.SCALE), the table cut to its middle (board.gd).
 ## Tests set it before the scene enters the tree.
@@ -733,7 +736,8 @@ func _mode_tile(text: String, color: Color, cards: Array, on_press: Callable) ->
 	return b
 
 
-## Every setting in one window, in two columns: from the main menu and from the pause menu.
+## The settings window: three tabs («Звук», «Вид», «Игра»), only the open tab is built.
+## From the main menu and from the pause menu; the last tab stays open for the next time.
 func show_settings() -> void:
 	if _overlay_open:
 		return
@@ -745,97 +749,123 @@ func show_settings() -> void:
 	panel.add_theme_stylebox_override("panel", _panel_box())
 	center.add_child(panel)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 16)
+	v.add_theme_constant_override("separation", 10 if phone_layout else 16)
 	panel.add_child(v)
 	var close := WoodUI.button("Готово", UI.GREEN, 28, Vector2(300, 62))
 	close.pressed.connect(func(): _close_overlay(root))
 	if phone_layout:
-		# A phone: «Готово» in the header, the five rows of buttons fit the screen's height.
-		v.add_child(_phone_header("Настройки", close))
+		v.add_child(_phone_header("Настройки", close))      # a phone: «Готово» in the header
 	else:
 		v.add_child(_title("Настройки"))
-	var left: Container
-	var right: Container
-	var bsize := Vector2(400, 60)
+	# The buttons of a tab: two columns on a PC, three on a phone.
+	var cols := 3 if phone_layout else 2
+	var bsize := Vector2(340, Phone.TOUCH) if phone_layout else Vector2(400, 60)
+	var gap := Vector2(12, 10) if phone_layout else Vector2(18, 14)
+	var tabs := HBoxContainer.new()
+	tabs.alignment = BoxContainer.ALIGNMENT_CENTER
+	tabs.add_theme_constant_override("separation", 12)
+	v.add_child(tabs)
+	# The page keeps the size of the biggest tab («Вид»: 4 rows on a PC, 3 on a phone),
+	# so the window does not jump when the tab changes.
+	var rows := 3 if phone_layout else 4
+	var page := VBoxContainer.new()
+	page.add_theme_constant_override("separation", int(gap.y))
+	page.custom_minimum_size = Vector2(cols * bsize.x + (cols - 1) * gap.x, rows * bsize.y + (rows - 1) * gap.y)
+	v.add_child(page)
+	var tab_buttons := {}
+	var open_tab := func(key: String):
+		_settings_tab = key
+		for k in tab_buttons:
+			WoodUI.set_tab(tab_buttons[k], k == key)
+		for ch in page.get_children():
+			page.remove_child(ch)
+			ch.queue_free()
+		var grid := GridContainer.new()
+		grid.columns = cols
+		grid.add_theme_constant_override("h_separation", int(gap.x))
+		grid.add_theme_constant_override("v_separation", int(gap.y))
+		grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		match key:
+			"sound":
+				_settings_sound(page, grid, bsize)
+			"view":
+				_settings_view(grid, bsize, root)
+			_:
+				_settings_game(grid, bsize, root)
+		page.add_child(grid)
+	for t in SETTINGS_TABS:
+		var tb := WoodUI.tab(t[1], 26, Vector2(220, Phone.TOUCH if phone_layout else 54))
+		tb.pressed.connect(open_tab.bind(t[0]))
+		tab_buttons[t[0]] = tb
+		tabs.add_child(tb)
+	open_tab.call(_settings_tab if tab_buttons.has(_settings_tab) else "sound")
+	if not phone_layout:
+		close.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		v.add_child(close)
+	_pop_in(v)
+
+
+## «Звук»: the two sliders above, the buttons of the sounds in `grid`.
+func _settings_sound(page: Container, grid: Container, bsize: Vector2) -> void:
 	if phone_layout:
-		# A phone: both sliders on one line, the buttons in three columns.
-		v.add_theme_constant_override("separation", 10)
-		var vols := HBoxContainer.new()
+		var vols := HBoxContainer.new()          # a phone: both sliders on one line
 		vols.alignment = BoxContainer.ALIGNMENT_CENTER
 		vols.add_theme_constant_override("separation", 24)
 		vols.add_child(_volume_row())
 		vols.add_child(_volume_row(true))
-		v.add_child(vols)
-		var grid := GridContainer.new()
-		grid.columns = 3
-		grid.add_theme_constant_override("h_separation", 12)
-		grid.add_theme_constant_override("v_separation", 10)
-		v.add_child(grid)
-		left = grid
-		right = grid
-		bsize = Vector2(340, Phone.TOUCH)
+		page.add_child(vols)
 	else:
-		v.add_child(_volume_row())
-		v.add_child(_volume_row(true))
-		var cols := HBoxContainer.new()
-		cols.add_theme_constant_override("separation", 18)
-		v.add_child(cols)
-		left = VBoxContainer.new()
-		left.add_theme_constant_override("separation", 14)
-		cols.add_child(left)
-		right = VBoxContainer.new()
-		right.add_theme_constant_override("separation", 14)
-		cols.add_child(right)
+		page.add_child(_volume_row())
+		page.add_child(_volume_row(true))
 	var sfx := get_node("/root/Sfx")
 	var clicks := WoodUI.button("Звук кнопок: " + sfx.button_sound_name(), UI.PURPLE, 24, bsize)
 	clicks.pressed.connect(func():
 		await get_tree().create_timer(0.12).timeout
 		sfx.next_button_sound()
 		clicks.text = "Звук кнопок: " + sfx.button_sound_name())
-	left.add_child(clicks)
+	grid.add_child(clicks)
 	var sounds := WoodUI.button("Звуки: " + sfx.sound_set_name(), UI.PURPLE, 24, bsize)
 	sounds.pressed.connect(func():
 		await get_tree().create_timer(0.12).timeout
 		sfx.next_sound_set()
 		sounds.text = "Звуки: " + sfx.sound_set_name())
-	right.add_child(sounds)
+	grid.add_child(sounds)
 	var voices := WoodUI.button(_voices_text(), UI.PURPLE, 24, bsize)
 	voices.pressed.connect(func():
 		sfx.set_voices(not sfx.voices_on)
 		voices.text = _voices_text())
-	right.add_child(voices)
-	var speed := WoodUI.button("Скорость хода " + Board.speed_text(Board.turn_speed), UI.PURPLE, 24, bsize)
-	speed.pressed.connect(func():
-		Board.turn_speed = Board.next_speed(Board.turn_speed)
-		_save_setting("ui", "turn_speed", Board.turn_speed)
-		speed.text = "Скорость хода " + Board.speed_text(Board.turn_speed))
-	left.add_child(speed)
+	grid.add_child(voices)
+
+
+## «Вид»: how the cards, the table and the windows look. A new toggle of the look is one more
+## button added to `grid` (the page grows a row if it needs one).
+func _settings_view(grid: Container, bsize: Vector2, root: Control) -> void:
 	var foil := WoodUI.button(_foil_text(), UI.PURPLE, 24, bsize)
 	foil.pressed.connect(func():
 		CardView.foil_on = not CardView.foil_on
 		_save_setting("ui", "foil", CardView.foil_on)
 		foil.text = _foil_text()
 		get_tree().call_group("card_views", "refresh_foil"))
-	left.add_child(foil)
+	grid.add_child(foil)
 	var bg := WoodUI.button(_background_text(), UI.PURPLE, 24, bsize)
 	bg.pressed.connect(func(): _pick_background(func(): bg.text = _background_text()))
-	left.add_child(bg)
+	grid.add_child(bg)
 	var winter := WoodUI.button(_winter_text(), UI.PURPLE, 24, bsize)
 	winter.pressed.connect(func():
 		Winter.set_on(not Winter.on, get_tree())
 		_save_setting("ui", "winter", Winter.on)
 		winter.text = _winter_text())
-	left.add_child(winter)
+	grid.add_child(winter)
 	var backs := WoodUI.button("Рубашка карт", UI.PURPLE, 24, bsize)
 	backs.pressed.connect(_pick_card_back)
-	left.add_child(backs)
+	grid.add_child(backs)
 	var zoom := WoodUI.button(_zoom_text(), UI.BLUE, 24, bsize)
 	zoom.pressed.connect(func():
 		ui_zoom = zooms()[(zooms().find(ui_zoom) + 1) % zooms().size()]
 		_save_setting("ui", "zoom", ui_zoom)
 		apply_zoom()
 		zoom.text = _zoom_text())
-	right.add_child(zoom)
+	grid.add_child(zoom)
 	var font := WoodUI.button(_font_text(), UI.BLUE, 24, bsize)
 	font.pressed.connect(func():
 		WoodUI.font_scale = WoodUI.FONTS[(WoodUI.FONTS.find(WoodUI.font_scale) + 1) % WoodUI.FONTS.size()]
@@ -846,18 +876,13 @@ func show_settings() -> void:
 		if board == null and title_root != null:
 			show_title()
 		show_settings())
-	right.add_child(font)
+	grid.add_child(font)
 	if not OS.has_feature("mobile") and not phone_layout:
 		var full := WoodUI.button("Полный экран F11", UI.BLUE, 24, bsize)
 		full.pressed.connect(func():
 			var w := get_window()
 			w.mode = Window.MODE_WINDOWED if w.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN)
-		right.add_child(full)
-	var lang := WoodUI.button(_lang_text(), UI.BLUE, 24, bsize)
-	lang.pressed.connect(func():
-		_save_setting("ui", "lang", "en" if rules_lang() == "ru" else "ru")
-		lang.text = _lang_text())
-	right.add_child(lang)
+		grid.add_child(full)
 	if phone_device:
 		var pc := WoodUI.button(_pc_look_text(), UI.BLUE, 24, bsize)
 		pc.pressed.connect(func():
@@ -871,25 +896,36 @@ func show_settings() -> void:
 			_overlay_open = false
 			_set_phone_look(not phone_layout)
 			show_settings())
-		right.add_child(pc)
+		grid.add_child(pc)
+
+
+## «Игра»: the speed of a turn, the language of the rules, the rules, the keys and the pad.
+func _settings_game(grid: Container, bsize: Vector2, root: Control) -> void:
+	var speed := WoodUI.button("Скорость хода " + Board.speed_text(Board.turn_speed), UI.PURPLE, 24, bsize)
+	speed.pressed.connect(func():
+		Board.turn_speed = Board.next_speed(Board.turn_speed)
+		_save_setting("ui", "turn_speed", Board.turn_speed)
+		speed.text = "Скорость хода " + Board.speed_text(Board.turn_speed))
+	grid.add_child(speed)
+	var lang := WoodUI.button(_lang_text(), UI.BLUE, 24, bsize)
+	lang.pressed.connect(func():
+		_save_setting("ui", "lang", "en" if rules_lang() == "ru" else "ru")
+		lang.text = _lang_text())
+	grid.add_child(lang)
 	var rules := WoodUI.button("Правила", UI.ORANGE, 24, bsize)
 	rules.pressed.connect(show_rules)
-	right.add_child(rules)
+	grid.add_child(rules)
 	if not OS.has_feature("mobile") and not phone_layout:
 		var controls := WoodUI.button("Управление", UI.ORANGE, 24, bsize)
 		controls.pressed.connect(show_controls)
-		left.add_child(controls)
+		grid.add_child(controls)
 	# A phone shows it only with a pad plugged in.
 	if not phone_layout or get_node("/root/Gamepad").connected():
 		var pad_b := WoodUI.button("Геймпад", UI.ORANGE, 24, bsize)
 		pad_b.pressed.connect(func():
 			_close_overlay(root)
 			show_gamepad())
-		right.add_child(pad_b)
-	if not phone_layout:
-		close.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		v.add_child(close)
-	_pop_in(v)
+		grid.add_child(pad_b)
 
 
 ## «Геймпад»: the buttons of the pad's actions (a press on one waits for the new button) and

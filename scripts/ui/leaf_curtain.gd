@@ -1,5 +1,5 @@
 extends CanvasLayer
-## The curtain at the start of a game (main.gd) and of a clan assault (main/clan_siege.gd): the
+## The curtain at the start of a game (main.gd, any mode): the
 ## screen is covered by the season, and when the game is ready it goes. Everything comes in from the left and goes off
 ## to the right:
 ##   autumn — leaves blow in, a gust takes them away;  winter — the same with snow;
@@ -38,9 +38,9 @@ const COLORS := [Color("#e8a33c"), Color("#d9682b"), Color("#b8402a"), Color("#f
 	Color("#9b5a2a"), Color("#c98a2e"), Color("#7f9a3a"), Color("#a3b13f"), Color("#e07b39")]
 
 var covered := false
-var hold := false                 # a check from the clan menu: no assault keeps it, it goes by its timer
+var hold := false                 # a game start: it goes by its timer (main._start_curtain)
 var mode := "leaves"              # this time: leaves / snow / spring / summer (set on cover)
-var season := ""                  # forces one (a check); "" = the clan menu's pick or the month
+var season := ""                  # forces one; "" = the settings' pick or the month
 var _state := ""                  # "" | "fall" | "still" | "blow"
 var _t := 0.0                     # seconds since this state began
 var _leaves: Array = []           # leaves, flakes, tufts and flowers

@@ -39,9 +39,15 @@ func _init() -> void:
 func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_RESIZED:
+			# Also the rows that came before the window had its size: placed again, then moving.
 			for b: Dictionary in _bubbles:
 				if not b["gone"]:
 					b["goal"] = radius(b["place"])
+					if not Rect2(Vector2.ZERO, size).has_point(b["pos"]) or b["r"] < 1.0:
+						b["r"] = b["goal"] * 0.3
+						b["pos"] = _free_spot(b["goal"])
+						b["vel"] = Vector2.from_angle(randf() * TAU) * _speed()
+			_wake()
 		NOTIFICATION_VISIBILITY_CHANGED:
 			_wake()
 

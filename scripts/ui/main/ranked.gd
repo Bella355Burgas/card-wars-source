@@ -26,6 +26,7 @@ const TILE := Vector2(96, 132)
 const TILE_PHONE := Vector2(82, 113)  # a phone: 11 of them across the screen at the full scale
 const BUBBLES_ASK := {"op": "r_top", "n": 20}   # the top for the bubbles (rows of one game drop out)
 const BUBBLES_EVERY := 60.0           # seconds between two asks while the rank window is open
+const BUBBLES_RETRY := 5.0            # seconds to the next ask while none has been answered
 
 var m: Main
 var _root: Control = null           # the rank window or the quick game window
@@ -245,14 +246,17 @@ func show_rank() -> void:
 ## open (the leaderboard window over it brings its own table: bubbles_from).
 func _bubbles_loop(root: Control) -> void:
 	var tree := m.get_tree()
+	var have := false
 	while root == _root and is_instance_valid(root):
 		if not leaderboard.is_open():
 			var answer: Dictionary = await m.social.ask(BUBBLES_ASK)
 			if root != _root or not is_instance_valid(root):
 				return
 			if answer.get("op") == "r_top":
+				have = true
 				bubbles_from(Leaderboard.table(answer))
-		await tree.create_timer(BUBBLES_EVERY).timeout
+		# No answer yet (the link was down or slow): again soon, then once a minute.
+		await tree.create_timer(BUBBLES_EVERY if have else BUBBLES_RETRY).timeout
 
 
 ## The rows of the leaderboard (Leaderboard.table) to the bubbles of the open rank window.

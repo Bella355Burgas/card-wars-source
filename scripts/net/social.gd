@@ -29,6 +29,9 @@ const WATCH_NONE := "Сейчас мою игру смотреть нельзя"
 ## A watcher to the players of the match it watches (watch.gd): the counter of watchers on their table.
 const WATCH_ON := "Смотрю твою игру"
 const WATCH_OFF := "Больше не смотрю твою игру"
+## A player to its watchers (friend_cast.gd): every watcher of the match, so a watcher's table shows
+## them too (watch.gd). WATCH_LIST + nicks joined by ", ", cut to fit TEXT_MAX.
+const WATCH_LIST := "Зрители игры: "
 const RESULTS_KEPT := 20            # results of games waiting for the link
 ## Why a request failed, as a short line for the player.
 const REASONS := {"offline": "Нет связи", "timeout": "Нет связи", "token": "Нужно войти снова", "none": "Игрока нет в сети",
@@ -402,7 +405,7 @@ func _push_status() -> void:
 ## A private message of the eye (WATCH_ASK / WATCH_CODE / WATCH_NONE): handled, never shown.
 static func is_service(text: String) -> bool:
 	text = text.strip_edges()
-	return text in [WATCH_ASK, WATCH_NONE, WATCH_ON, WATCH_OFF] or watch_code_in(text) != ""
+	return text in [WATCH_ASK, WATCH_NONE, WATCH_ON, WATCH_OFF] or watch_code_in(text) != "" or text.begins_with(WATCH_LIST.strip_edges())
 
 
 ## The watch code in a message of the form WATCH_CODE + code, or "".
@@ -417,6 +420,34 @@ static func watch_code_in(text: String) -> String:
 		if not ((ch >= "A" and ch <= "Z") or (ch >= "0" and ch <= "9")):
 			return ""
 	return code
+
+
+
+## The message of WATCH_LIST for these nicks: as many as fit in one message.
+static func watch_list_text(nicks: Array) -> String:
+	var text := WATCH_LIST.strip_edges()
+	var first := true
+	for n in nicks:
+		var add := (" " if first else ", ") + String(n)
+		if text.length() + add.length() > TEXT_MAX:
+			break
+		text += add
+		first = false
+	return text
+
+
+## The nicks of a WATCH_LIST message, null when the text is not one.
+static func watch_list_in(text: String):
+	text = text.strip_edges()
+	var head := WATCH_LIST.strip_edges()
+	if not text.begins_with(head):
+		return null
+	var out := []
+	for n in text.substr(head.length()).split(",", false):
+		n = n.strip_edges().substr(0, 24)
+		if n != "" and not out.has(n):
+			out.append(n)
+	return out
 
 
 static func reason(r: String) -> String:

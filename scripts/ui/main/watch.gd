@@ -30,6 +30,7 @@ var _link_root: Control = null  # the link to the server is lost
 var _switching := false         # main's _end_game while the next game is set: watching goes on
 var _retry_token := 0
 var _told: Array = []           # the players told we watch (Social.WATCH_ON): told WATCH_OFF when we stop
+var _lists := {}                # player nick -> the watchers it told us of (Social.WATCH_LIST)
 
 
 func _init(main: Main) -> void:
@@ -130,6 +131,7 @@ func stop() -> void:
 	for nick in _told:
 		m.social.say(nick, Social.WATCH_OFF)
 	_told = []
+	_lists = {}
 	m.net.close()
 	_close_link()
 	if _end_root != null and is_instance_valid(_end_root):
@@ -240,6 +242,7 @@ func _begin(d: Dictionary) -> void:
 		m.board.hero_ui[key]["side"] = -1
 	m.board.sync()
 	_tell_players(m.board.watch_nicks)
+	_show_spectators()
 	m.board.show_chat_button(true)      # the friends panel: the chat, another match to watch
 	m.board.set_chat_unread(m.social.unread_total())
 	m.board.live_replay = true
@@ -259,6 +262,28 @@ func _tell_players(nicks: Array) -> void:
 			m.social.say(nick, Social.WATCH_ON)
 			if not _told.has(nick):
 				_told.append(nick)
+
+
+## A player of the match we watch tells who watches it (Social.WATCH_LIST, social_panel.gd).
+func on_list(player: String, nicks: Array) -> void:
+	if not active or m.board == null or not is_instance_valid(m.board) or not m.board.watch_nicks.has(player):
+		return
+	_lists[player] = nicks
+	_show_spectators()
+
+
+## The eye in the corner of our table, as the players have it: we and every watcher the players
+## told us of. A player with an older game tells nothing: then it is only us.
+func _show_spectators() -> void:
+	if m.board == null or not is_instance_valid(m.board):
+		return
+	var me: String = m.account.nick if m.account.logged_in() and m.account.nick != "" else "Ты"
+	var all := [me]
+	for p in _lists:
+		for n in _lists[p]:
+			if not all.has(n):
+				all.append(n)
+	m.board.set_spectators(all)
 
 
 ## The players' nicks of a watched match's head ("nicks", by seat; "" where unknown).

@@ -10,9 +10,11 @@ extends RefCounted
 ## their number in its corner (board.set_spectators); one gone offline or doing something else drops out.
 ## The two players pass on whom they were told of ("specs" in the match), so both tables show every
 ## watcher of the match, whoever it came to watch (a private message may reach only a friend).
+## The watchers who told us get the whole list back (Social.WATCH_LIST): their tables show it too.
 
 const NetScript = preload("res://scripts/net/net.gd")
 const Replay = preload("res://scripts/core/replay.gd")
+const Social = preload("res://scripts/net/social.gd")
 ## How long the room server may take to give the watch code of the new room.
 const CODE_WAIT_MS := 8000
 ## How often the watchers' statuses are checked while somebody watches.
@@ -24,6 +26,7 @@ var _game = null            # the match it streams
 var spectators: Array = []  # the nicks of those who watch our match now (ours and the other player's)
 var _mine: Array = []       # the watchers who told us (Social.WATCH_ON)
 var _theirs: Array = []     # the watchers the other player was told of (its "specs" message)
+var _sent := {}             # watcher -> the list it was last sent (Social.WATCH_LIST)
 var _poll_at := 0
 var _polling := false
 
@@ -111,6 +114,20 @@ func _update() -> void:
 			all.append(n)
 	spectators = all
 	_show()
+	_tell_watchers()
+
+
+## Our watchers learn who else watches (each one only when its list is new to it).
+## TODO(server): the room server knows the watchers of a room; it could send them the list itself
+## (with the nicks of watchers by a room's own watch code, who tell nobody).
+func _tell_watchers() -> void:
+	for n in _sent.keys():
+		if not _mine.has(n):
+			_sent.erase(n)
+	for n in _mine:
+		if _sent.get(n) != spectators:
+			_sent[n] = spectators.duplicate()
+			m.social.say(n, Social.watch_list_text(spectators))
 
 
 ## main._process: one who left without saying so (closed the game, lost the link) drops out.
@@ -158,3 +175,4 @@ func stop() -> void:
 	spectators.clear()
 	_mine.clear()
 	_theirs.clear()
+	_sent.clear()

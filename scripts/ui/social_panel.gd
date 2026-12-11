@@ -623,6 +623,11 @@ func _watch_message(ch: String, msg: Dictionary) -> bool:
 			else:
 				m.friend_cast.spectator_off(ch)
 		return true
+	var list = Social.watch_list_in(text)
+	if list != null:
+		if msg.get("live", false):
+			m.watch.on_list(ch, list)
+		return true
 	if text == Social.WATCH_ASK:
 		_answer_watch(ch)
 		return true

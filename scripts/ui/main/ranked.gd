@@ -139,6 +139,12 @@ func show_rank() -> void:
 	_bubbles = RankBubbles.new()
 	v.get_parent().add_child(_bubbles)
 	v.get_parent().move_child(_bubbles, 0)
+	v.get_parent().add_child(_bubbles.clouds)          # the phrases' clouds over the text
+	_bubbles.my_nick = m.account.nick
+	_bubbles.set_my_phrase(String(m._load_setting("rank", "phrase", "")))
+	var root := _root
+	_bubbles.blocked = func() -> bool: return _top_overlay() != root
+	_bubbles.edit_phrase.connect(_edit_phrase)
 	_bubbles_loop(_root)
 	var name_l := WoodUI.label("…", 48, Color.WHITE, 10)
 	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -257,6 +263,80 @@ func _bubbles_loop(root: Control) -> void:
 				bubbles_from(Leaderboard.table(answer))
 		# No answer yet (the link was down or slow): again soon, then once a minute.
 		await tree.create_timer(BUBBLES_EVERY if have else BUBBLES_RETRY).timeout
+
+
+## The window on top of all (closing ones, which take no clicks, do not count).
+func _top_overlay() -> Control:
+	for i in range(m.overlay.get_child_count() - 1, -1, -1):
+		var c := m.overlay.get_child(i) as Control
+		if c != null and c.visible and c.mouse_filter != Control.MOUSE_FILTER_IGNORE and not c.is_queued_for_deletion():
+			return c
+	return null
+
+
+## «Моя фраза»: a right click (a long press) on our own bubble. A word or two that the others see in
+## a cloud when they click our bubble.
+func _edit_phrase() -> void:
+	var root: Control = m._message_overlay("Моя фраза", "Её увидят, когда нажмут на твою аватарку")
+	var box: Control = root.get_meta("box")
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 16)
+	box.add_child(col)
+	var edit := LineEdit.new()
+	WoodUI.edit(edit, 30)
+	edit.max_length = RankBubbles.PHRASE_MAX
+	edit.placeholder_text = "Привет!"
+	edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	edit.custom_minimum_size = Vector2(420, 64)
+	edit.text = _bubbles.my_phrase if _bubbles != null and is_instance_valid(_bubbles) else ""
+	col.add_child(edit)
+	var count := WoodUI.label("", 20, UI.CREAM, 4, UI.UI_FONT)
+	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	col.add_child(count)
+	var recount := func(t: String): count.text = "%d / %d" % [t.length(), RankBubbles.PHRASE_MAX]
+	recount.call(edit.text)
+	edit.text_changed.connect(recount)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 14)
+	col.add_child(row)
+	var done := func(text):
+		if text != null:
+			_set_phrase(String(text))
+		m._close_overlay(root)
+	var save := WoodUI.button("Сохранить", UI.GREEN, 26, Vector2(200, 58))
+	save.pressed.connect(func(): done.call(edit.text))
+	edit.text_submitted.connect(func(t: String): done.call(t))
+	row.add_child(save)
+	var wipe := WoodUI.button("Очистить", UI.ORANGE, 26, Vector2(180, 58))
+	wipe.pressed.connect(func():
+		edit.clear()
+		recount.call(""))
+	row.add_child(wipe)
+	var cancel := WoodUI.button("Отмена", WoodUI.BACK, 26, Vector2(180, 58))
+	cancel.pressed.connect(func(): done.call(null))
+	row.add_child(cancel)
+	edit.grab_focus.call_deferred()
+	edit.caret_column = edit.text.length()
+
+
+## Keeps our phrase (on this PC; for the others, on the server once it can) and shows it.
+func _set_phrase(text: String) -> void:
+	var phrase := RankBubbles.clean_phrase(text)
+	m._save_setting("rank", "phrase", phrase)
+	if _bubbles != null and is_instance_valid(_bubbles):
+		_bubbles.set_my_phrase(phrase)
+	send_phrase(phrase)
+
+
+# TODO(server): the server has no phrases yet. Expected exchange (the social link, like r_top):
+#   -> {"op": "r_phrase", "text": <at most 15 letters, one line, "" clears it>}
+#   <- {"op": "s_done", "r": ""} or {"op": "s_done", "r": <reason>} (the server filters the text)
+#   and every row of r_top gets "phrase": <that text, or "" / absent>.
+# Until then nothing is sent: the phrase stays on this PC (settings.cfg [rank] phrase) and only our
+# own bubble here says it.
+func send_phrase(_text: String) -> void:
+	pass
 
 
 ## The rows of the leaderboard (Leaderboard.table) to the bubbles of the open rank window.

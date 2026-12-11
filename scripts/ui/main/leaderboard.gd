@@ -52,7 +52,7 @@ static func row(d: Dictionary) -> Dictionary:
 	var l := maxi(0, int(d.get("l", 0)))
 	return {"nick": String(d.get("nick", "")), "av": String(d.get("av", "")), "st": maxi(0, int(d.get("st", 0))),
 		"pts": maxi(0, int(d.get("pts", 0))), "w": w, "l": l, "games": w + l, "rb": d.get("rb") == true,
-		"col": String(d.get("col", ""))}
+		"col": String(d.get("col", "")), "phrase": String(d.get("phrase", ""))}
 
 
 ## Whether a is above b: the higher stage, then more points, more wins, fewer losses, then the nick.

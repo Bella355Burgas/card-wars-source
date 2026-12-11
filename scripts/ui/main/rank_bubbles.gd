@@ -21,7 +21,21 @@ const SPEED_MAX := 1.7
 const TINT := Color(0.92, 0.92, 0.92, 0.75)   # a bit dimmed: seen well, text over them still reads
 const RING_TINT := 0.9               # the alpha of the ring against TINT.a
 
-var _bubbles: Array = []              # of Dictionary: nick, av, tex, place, pos, vel, r, goal, a, gone
+const Cloud = preload("res://scripts/ui/main/rank_cloud.gd")
+const PHRASE_MAX := 15                # letters of a phrase: a word or two
+
+signal edit_phrase                    # a right click (a long press) on our own bubble
+
+var my_nick := ""                     # our bubble: its phrase is my_phrase, and only it can be edited
+var my_phrase := ""
+var blocked := Callable()             # true while a window lies over the rank window: no clicks then
+## The clouds of the phrases: a layer over the window's text (ranked.gd puts it at the end of the
+## panel), in the same place as the bubbles.
+var clouds := Control.new()
+var _clouds := {}                     # nick -> Cloud
+var _hover := false
+
+var _bubbles: Array = []              # of Dictionary: nick, av, tex, place, pos, vel, r, goal, a, gone, phrase
 var _unit := PackedVector2Array()     # a circle of radius 1
 var _uvs := PackedVector2Array()
 
@@ -29,6 +43,7 @@ var _uvs := PackedVector2Array()
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	clip_contents = true
+	clouds.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for i in POINTS:
 		var d := Vector2.from_angle(TAU * float(i) / float(POINTS))
 		_unit.append(d)
@@ -71,6 +86,7 @@ func set_rows(rows: Array) -> void:
 	for b: Dictionary in _bubbles:
 		if want.has(b["nick"]) and not b["gone"]:
 			var r: Dictionary = want[b["nick"]]
+			b["phrase"] = _phrase_of(r)
 			b["place"] = int(r.get("place", 1))
 			b["goal"] = radius(b["place"])
 			if String(r.get("av", "")) != b["av"]:
@@ -86,8 +102,85 @@ func set_rows(rows: Array) -> void:
 		var goal := radius(place)
 		_bubbles.append({"nick": nick, "av": String(r.get("av", "")), "tex": Avatar.cached(nick, String(r.get("av", ""))),
 			"place": place, "pos": _free_spot(goal), "vel": Vector2.from_angle(randf() * TAU) * _speed(),
-			"r": goal * 0.3, "goal": goal, "a": 0.0, "gone": false})
+			"r": goal * 0.3, "goal": goal, "a": 0.0, "gone": false, "phrase": _phrase_of(r)})
 	_wake()
+
+
+# ================================================================ phrases
+
+## The phrase of a row: ours from this PC (until the server keeps it), the others' from the server.
+func _phrase_of(r: Dictionary) -> String:
+	if my_nick != "" and String(r.get("nick", "")) == my_nick:
+		return my_phrase
+	return clean_phrase(String(r.get("phrase", "")))
+
+
+## One line of at most PHRASE_MAX letters, without the spaces at its ends.
+static func clean_phrase(s: String) -> String:
+	s = s.replace("\r", " ").replace("\n", " ").replace("\t", " ").strip_edges()
+	return s.left(PHRASE_MAX).strip_edges()
+
+
+## Our phrase changed: our bubble says it from now on.
+func set_my_phrase(s: String) -> void:
+	my_phrase = clean_phrase(s)
+	for b: Dictionary in _bubbles:
+		if b["nick"] == my_nick:
+			b["phrase"] = my_phrase
+
+
+## The bubble at p (the one drawn on top), {} if none.
+func bubble_at(p: Vector2) -> Dictionary:
+	var hit := {}
+	for b: Dictionary in _bubbles:
+		if b["gone"] or b["a"] < 0.5:
+			continue
+		var r: float = b["r"]
+		if p.distance_squared_to(b["pos"]) <= r * r and (hit.is_empty() or b["place"] < hit["place"]):
+			hit = b
+	return hit
+
+
+## A click on a bubble shows its phrase in a cloud (only here: nothing goes to the server).
+func say(b: Dictionary) -> void:
+	var nick: String = b["nick"]
+	var cloud: Cloud = _clouds.get(nick)
+	if cloud == null:
+		cloud = Cloud.new()
+		clouds.add_child(cloud)
+		_clouds[nick] = cloud
+	var phrase: String = b["phrase"]
+	cloud.say(phrase if phrase != "" else "…", phrase == "")
+	_wake()
+
+
+func _input(event: InputEvent) -> void:
+	if _bubbles.is_empty() or not is_visible_in_tree() \
+			or not (event is InputEventMouseButton or event is InputEventMouseMotion):
+		return
+	var hovered := get_viewport().gui_get_hovered_control()
+	var free: bool = not (hovered is BaseButton or hovered is LineEdit) and not (blocked.is_valid() and blocked.call())
+	var b: Dictionary = bubble_at(make_input_local(event).position) if free else {}
+	if event is InputEventMouseMotion:
+		if b.is_empty() == _hover:
+			_hover = not b.is_empty()
+			Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if _hover else Input.CURSOR_ARROW)
+		return
+	if b.is_empty() or not event.pressed:
+		return
+	if event.button_index == MOUSE_BUTTON_LEFT:
+		say(b)
+		get_viewport().set_input_as_handled()
+	elif event.button_index == MOUSE_BUTTON_RIGHT and b["nick"] == my_nick and my_nick != "":
+		edit_phrase.emit()          # a right click, or a long press on a phone (TouchInput)
+		get_viewport().set_input_as_handled()
+
+
+func _exit_tree() -> void:
+	if _hover:
+		Input.set_default_cursor_shape(Input.CURSOR_ARROW)
+	if clouds != null and is_instance_valid(clouds) and clouds.get_parent() == null:
+		clouds.free()
 
 
 ## The avatars came from the server (Avatar.fetch): the bubbles show them.
@@ -191,6 +284,15 @@ func _process(delta: float) -> void:
 				a["vel"] += nrm * k * mb
 				b["vel"] -= nrm * k * ma
 	queue_redraw()
+	# The clouds follow their bubbles; a bubble that leaves takes its cloud.
+	if not _clouds.is_empty():
+		for b: Dictionary in _bubbles:
+			var c: Cloud = _clouds.get(b["nick"])
+			if c != null and c.active():
+				if b["gone"]:
+					c.hide_now()
+				else:
+					c.follow(b["pos"], b["r"], clouds.size, dt)
 	if _bubbles.is_empty():
 		set_process(false)
 

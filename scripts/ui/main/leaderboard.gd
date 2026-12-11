@@ -176,6 +176,10 @@ func refresh() -> void:
 		fill(answer)
 
 
+func is_open() -> bool:
+	return _root != null and is_instance_valid(_root)
+
+
 func close() -> void:
 	if _root != null and is_instance_valid(_root):
 		m._close_overlay(_root)
@@ -200,6 +204,7 @@ func fill(answer: Dictionary) -> void:
 		return
 	var nick: String = m.account.nick
 	var rows := table(answer)
+	m.ranked.bubbles_from(rows)          # the bubbles behind the rank window follow the table
 	_note.visible = rows.is_empty()
 	_note.text = "Пока никто не сыграл больше одной игры в рейтинге"
 	for r: Dictionary in rows:

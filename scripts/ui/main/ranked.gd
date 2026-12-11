@@ -11,6 +11,8 @@ const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 const FitCenter = preload("res://scripts/ui/fit_center.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
 const Leaderboard = preload("res://scripts/ui/main/leaderboard.gd")
+const RankBubbles = preload("res://scripts/ui/main/rank_bubbles.gd")
+const Avatar = preload("res://scripts/net/avatar.gd")
 
 const RANK_COLORS := [Color(0.85, 0.55, 0.32), Color(0.78, 0.82, 0.88), Color(1.0, 0.8, 0.3), Color(0.5, 0.88, 1.0)]
 const GREY := Color(0.5, 0.5, 0.52)
@@ -22,10 +24,13 @@ const DRAFT_COLS := 8
 const DRAFT_COLS_PHONE := 11        # a phone: two rows, the whole draft on the screen without scrolling
 const TILE := Vector2(96, 132)
 const TILE_PHONE := Vector2(82, 113)  # a phone: 11 of them across the screen at the full scale
+const BUBBLES_ASK := {"op": "r_top", "n": 20}   # the top for the bubbles (rows of one game drop out)
+const BUBBLES_EVERY := 60.0           # seconds between two asks while the rank window is open
 
 var m: Main
 var _root: Control = null           # the rank window or the quick game window
 var _rank_ui := {}                  # its labels: "name", "bar", "points", "record", "season", "find", "soon"
+var _bubbles: RankBubbles = null    # the top 10 floating behind the rank window (rank_bubbles.gd)
 var _search: Control = null         # the search overlay
 var _search_kind := ""              # "rank", or "q2" / "q3" / "q4" (the quick game of so many players)
 var _search_t0 := 0
@@ -113,6 +118,7 @@ func _close_window() -> void:
 		m._close_overlay(_root)
 	_root = null
 	_rank_ui = {}
+	_bubbles = null
 
 
 func _back_button(v: Control) -> void:
@@ -128,6 +134,11 @@ func show_rank() -> void:
 	if _need_account():
 		return
 	var v := _window("Рейтинг")
+	# The avatars of the top 10 float behind everything of the window (the panel's first child).
+	_bubbles = RankBubbles.new()
+	v.get_parent().add_child(_bubbles)
+	v.get_parent().move_child(_bubbles, 0)
+	_bubbles_loop(_root)
 	var name_l := WoodUI.label("…", 48, Color.WHITE, 10)
 	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(name_l)
@@ -228,6 +239,32 @@ func show_rank() -> void:
 	var answer: Dictionary = await m.social.ask({"op": "r_me"})
 	if answer.get("op") == "r_me":
 		_fill_rank(answer)
+
+
+## The top for the bubbles: asked when the window opens and every BUBBLES_EVERY seconds while it is
+## open (the leaderboard window over it brings its own table: bubbles_from).
+func _bubbles_loop(root: Control) -> void:
+	var tree := m.get_tree()
+	while root == _root and is_instance_valid(root):
+		if not leaderboard.is_open():
+			var answer: Dictionary = await m.social.ask(BUBBLES_ASK)
+			if root != _root or not is_instance_valid(root):
+				return
+			if answer.get("op") == "r_top":
+				bubbles_from(Leaderboard.table(answer))
+		await tree.create_timer(BUBBLES_EVERY).timeout
+
+
+## The rows of the leaderboard (Leaderboard.table) to the bubbles of the open rank window.
+func bubbles_from(rows: Array) -> void:
+	if _bubbles == null or not is_instance_valid(_bubbles):
+		return
+	var top: Array = rows.slice(0, RankBubbles.TOP)
+	_bubbles.set_rows(top)
+	var b := _bubbles
+	await Avatar.fetch(m.get_tree(), m.net.relay_url, top)
+	if is_instance_valid(b):
+		b.refresh_textures()
 
 
 func _fill_rank(d: Dictionary) -> void:

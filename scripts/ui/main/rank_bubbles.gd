@@ -13,7 +13,7 @@ const PlaceBadge = preload("res://scripts/ui/place_badge.gd")
 
 const TOP := 10
 const POINTS := 40                    # the sides of a circle
-const R_FIRST := 0.115                # the radius of the 1st place, of sqrt(the area of the window)
+const R_FIRST := 0.0575               # the radius of the 1st place, of sqrt(the area of the window)
 const R_STEP := 0.055                 # each next place: so much of the 1st one smaller
 const SPEED := 0.13                   # the cruise speed, of sqrt(the area) per second
 const SPEED_MIN := 0.6                # of SPEED: never slower (nothing stands still or sticks)
@@ -50,7 +50,7 @@ func _notification(what: int) -> void:
 func radius(place: int) -> float:
 	var side := sqrt(maxf(size.x * size.y, 1.0))
 	var r := side * R_FIRST * (1.0 - R_STEP * float(clampi(place, 1, TOP) - 1))
-	return minf(r, minf(size.x, size.y) * 0.22)
+	return minf(r, minf(size.x, size.y) * 0.11)
 
 
 func _speed() -> float:

@@ -21,7 +21,9 @@ static func load_packs() -> void:
 	loaded = true
 	var packs := []
 	# The newest first: a pack loaded later does not replace what is already there.
-	var state := PatchLoader.read_state()
+	# Not with a pack named in game_path.txt: the downloaded updates carry the game's own scripts
+	# (*.gd.remap), and those would quietly run instead of the project's changed ones.
+	var state := {} if _hinted_pck() != "" else PatchLoader.read_state()
 	for part: String in ["patch", "full"]:
 		var f: Dictionary = state.get(part, {})
 		if not f.is_empty():
@@ -37,6 +39,14 @@ static func load_packs() -> void:
 		push_warning("No pictures or sounds: install the game, or write the path to CardWars.pck in game_path.txt (README).")
 	else:
 		print("Pictures and sounds from the installed game (%d packs)" % used)
+
+
+## The pack game_path.txt names, "" when there is none.
+static func _hinted_pck() -> String:
+	if not FileAccess.file_exists(HINT):
+		return ""
+	var hint := FileAccess.get_file_as_string(HINT).strip_edges()
+	return hint if hint.get_extension() == "pck" and FileAccess.file_exists(hint) else ""
 
 
 ## The installed game's CardWars.pck, "" when it is not found.

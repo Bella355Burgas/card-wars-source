@@ -18,8 +18,8 @@ const R_STEP := 0.055                 # each next place: so much of the 1st one 
 const SPEED := 0.13                   # the cruise speed, of sqrt(the area) per second
 const SPEED_MIN := 0.6                # of SPEED: never slower (nothing stands still or sticks)
 const SPEED_MAX := 1.7
-const TINT := Color(0.82, 0.82, 0.82, 0.42)   # dimmed and half seen through: text over them reads
-const RING_TINT := 0.55               # the alpha of the ring against TINT.a
+const TINT := Color(0.92, 0.92, 0.92, 0.75)   # a bit dimmed: seen well, text over them still reads
+const RING_TINT := 0.9               # the alpha of the ring against TINT.a
 
 var _bubbles: Array = []              # of Dictionary: nick, av, tex, place, pos, vel, r, goal, a, gone
 var _unit := PackedVector2Array()     # a circle of radius 1

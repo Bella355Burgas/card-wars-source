@@ -26,6 +26,7 @@ const CardView = preload("res://scripts/ui/card_view.gd")
 const UI = preload("res://scripts/ui/ui_kit.gd")
 const SoundIndex = preload("res://scripts/ui/sound_index.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
+const Social = preload("res://scripts/net/social.gd")
 const FitCenter = preload("res://scripts/ui/fit_center.gd")
 const TouchInput = preload("res://scripts/ui/touch_input.gd")
 const CardZoom = preload("res://scripts/ui/card_zoom.gd")
@@ -766,9 +767,12 @@ func set_chat_unread(n: int) -> void:
 
 
 ## A chat message of the match in the log: the nick in gold, no BBCode of the other PC.
-func add_chat_log(nick: String, text: String) -> void:
-	log_box.append_text("[color=#ffd75a]%s:[/color] [color=#f6efe0]%s[/color]
-" % [nick.replace("[", "[lb]"), text.replace("[", "[lb]")])
+## at: when it was sent (unix seconds), shown small in the device's time.
+func add_chat_log(nick: String, text: String, at := 0.0) -> void:
+	var tm := Social.time_text(at)
+	log_box.append_text("[color=#ffd75a]%s:[/color] [color=#f6efe0]%s[/color]%s
+" % [nick.replace("[", "[lb]"), text.replace("[", "[lb]"),
+		"" if tm == "" else "  [font_size=15][color=#9a917f]%s[/color][/font_size]" % tm])
 
 
 ## Tournament: the organizer changed the time per turn or the undo. Both sides take the new

@@ -51,7 +51,7 @@ var status_fn := Callable()
 var link_up := false
 var count := 0                      # accounts online (with ours)
 var requests: Array = []            # nicks that asked us to be friends, not answered yet
-var chats := {}                     # channel -> Array of {"nick", "text", "rb", "tag", "me": bool, "sys": bool}
+var chats := {}                     # channel -> Array of {"nick", "text", "rb", "tag", "me": bool, "sys": bool, "at": unix seconds UTC, none for old history}
 var unread := {}                    # channel -> new messages nobody has looked at
 var open_channel := "-"             # the channel the player looks at now (its messages are read at once)
 var best := 0                       # the record of the train to report
@@ -207,6 +207,7 @@ func _on_data(d: Dictionary) -> void:
 			for m in d.get("chat", []):
 				if m is Dictionary:
 					log.append(_msg(m))
+			_keep_times(log, old)
 			# Messages we got before the link dropped are not shown twice: the server's history wins.
 			chats[COMMON] = log if not log.is_empty() or old.is_empty() else old
 			for r: Dictionary in _results:
@@ -257,8 +258,48 @@ func _on_data(d: Dictionary) -> void:
 
 func _msg(d: Dictionary) -> Dictionary:
 	var nick := String(d.get("nick", ""))
-	return {"nick": nick, "text": String(d.get("text", "")).substr(0, TEXT_MAX), "rb": d.get("rb") == true,
+	var out := {"nick": nick, "text": String(d.get("text", "")).substr(0, TEXT_MAX), "rb": d.get("rb") == true,
 		"tag": String(d.get("tag", "")), "col": String(d.get("col", "")), "me": account != null and nick == account.nick and nick != ""}
+	# TODO(server): send "t": <unix seconds UTC> with every chat message (s_msg) and every message of
+	# the history (s_ok "chat"), so that history loaded later shows when it was really sent.
+	# Until then a live message gets the time it arrived (add), and old history gets no time at all.
+	var t = d.get("t")
+	if (t is int or t is float) and t > 0:
+		out["at"] = float(t) / 1000.0 if t > 100000000000 else float(t)   # milliseconds or seconds
+	return out
+
+
+## The server's history has no times yet: the messages we already had keep the time they came at.
+static func _keep_times(log: Array, old: Array) -> void:
+	var known := {}
+	for o: Dictionary in old:
+		if o.has("at"):
+			known[[o.get("nick", ""), o.get("text", "")]] = o["at"]
+	for msg: Dictionary in log:
+		var key := [msg.get("nick", ""), msg.get("text", "")]
+		if not msg.has("at") and known.has(key):
+			msg["at"] = known[key]
+
+
+## When a message was sent, in the time of this device: "HH:MM" today, "DD.MM HH:MM" another day,
+## "" when it is not known. at is unix seconds (UTC); the server's clock (Kazakhstan) is never used.
+static func time_text(at: float) -> String:
+	if at <= 0:
+		return ""
+	var shift := local_shift()
+	var d := Time.get_datetime_dict_from_unix_time(int(at) + shift)
+	var now := Time.get_datetime_dict_from_unix_time(int(Time.get_unix_time_from_system()) + shift)
+	var hm := "%02d:%02d" % [d["hour"], d["minute"]]
+	if d["day"] == now["day"] and d["month"] == now["month"] and d["year"] == now["year"]:
+		return hm
+	return "%02d.%02d %s" % [d["day"], d["month"], hm]
+
+
+## Seconds the device's clock is ahead of UTC (its time zone, summer time included).
+static func local_shift() -> int:
+	var local := Time.get_unix_time_from_datetime_dict(Time.get_datetime_dict_from_system(false))
+	var utc := Time.get_unix_time_from_datetime_dict(Time.get_datetime_dict_from_system(true))
+	return roundi((local - utc) / 60.0) * 60
 
 
 ## A message into a channel (from the server, from the match, or a line of the game: "sys").
@@ -266,6 +307,8 @@ func add(ch: String, msg: Dictionary) -> void:
 	if ch != COMMON and ch != GAME and is_service(String(msg.get("text", ""))):
 		message.emit(ch, msg)       # the eye's messages (WATCH_*): the panel answers them, the chat never shows them
 		return
+	if not msg.has("at"):
+		msg["at"] = Time.get_unix_time_from_system()    # now: when it came (or when we sent it)
 	if not chats.has(ch):
 		chats[ch] = []
 	chats[ch].append(msg)

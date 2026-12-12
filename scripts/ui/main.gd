@@ -3072,10 +3072,11 @@ func send_game_chat(text: String) -> void:
 
 ## A message of the match: into the chat and the log of the table.
 func _got_game_chat(nick: String, text: String, me := false) -> void:
-	social.add(Social.GAME, {"nick": nick, "text": text, "me": me})
+	var msg := {"nick": nick, "text": text, "me": me}
+	social.add(Social.GAME, msg)              # stamps msg["at"]: now
 	if board != null and online:
 		var deck := DeckShare.decode(text)        # a deck sent in the chat: its name, not its code
-		board.add_chat_log(nick, text if deck.is_empty() else "делится колодой «%s»" % deck["name"])
+		board.add_chat_log(nick, text if deck.is_empty() else "делится колодой «%s»" % deck["name"], float(msg.get("at", 0.0)))
 
 
 # ================================================================ settings

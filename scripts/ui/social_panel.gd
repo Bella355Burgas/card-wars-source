@@ -783,16 +783,40 @@ func _append(msg: Dictionary) -> void:
 		return
 	var text := String(msg.get("text", "")).replace("[", "[lb]")
 	if msg.get("sys", false):
-		_log("[color=#9fe7ff]%s[/color]" % text)
+		_log_timed("[color=#9fe7ff]%s[/color]" % text, msg)
 		return
 	var nick := String(msg.get("nick", ""))
 	var color := NickStyle.color_of(String(msg.get("col", "")), GOLD if msg.get("me", false) else AvatarView.nick_color(nick).lightened(0.35))
 	var deck := DeckShare.decode(String(msg.get("text", "")))
 	if not deck.is_empty():
-		_log("[b][color=#%s]%s[/color][/b]  [color=#b8ad9a]делится колодой[/color]" % [color.to_html(false), nick.replace("[", "[lb]")])
+		_log_timed("[b][color=#%s]%s[/color][/b]  [color=#b8ad9a]делится колодой[/color]" % [color.to_html(false), nick.replace("[", "[lb]")], msg)
 		_append_deck(deck)
 		return
-	_log("[b][color=#%s]%s[/color][/b]  %s" % [color.to_html(false), nick.replace("[", "[lb]"), text])
+	_log_timed("[b][color=#%s]%s[/color][/b]  %s" % [color.to_html(false), nick.replace("[", "[lb]"), text], msg)
+
+
+## A message with its send time at the right, small and dim, as messengers have it (the device's
+## time zone: Social.time_text, formatted once here). Old history without a time is a plain line.
+func _log_timed(bbcode: String, msg: Dictionary) -> void:
+	var tm := Social.time_text(float(msg.get("at", 0.0)))
+	if tm == "" or _chat_log == null or not is_instance_valid(_chat_log):
+		_log(bbcode)
+		return
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	var run := _new_run()
+	run.append_text(bbcode)
+	row.add_child(run)
+	var t := Label.new()
+	t.text = tm
+	t.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	t.add_theme_font_override("font", WoodUI.REGULAR)
+	t.add_theme_font_size_override("font_size", WoodUI.fs(16))
+	t.add_theme_color_override("font_color", Color(0.66, 0.63, 0.56))
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(t)
+	_chat_log.add_child(row)
+	_scroll_down()
 
 
 ## A line of the chat log (bbcode): it joins the run of text after the last deck, or starts one.
@@ -804,20 +828,25 @@ func _log(bbcode: String) -> void:
 		run = _chat_log.get_child(-1)
 		run.append_text("\n")
 	else:
-		run = RichTextLabel.new()
-		run.bbcode_enabled = true
-		run.fit_content = true
-		run.scroll_active = false
-		run.selection_enabled = true
-		run.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		run.add_theme_font_override("normal_font", WoodUI.REGULAR)
-		run.add_theme_font_override("bold_font", WoodUI.BOLD)
-		run.add_theme_font_size_override("normal_font_size", WoodUI.fs(21))
-		run.add_theme_font_size_override("bold_font_size", WoodUI.fs(21))
-		run.add_theme_color_override("default_color", Color(0.95, 0.92, 0.86))
+		run = _new_run()
 		_chat_log.add_child(run)
 	run.append_text(bbcode)
 	_scroll_down()
+
+
+func _new_run() -> RichTextLabel:
+	var run := RichTextLabel.new()
+	run.bbcode_enabled = true
+	run.fit_content = true
+	run.scroll_active = false
+	run.selection_enabled = true
+	run.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	run.add_theme_font_override("normal_font", WoodUI.REGULAR)
+	run.add_theme_font_override("bold_font", WoodUI.BOLD)
+	run.add_theme_font_size_override("normal_font_size", WoodUI.fs(21))
+	run.add_theme_font_size_override("bold_font_size", WoodUI.fs(21))
+	run.add_theme_color_override("default_color", Color(0.95, 0.92, 0.86))
+	return run
 
 
 ## The log shows its newest line (as the chat always did).

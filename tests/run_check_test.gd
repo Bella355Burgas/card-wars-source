@@ -63,6 +63,18 @@ func _main() -> void:
 	await _real("tests/runs/record_hero_floop.gz", "", 5)                       # «ФЛЮП героя» from the card's menu
 	await _refused(plain, "a record of another seed", func(l: Array): l[0]["seed"] = int(l[0]["seed"]) + 1)
 	await _refused(plain, "a record with an own deck", func(l: Array): l[0]["pick"] = "custom:x")
+	# A record of a run that goes on: the wagons passed so far count (the record grows wagon by wagon).
+	var going: Array = plain.duplicate(true)
+	var full: Dictionary = await RunCheck.check(plain, "")
+	while not going.is_empty() and going.back().get("a") != "take" and going.back().get("a") != "skip":
+		going.pop_back()        # back to the last reward taken: the run is not over
+	var going_out: Dictionary = await RunCheck.check(going, "")
+	print("  a record going on: %s, %d wagons (the whole run %d)" % [going_out["err"], int(going_out["score"]), int(full["score"])])
+	_expect(going_out["err"] == "" and going_out.get("ongoing") == true, "a record of a run going on is taken: %s" % going_out["err"])
+	_expect(int(going_out["score"]) <= int(full["score"]) and int(going_out["score"]) >= int(full["score"]) - 1, "a run going on counts its wagons")
+	var daily_going: Array = lines.duplicate(true)
+	daily_going.pop_back()
+	_expect((await RunCheck.check(daily_going, DATE))["err"] != "", "a train of the day going on is refused")
 
 	# Changed journals.
 	await _refused(lines, "another day", func(l: Array): l[0]["date"] = "2026-11-03")

@@ -17,8 +17,11 @@ const FitCenter = preload("res://scripts/ui/fit_center.gd")
 const AlltimeScreen = preload("res://scripts/ui/train_alltime_screen.gd")
 
 const PROOF_PATH := "user://daily_proof.gz"
+const BEST_SEND_MS := 20000      # a growing record goes to the server at most this often (its whole journal goes)
 
 var m: Main
+var _best_sent_at := -BEST_SEND_MS     # Time.get_ticks_msec of the last record sent in the middle of a run
+var _best_waiting := false             # a record is kept here and not sent yet (sent too lately)
 
 
 func _init(main: Main) -> void:
@@ -203,6 +206,9 @@ func _run_hero() -> String:
 
 
 func start_run(pick: String, difficulty := 0) -> void:
+	# The record before this run: the end screen shows «Новый рекорд!» against it, though the record
+	# itself already went up wagon by wagon (_on_wagon_passed).
+	m._save_setting("run", "best_before", int(m._load_setting("run", "best", 0)))
 	m.run = TrainRun.new()
 	m.run.start(pick, -1, "", difficulty)
 	show_run()
@@ -279,6 +285,9 @@ func show_run(prev := {}) -> void:
 		m.show_hero_select("run"))
 	m.run_screen.exit_requested.connect(m.show_title)
 	m.run_screen.board_requested.connect(show_daily_board)
+	if not m.run.wagon_passed.is_connected(_on_wagon_passed):
+		m.run.wagon_passed.connect(_on_wagon_passed)
+	_send_waiting_best()
 	# The networks of the enemies behind the doors read while the player chooses one.
 	for door: Dictionary in m.run.doors:
 		if door.has("level") and door.has("enemy"):
@@ -386,6 +395,33 @@ func _on_run_fight_over(winner: int) -> void:
 	root.get_meta("box").add_child(b)
 
 
+## A wagon of an ordinary run is passed: above the old record, the record goes up at once (the game
+## settings, so the screens show it) and to the server with the run's journal, which it plays again up
+## to this wagon (run_check.gd takes an ordinary run that is not over). So a player of a very long run is
+## in the profile and the tables now, not when the run ends. A new run starts from 0 and changes nothing
+## until it passes the old record. The train of the day has its own table: it counts at its end.
+func _on_wagon_passed() -> void:
+	if m.run == null or m.run.daily != "" or m.run.phase == "over":
+		return
+	if m.run.passed <= int(m._load_setting("run", "best", 0)):
+		return
+	m._save_setting("run", "best", m.run.passed)
+	_best_waiting = true
+	_send_waiting_best()
+
+
+## The record kept by _on_wagon_passed goes to the server, unless one went less than BEST_SEND_MS ago
+## (then the next wagon, the run screen or the end of the run sends it).
+func _send_waiting_best() -> void:
+	if not _best_waiting or m.run == null or m.run.daily != "":
+		return
+	if Time.get_ticks_msec() - _best_sent_at < BEST_SEND_MS:
+		return
+	_best_waiting = false
+	_best_sent_at = Time.get_ticks_msec()
+	m.social.report_best(m.run.passed, m.run.packed_journal())
+
+
 ## A beaten locomotive opens the next difficulty. Returns the level that is open now and was not
 ## before, 0 when there is none.
 func _run_unlock() -> int:
@@ -402,6 +438,8 @@ func _run_over(by_fight := false) -> void:
 		_daily_over(by_fight)
 		return
 	var prev := _run_records()
+	# The record went up wagon by wagon: the end compares with the one before the run.
+	prev["best"] = mini(prev["best"], int(m._load_setting("run", "best_before", prev["best"])))
 	for rec: Array in [["run", "best", "best"], ["run_deck", m.run.deck_id, "deck"], ["run_level", str(m.run.difficulty), "level"]]:
 		if m.run.passed > int(prev[rec[2]]):
 			m._save_setting(rec[0], rec[1], m.run.passed)

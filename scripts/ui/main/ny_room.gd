@@ -55,7 +55,7 @@ const NEAR_Y := 1350.0
 const FAR_D := 74.0
 const NEAR_D := 128.0
 const COOLDOWN := 10.0               # seconds between two snowballs of ours
-const MIN_BALL := 13.0               # the least radius of a flying snowball, in pixels of the screen
+const MIN_BALL := 7.0                # the least radius of a flying snowball, in pixels of the screen
 const FAKE_NICKS := ["Финн", "Джейк", "Марси", "Бубльгум", "Ледяной", "Пепперминт", "Лимонхват", "Пламя",
 	"Принцесса_Пупырка", "Гантер", "Бимо_фан", "Снежок", "Трефовый", "Дрёма", "Шелли", "Лунный_кот",
 	"Тыквоед", "Кекс", "Мятный", "Сырник", "Ёжик", "Звездочёт", "Пирожок", "Морозко", "Грибник", "Лис"]
@@ -324,8 +324,8 @@ func launch(from: int, to: int) -> void:
 	ball.b = b
 	# Big enough to follow on any window: never under MIN_BALL pixels of the screen.
 	var least := MIN_BALL / maxf(room.scale.x, 0.01)
-	ball.r0 = maxf(diameter(a.y) * 0.3, least)
-	ball.r1 = maxf(diameter(b.y) * 0.3, least)
+	ball.r0 = maxf(diameter(a.y) * 0.15, least)
+	ball.r1 = maxf(diameter(b.y) * 0.15, least)
 	ball.started = clock
 	ball.on_hit = func(): if to < seats.size(): seats[to].hit(b - seats[to].position)
 	room.add_child(ball)

@@ -52,6 +52,7 @@ const Watch = preload("res://scripts/ui/main/watch.gd")
 const FriendCast = preload("res://scripts/ui/main/friend_cast.gd")
 const Ranked = preload("res://scripts/ui/main/ranked.gd")
 const SandboxStart = preload("res://scripts/ui/main/sandbox_start.gd")
+const NyRoom = preload("res://scripts/ui/main/ny_room.gd")
 const Social = preload("res://scripts/net/social.gd")
 const SocialPanel = preload("res://scripts/ui/social_panel.gd")
 const RUN_COLOR := Color(0.86, 0.32, 0.62)
@@ -192,6 +193,7 @@ var watch := Watch.new(self)
 var friend_cast := FriendCast.new(self)     # our match for friends who watch it (the eye on our row)
 var ranked := Ranked.new(self)
 var sandbox_start := SandboxStart.new(self)
+var ny_room := NyRoom.new(self)             # «Ёлка», the New Year room
 
 
 ## The version as players see it: in the menu, in bug reports and in saved games.
@@ -316,6 +318,8 @@ func _ready() -> void:
 	updater.check.call_deferred()
 	account.verify.call_deferred(get_tree())
 	_warm_up.call_deferred()
+	if OS.get_cmdline_user_args().has("--ny-demo"):
+		ny_room.open.call_deferred(true, true)
 
 
 ## What the first game and the hero selection need starts reading in background threads
@@ -531,6 +535,9 @@ func show_title() -> void:
 	var play := WoodUI.button("Играть", WoodUI.GO, 40 if phone_layout else 46, Vector2(bw, 74.0 if phone_layout else 100.0))
 	play.pressed.connect(show_play_menu)
 	buttons.add_child(play)
+	var tree_room := WoodUI.button(NyRoom.TITLE, Color(0.78, 0.24, 0.27), 30, Vector2(bw, bh))
+	tree_room.pressed.connect(func(): ny_room.open(OS.get_cmdline_user_args().has("--ny-fakes")))
+	buttons.add_child(tree_room)
 	var builder := WoodUI.button("Конструктор колод", WoodUI.BLUE, 30, Vector2(bw, bh))
 	builder.pressed.connect(func(): show_deck_builder(""))
 	buttons.add_child(builder)

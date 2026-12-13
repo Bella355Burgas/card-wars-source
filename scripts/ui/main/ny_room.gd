@@ -1,0 +1,813 @@
+extends RefCounted
+## «Новогодняя ёлка»: the New Year room, from the button under «Играть» in the main menu (main.gd). The picture
+## of the tree house on the whole screen and 50 places on it to sit: poufs, the sofa, the armchairs,
+## the chairs, the head of BMO and the rug. A click on a free place puts our avatar there (with the
+## nick over it); while we sit, the free places are not shown. A right click (a long press on a phone)
+## or a click on our own avatar: «Встать». A click on another player throws a snowball at them: it
+## flies, splashes and the snow slides down their avatar; one throw in COOLDOWN seconds. Every avatar
+## wears a New Year thing: a hat, a scarf or a sweater, the same one for a nick every time.
+##
+## The server does not keep the room yet: the client is ready for it, the places are marked
+## «TODO(server)» (ops ny_room, ny_sit, ny_stand, ny_snow, see _send and on_server). Until then the
+## room is ours alone; with the launch argument «--ny-fakes» (the test .bat) or «--ny-demo» (the
+## video: the room opens at once and plays by itself) players that are not real sit in it and throw.
+
+const Main = preload("res://scripts/ui/main.gd")
+const UI = preload("res://scripts/ui/ui_kit.gd")
+const WoodUI = preload("res://scripts/ui/wood_ui.gd")
+const FitCenter = preload("res://scripts/ui/fit_center.gd")
+const Avatar = preload("res://scripts/net/avatar.gd")
+const AvatarView = preload("res://scripts/ui/avatar_view.gd")
+const CardDB = preload("res://scripts/core/card_db.gd")
+
+const TITLE := "Новогодняя ёлка"
+const PICTURE := "res://assets/bg/new_year_room.jpg"
+const IMG := Vector2(2688, 1512)
+## The places were marked on the picture shown 2576 wide: their points are in those pixels.
+const MARK_K := 2688.0 / 2576.0
+## Where the avatar of each place stands (its middle), on the picture 2576×1449.
+const SEATS := [
+	# the cushions in the far left corner
+	Vector2(100, 600), Vector2(185, 640), Vector2(310, 705), Vector2(470, 745), Vector2(110, 785),
+	# the red sofa and its arms
+	Vector2(285, 585), Vector2(350, 565), Vector2(435, 560), Vector2(520, 560), Vector2(600, 570),
+	# the green armchair, the chest, the yellow armchair, the stools, the chair, the bench
+	Vector2(650, 730), Vector2(820, 615), Vector2(1000, 700), Vector2(845, 775), Vector2(495, 880),
+	Vector2(445, 1000), Vector2(615, 1145), Vector2(755, 1180),
+	# by the tree: the striped pillow, the red and the blue poufs
+	Vector2(1200, 770), Vector2(1350, 745), Vector2(1495, 760),
+	# the poufs along the left wall and in front
+	Vector2(175, 935), Vector2(245, 1020), Vector2(145, 1135), Vector2(275, 1190), Vector2(465, 1270),
+	Vector2(850, 1295), Vector2(1015, 1260),
+	# the poufs at the right, the head of BMO
+	Vector2(2180, 885), Vector2(2290, 960), Vector2(1870, 950),
+	# the rug: three rows in front of the fire
+	Vector2(850, 905), Vector2(1000, 900), Vector2(1150, 895), Vector2(1300, 890), Vector2(1450, 895),
+	Vector2(1600, 905), Vector2(1750, 920),
+	Vector2(820, 1040), Vector2(980, 1040), Vector2(1140, 1045), Vector2(1300, 1040), Vector2(1480, 1040),
+	Vector2(1200, 1270), Vector2(1390, 1265), Vector2(1580, 1260), Vector2(1770, 1265), Vector2(1960, 1240),
+	Vector2(1660, 1045), Vector2(2000, 1120),
+]
+## The size of an avatar: far (high on the picture) small, near big. In the picture's pixels.
+const BMO := 30                      # the place on the head of BMO
+const FAR_Y := 620.0
+const NEAR_Y := 1350.0
+const FAR_D := 74.0
+const NEAR_D := 128.0
+const COOLDOWN := 10.0               # seconds between two snowballs of ours
+const FAKE_NICKS := ["Финн", "Джейк", "Марси", "Бубльгум", "Ледяной", "Пепперминт", "Лимонхват", "Пламя",
+	"Принцесса_Пупырка", "Гантер", "Бимо_фан", "Снежок", "Трефовый", "Дрёма", "Шелли", "Лунный_кот",
+	"Тыквоед", "Кекс", "Мятный", "Сырник", "Ёжик", "Звездочёт", "Пирожок", "Морозко", "Грибник", "Лис"]
+
+var m: Main
+var root: Control = null
+var room: Control = null             # the picture and the places, in the picture's pixels, scaled to the screen
+var seats: Array = []                # Seat per place
+var me_seat := -1                    # where we sit, -1 standing
+var fakes := false
+var demo := false
+var clock := 0.0                     # seconds the room is open (the movie writer's time too)
+var next_throw := 0.0                # clock when we may throw again
+var _cool: Control = null
+var _count: Label = null
+var _popup: Control = null
+var _fake_next := 2.0
+
+
+func _init(main: Main) -> void:
+	m = main
+
+
+## The size of an avatar at this height of the picture (its pixels).
+static func diameter(y: float) -> float:
+	return lerpf(FAR_D, NEAR_D, clampf((y - FAR_Y) / (NEAR_Y - FAR_Y), 0.0, 1.0))
+
+
+## The place's middle in the picture's pixels.
+static func seat_point(i: int) -> Vector2:
+	return SEATS[i] * MARK_K
+
+
+## Which New Year thing a nick wears: 0 a hat, 1 a scarf, 2 a sweater; and its colour. The same for
+## a nick on every screen.
+static func outfit(nick: String) -> Vector2i:
+	var h := absi(nick.to_lower().hash())
+	return Vector2i(h % 3, (h / 3) % 4)
+
+
+func my_nick() -> String:
+	return m.account.nick if m.account != null and m.account.nick != "" else "Вы"
+
+
+# ================================================================ the screen
+
+func open(with_fakes := false, play_demo := false) -> void:
+	if root != null and is_instance_valid(root):
+		return
+	fakes = with_fakes or play_demo
+	demo = play_demo
+	clock = 0.0
+	next_throw = 0.0
+	me_seat = -1
+	root = m._overlay_root(Color(0, 0, 0, 1))
+	root.process_mode = Node.PROCESS_MODE_ALWAYS
+	room = Control.new()
+	room.size = IMG
+	room.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(room)
+	var pic := TextureRect.new()
+	pic.texture = load(PICTURE)
+	pic.size = IMG
+	pic.stretch_mode = TextureRect.STRETCH_SCALE
+	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	room.add_child(pic)
+	seats.clear()
+	for i in SEATS.size():
+		var s := Seat.new()
+		s.room = self
+		s.idx = i
+		var p := seat_point(i)
+		s.d = diameter(p.y)
+		s.size = Vector2(s.d, s.d)
+		s.position = p - s.size * 0.5
+		room.add_child(s)
+		seats.append(s)
+	# The nearer places are drawn over the farther ones.
+	var order := range(seats.size())
+	order.sort_custom(func(a, b): return seats[a].position.y < seats[b].position.y)
+	for k in order.size():
+		room.move_child(seats[order[k]], k + 1)
+	_build_bar()
+	root.gui_input.connect(func(e: InputEvent):
+		if e is InputEventMouseButton and e.pressed:
+			_close_popup())
+	var ticker := Ticker.new()
+	ticker.room = self
+	root.add_child(ticker)
+	root.resized.connect(_layout)
+	_layout.call_deferred()
+	ask_room()
+	if fakes:
+		_seat_fakes(24 if demo else 18)
+	_refresh()
+	if demo:
+		_play_demo()
+
+
+func close() -> void:
+	if root == null or not is_instance_valid(root):
+		return
+	if me_seat >= 0:
+		stand()
+	m._close_overlay(root)
+	root = null
+	room = null
+	seats.clear()
+
+
+func _build_bar() -> void:
+	var back := WoodUI.button("Назад", WoodUI.BACK, 28, Vector2(180, 60))
+	back.name = "Back"
+	back.pressed.connect(close)
+	root.add_child(back)
+	var title := WoodUI.label(TITLE, 56, WoodUI.GOLD, 12, null, false)
+	title.name = "Title"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(title)
+	_count = WoodUI.label("", 26, UI.CREAM, 6, UI.UI_FONT)
+	_count.name = "Count"
+	_count.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_count)
+	_cool = Cooldown.new()
+	_cool.room = self
+	root.add_child(_cool)
+
+
+## The picture covers the screen; when the screen is wider than the picture its top and bottom are
+## cut, but never the band where the places are.
+func _layout() -> void:
+	if root == null or not is_instance_valid(root):
+		return
+	var s := root.size
+	var k := maxf(s.x / IMG.x, s.y / IMG.y)
+	var off := (s - IMG * k) * 0.5
+	var top := (SEATS[0].y * MARK_K) - 140.0
+	var bottom := 0.0
+	for p: Vector2 in SEATS:
+		top = minf(top, p.y * MARK_K - 140.0)
+		bottom = maxf(bottom, p.y * MARK_K + 80.0)
+	off.y = minf(off.y, s.y - bottom * k)
+	off.y = maxf(off.y, -top * k)
+	off.y = clampf(off.y, s.y - IMG.y * k, 0.0)
+	room.scale = Vector2(k, k)
+	room.position = off
+	var safe := FitCenter.safe_rect(root, 12.0)
+	var back: Control = root.get_node("Back")
+	back.position = safe.position
+	var title: Control = root.get_node("Title")
+	title.size = Vector2(safe.size.x, 0)
+	title.position = Vector2(safe.position.x, safe.position.y - 6)
+	if m.phone_layout:
+		# A phone: the count under «Назад», the snowball at the right under the players online,
+		# where no place is; both smaller.
+		_count.position = Vector2(safe.position.x + 4, back.get_rect().end.y + 2)
+		_cool.scale = Vector2.ONE * 0.62
+		_cool.position = Vector2(safe.end.x - _cool.size.x * 0.62, safe.position.y + 70)
+	else:
+		_count.position = Vector2(safe.position.x + 200 * WoodUI.font_scale, safe.position.y + 14)
+		_cool.scale = Vector2.ONE
+		_cool.position = Vector2(safe.get_center().x - _cool.size.x * 0.5, safe.end.y - _cool.size.y)
+
+
+func _refresh() -> void:
+	var n := 0
+	for s: Seat in seats:
+		s.refresh()
+		if s.nick != "":
+			n += 1
+	if _count != null:
+		_count.text = "У ёлки: %d из %d" % [n, seats.size()]
+
+
+# ================================================================ sitting
+
+## A free place was clicked: we sit there (from the place we had, if any).
+func sit(i: int) -> void:
+	if i < 0 or i >= seats.size() or seats[i].nick != "":
+		return
+	if me_seat >= 0:
+		seats[me_seat].clear_player()
+	me_seat = i
+	seats[i].set_player(my_nick(), m.account.texture() if m.account != null else null, true)
+	_send({"op": "ny_sit", "seat": i})
+	_refresh()
+
+
+func stand() -> void:
+	_close_popup()
+	if me_seat < 0:
+		return
+	seats[me_seat].clear_player()
+	me_seat = -1
+	_send({"op": "ny_stand"})
+	_refresh()
+
+
+## Our own avatar was clicked: «Встать» next to it.
+func open_popup(s: Seat) -> void:
+	_close_popup()
+	var b := WoodUI.button("Встать", WoodUI.RED, 26, Vector2(170, 56))
+	root.add_child(b)
+	var at := room.position + (s.position + Vector2(s.size.x + 6, s.size.y * 0.5)) * room.scale
+	b.position = Vector2(clampf(at.x, 0, root.size.x - 180), clampf(at.y - 28, 0, root.size.y - 60))
+	b.pressed.connect(stand)
+	_popup = b
+
+
+func _close_popup() -> void:
+	if _popup != null and is_instance_valid(_popup):
+		_popup.queue_free()
+	_popup = null
+
+
+# ================================================================ snowballs
+
+func cooling() -> float:
+	return maxf(0.0, next_throw - clock)
+
+
+## We clicked another player: a snowball flies at them from our place (from below the screen when we
+## do not sit). Not while the last one cools down.
+func throw_at(target: int) -> void:
+	if cooling() > 0.0:
+		_cool.shake()
+		return
+	if target == me_seat or seats[target].nick == "":
+		return
+	next_throw = clock + COOLDOWN
+	_send({"op": "ny_snow", "to": seats[target].nick})
+	launch(me_seat, target)
+
+
+## A snowball from the place `from` (-1: from the bottom of the screen) at the place `to`.
+func launch(from: int, to: int) -> void:
+	if room == null:
+		return
+	var a: Vector2
+	if from >= 0:
+		a = seat_point(from)
+	else:
+		a = (Vector2(root.size.x * 0.5, root.size.y + 40) - room.position) / room.scale.x
+	var b: Vector2 = seat_point(to) + Vector2(randf_range(-0.12, 0.12), randf_range(-0.25, -0.05)) * seats[to].d
+	var ball := Ball.new()
+	ball.a = a
+	ball.b = b
+	ball.r0 = diameter(a.y) * 0.22
+	ball.r1 = diameter(b.y) * 0.22
+	ball.started = clock
+	ball.on_hit = func(): if to < seats.size(): seats[to].hit(b - seats[to].position)
+	room.add_child(ball)
+
+
+# ================================================================ the server
+
+## TODO(server): the room server keeps the room and sends every change to everyone in it:
+##   -> {"op": "ny_room"}                       <- {"op": "ny_room", "seats": [{"seat", "nick", "av"}, ...]}
+##   -> {"op": "ny_sit", "seat": i}             <- {"op": "ny_sit", "seat", "nick", "av"} (to all; "r": "taken" to us)
+##   -> {"op": "ny_stand"}                      <- {"op": "ny_stand", "nick"}
+##   -> {"op": "ny_snow", "to": nick}           <- {"op": "ny_snow", "from": nick, "to": nick}
+## A player who leaves the room or the game stands up by itself (the server sends ny_stand).
+func _send(op: Dictionary) -> void:
+	# TODO(server): send it to the room server (m.net / Social, like the chat), e.g.
+	#   DailyBoard.request(tree, m.account.url, op.merged({"token": m.account.token}))
+	if OS.is_debug_build() and not demo:
+		print("ny_room -> ", op)
+
+
+## The list of who sits where, when the room opens.
+func ask_room() -> void:
+	# TODO(server): ask {"op": "ny_room"} and put its "seats" with on_server().
+	pass
+
+
+## An answer or a message of the server about the room.
+func on_server(d: Dictionary) -> void:
+	if room == null:
+		return
+	match str(d.get("op", "")):
+		"ny_room":
+			for s: Seat in seats:
+				if s.idx != me_seat:
+					s.clear_player()
+			for e in d.get("seats", []):
+				if e is Dictionary:
+					_put(int(e.get("seat", -1)), str(e.get("nick", "")), str(e.get("av", "")))
+		"ny_sit":
+			if str(d.get("r", "")) == "taken" and me_seat == int(d.get("seat", -1)):
+				seats[me_seat].clear_player()
+				me_seat = -1
+			else:
+				_put(int(d.get("seat", -1)), str(d.get("nick", "")), str(d.get("av", "")))
+		"ny_stand":
+			var i := _seat_of(str(d.get("nick", "")))
+			if i >= 0 and i != me_seat:
+				seats[i].clear_player()
+		"ny_snow":
+			var to := _seat_of(str(d.get("to", "")))
+			if to >= 0 and str(d.get("from", "")) != my_nick():
+				launch(_seat_of(str(d.get("from", ""))), to)
+	_refresh()
+
+
+func _put(i: int, nick: String, av: String) -> void:
+	if i < 0 or i >= seats.size() or nick == "" or i == me_seat:
+		return
+	var old := _seat_of(nick)
+	if old >= 0:
+		seats[old].clear_player()
+	seats[i].set_player(nick, Avatar.cached(nick, av), false)
+
+
+func _seat_of(nick: String) -> int:
+	if nick == "":
+		return -1
+	for s: Seat in seats:
+		if s.nick.to_lower() == nick.to_lower():
+			return s.idx
+	return -1
+
+
+# ================================================================ players for the test
+
+## Players that are not real: hero pictures for avatars, random free places.
+func _seat_fakes(n: int) -> void:
+	var heroes: Array = CardDB.hero_ids().duplicate()
+	var free := range(seats.size())
+	free.erase(BMO)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2027
+	for k in mini(n, FAKE_NICKS.size()):
+		var at: int = BMO if k == 0 else free.pop_at(rng.randi() % free.size())
+		var tex: Texture2D = null
+		if not heroes.is_empty():
+			var img := Avatar.hero_image(heroes[(k * 7) % heroes.size()])
+			if img != null:
+				var side := mini(img.get_width(), img.get_height())
+				img = img.get_region(Rect2i((img.get_width() - side) / 2, 0, side, side))
+				img.convert(Image.FORMAT_RGB8)
+				img.resize(128, 128, Image.INTERPOLATE_BILINEAR)
+				tex = ImageTexture.create_from_image(img)
+		seats[at].set_player(FAKE_NICKS[k], tex, false)
+
+
+## Now and then one of them throws at someone, us too.
+func _fake_tick() -> void:
+	if not fakes or clock < _fake_next:
+		return
+	_fake_next = clock + randf_range(1.2, 3.0)
+	var sitting := []
+	for s: Seat in seats:
+		if s.nick != "":
+			sitting.append(s.idx)
+	if sitting.size() < 2:
+		return
+	var from: int = sitting.pick_random()
+	if from == me_seat:
+		return
+	var to: int = sitting.pick_random()
+	if to != from:
+		launch(from, to)
+
+
+## «--ny-demo»: we sit down, throw a snowball, the others throw back.
+func _play_demo() -> void:
+	var tree := m.get_tree()
+	_fake_next = 1.0
+	await tree.create_timer(1.2).timeout
+	if room == null:
+		return
+	var spot := 36           # on the rug, in the middle
+	while spot < seats.size() and seats[spot].nick != "":
+		spot += 1
+	sit(spot)
+	await tree.create_timer(1.3).timeout
+	if room == null:
+		return
+	var near := -1
+	var best := INF
+	for s: Seat in seats:
+		if s.nick != "" and s.idx != me_seat:
+			var dd := seat_point(s.idx).distance_to(seat_point(me_seat))
+			if dd < best and dd > 250:
+				best = dd
+				near = s.idx
+	throw_at(near)
+	await tree.create_timer(2.5).timeout
+	if room == null:
+		return
+	throw_at(near)        # still cooling: the timer shakes
+	launch(near, me_seat)
+	await tree.create_timer(3.0).timeout
+	if room == null or me_seat < 0:
+		return
+	open_popup(seats[me_seat])
+	await tree.create_timer(1.2).timeout
+	stand()
+	await tree.create_timer(1.8).timeout
+	if room != null:
+		sit(BMO + 1 if seats[BMO + 1].nick == "" else spot)
+
+
+# ================================================================ the views
+
+## Runs the clock of the room and the players that are not real.
+class Ticker extends Node:
+	var room
+
+	func _process(delta: float) -> void:
+		room.clock += delta
+		room._fake_tick()
+
+
+## A place: free (a light ring, while we stand) or a player's avatar with the nick over it.
+class Seat extends Control:
+	const INK := Color(0.23, 0.16, 0.13)
+	const SNOW := Color(0.97, 0.99, 1.0)
+	const SHADE := Color(0.74, 0.84, 0.95)
+	const COLORS := [Color(0.82, 0.18, 0.2), Color(0.16, 0.55, 0.3), Color(0.2, 0.42, 0.78), Color(0.93, 0.66, 0.16)]
+	var room
+	var idx := 0
+	var d := 80.0
+	var nick := ""
+	var tex: Texture2D = null
+	var mine := false
+	var _hover := false
+	var _snow: Array = []            # {"at": Vector2 (in the place), "t": clock when it hit}
+	var _bits: Array = []            # the splash: {"p", "v", "r"}
+
+	func _ready() -> void:
+		mouse_entered.connect(func():
+			_hover = true
+			queue_redraw())
+		mouse_exited.connect(func():
+			_hover = false
+			queue_redraw())
+
+	func set_player(p_nick: String, p_tex: Texture2D, p_mine: bool) -> void:
+		nick = p_nick
+		tex = p_tex
+		mine = p_mine
+		_snow.clear()
+		refresh()
+
+	func clear_player() -> void:
+		set_player("", null, false)
+
+	## Free places are there only while we stand.
+	func refresh() -> void:
+		var free := nick == ""
+		visible = not free or room.me_seat < 0
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		tooltip_text = ""
+		queue_redraw()
+
+	func _gui_input(e: InputEvent) -> void:
+		if not (e is InputEventMouseButton and e.pressed):
+			return
+		var mb := e as InputEventMouseButton
+		if mb.button_index != MOUSE_BUTTON_LEFT and mb.button_index != MOUSE_BUTTON_RIGHT:
+			return
+		accept_event()
+		room._close_popup()
+		if nick == "":
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				room.sit(idx)
+		elif mine:
+			room.open_popup(self)
+		elif mb.button_index == MOUSE_BUTTON_LEFT:
+			room.throw_at(idx)
+
+	## A snowball hit it here (in the place's pixels).
+	func hit(at: Vector2) -> void:
+		if nick == "":
+			return
+		var c := size * 0.5
+		var r := d * 0.5
+		var p := c + (at - c).limit_length(r * 0.7)
+		_snow.append({"at": p, "t": room.clock})
+		for k in 12:
+			var a := randf() * TAU
+			_bits.append({"p": p, "v": Vector2(cos(a), sin(a) - 0.6) * randf_range(0.6, 1.6) * d, "r": randf_range(0.035, 0.07) * d,
+				"t": room.clock})
+		set_process(true)
+
+	func _process(delta: float) -> void:
+		var now: float = room.clock
+		for b in _bits:
+			b["v"].y += d * 4.0 * delta
+			b["p"] += b["v"] * delta
+		_bits = _bits.filter(func(b): return now - b["t"] < 0.6)
+		_snow = _snow.filter(func(s): return now - s["t"] < 4.5)
+		queue_redraw()
+		if _bits.is_empty() and _snow.is_empty():
+			set_process(false)
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := d * 0.5
+		if nick == "":
+			_draw_free(c, r)
+			return
+		_draw_face(c, r)
+		var o: Vector2i = room.outfit(nick)
+		match o.x:
+			0: _draw_hat(c, r, COLORS[0] if o.y != 0 else Color(0.2, 0.55, 0.32))
+			1: _draw_scarf(c, r, COLORS[o.y])
+			_: _draw_sweater(c, r, COLORS[o.y])
+		_draw_snow(c, r)
+		_draw_nick(c, r)
+
+	func _draw_free(c: Vector2, r: float) -> void:
+		draw_circle(c, r * 0.8, Color(1, 1, 1, 0.28 if _hover else 0.12))
+		var col := Color(1.0, 0.86, 0.35, 0.95) if _hover else Color(1, 1, 1, 0.7)
+		var n := 16
+		for i in n:
+			var a0 := TAU * i / n
+			draw_arc(c, r * 0.8, a0, a0 + TAU / n * 0.55, 4, col, maxf(2.0, r * 0.07), true)
+		var w := r * 0.28
+		draw_line(c - Vector2(w, 0), c + Vector2(w, 0), col, maxf(2.0, r * 0.09))
+		draw_line(c - Vector2(0, w), c + Vector2(0, w), col, maxf(2.0, r * 0.09))
+
+	func _draw_face(c: Vector2, r: float) -> void:
+		var ring := maxf(2.0, r * 0.1)
+		var pts := PackedVector2Array()
+		var uvs := PackedVector2Array()
+		for i in 40:
+			var a := TAU * float(i) / 40.0
+			var dir := Vector2(cos(a), sin(a))
+			pts.append(c + dir * (r - ring * 0.5))
+			uvs.append(Vector2(0.5, 0.5) + dir * 0.5)
+		draw_circle(c + Vector2(0, r * 0.08), r * 1.02, Color(0, 0, 0, 0.35))
+		if tex != null:
+			draw_colored_polygon(pts, Color.WHITE, uvs, tex)
+		else:
+			draw_colored_polygon(pts, AvatarView.nick_color(nick))
+			var letter := nick.left(1).to_upper()
+			var fs := int(r * 1.05)
+			var font := UI.DISPLAY_FONT
+			var ts := font.get_string_size(letter, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+			draw_string(font, Vector2(c.x - ts.x * 0.5, c.y + font.get_ascent(fs) * 0.42), letter, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+		var ring_col := Color(1.0, 0.84, 0.3) if mine else (Color(1.0, 0.92, 0.6) if _hover else Color(1, 1, 1, 0.9))
+		draw_arc(c, r - ring * 0.5, 0, TAU, 40, ring_col, ring, true)
+
+	## A Santa hat on the top, a bit to the side.
+	func _draw_hat(c: Vector2, r: float, col: Color) -> void:
+		var p := func(x: float, y: float) -> Vector2: return c + Vector2(x, y) * r
+		var body := PackedVector2Array([p.call(-0.78, -0.55), p.call(-0.45, -1.15), p.call(0.05, -1.55), p.call(0.55, -1.62),
+			p.call(1.02, -1.35), p.call(0.72, -0.86)])
+		draw_colored_polygon(body, col)
+		var line := body.duplicate()
+		line.append(body[0])
+		draw_polyline(line, INK, maxf(1.5, r * 0.06), true)
+		draw_line(p.call(-0.2, -1.2), p.call(0.4, -1.45), col.lightened(0.25), maxf(1.0, r * 0.07))
+		var w := r * 0.26
+		draw_line(p.call(-0.82, -0.52), p.call(0.78, -0.88), INK, w + maxf(2.0, r * 0.1))
+		draw_circle(p.call(-0.82, -0.52), (w + maxf(2.0, r * 0.1)) * 0.5, INK)
+		draw_circle(p.call(0.78, -0.88), (w + maxf(2.0, r * 0.1)) * 0.5, INK)
+		draw_line(p.call(-0.82, -0.52), p.call(0.78, -0.88), SNOW, w)
+		draw_circle(p.call(-0.82, -0.52), w * 0.5, SNOW)
+		draw_circle(p.call(0.78, -0.88), w * 0.5, SNOW)
+		draw_circle(p.call(1.02, -1.35), r * 0.2 + maxf(1.0, r * 0.05), INK)
+		draw_circle(p.call(1.02, -1.35), r * 0.2, SNOW)
+		draw_circle(p.call(0.96, -1.42), r * 0.07, Color.WHITE)
+
+	## A knitted scarf round the bottom, its end hanging.
+	func _draw_scarf(c: Vector2, r: float, col: Color) -> void:
+		var w := r * 0.3
+		var line := maxf(1.5, r * 0.06)
+		var a0 := deg_to_rad(22.0)
+		var a1 := deg_to_rad(158.0)
+		draw_arc(c, r * 0.86, a0, a1, 28, INK, w + line * 2.0, true)
+		draw_arc(c, r * 0.86, a0, a1, 28, col, w, true)
+		for k in 7:
+			var a := lerpf(a0 + 0.12, a1 - 0.12, k / 6.0)
+			var q := c + Vector2(cos(a), sin(a)) * r * 0.86
+			draw_circle(q, w * 0.14, Color(1, 1, 1, 0.85))
+		var tail := PackedVector2Array([c + Vector2(0.18, 0.7) * r, c + Vector2(0.52, 0.66) * r, c + Vector2(0.62, 1.32) * r,
+			c + Vector2(0.3, 1.36) * r])
+		draw_colored_polygon(tail, col.darkened(0.08))
+		var tl := tail.duplicate()
+		tl.append(tail[0])
+		draw_polyline(tl, INK, line, true)
+		draw_line(c + Vector2(0.24, 0.92) * r, c + Vector2(0.55, 0.9) * r, Color(1, 1, 1, 0.85), maxf(1.0, r * 0.07))
+		draw_line(c + Vector2(0.27, 1.12) * r, c + Vector2(0.59, 1.1) * r, Color(1, 1, 1, 0.85), maxf(1.0, r * 0.07))
+		for k in 4:
+			var x := lerpf(0.32, 0.6, k / 3.0)
+			draw_line(c + Vector2(x, 1.34) * r, c + Vector2(x + 0.02, 1.5) * r, col.darkened(0.2), maxf(1.0, r * 0.05))
+
+	## An ugly sweater on the lower part of the avatar.
+	func _draw_sweater(c: Vector2, r: float, col: Color) -> void:
+		var top := 0.38
+		var a0 := asin(top)
+		var pts := PackedVector2Array()
+		for i in 25:
+			var a := lerpf(a0, PI - a0, i / 24.0)
+			pts.append(c + Vector2(cos(a), sin(a)) * r * 0.97)
+		var line := maxf(1.5, r * 0.06)
+		draw_colored_polygon(pts, col)
+		var edge := pts.duplicate()
+		edge.append(pts[0])
+		draw_polyline(edge, INK, line, true)
+		var half := sqrt(1.0 - top * top) * 0.97
+		draw_line(c + Vector2(-half, top) * r, c + Vector2(half, top) * r, col.darkened(0.3), maxf(2.0, r * 0.12))
+		# the collar
+		draw_arc(c + Vector2(0, top * r), r * 0.26, 0.0, PI, 12, col.darkened(0.3), maxf(2.0, r * 0.1), true)
+		# a zigzag of snow and the dots
+		var zig := PackedVector2Array()
+		var y := 0.62
+		var span := sqrt(1.0 - y * y) * 0.9
+		for k in 9:
+			var x := lerpf(-span, span, k / 8.0)
+			zig.append(c + Vector2(x, y + (0.07 if k % 2 == 0 else -0.07)) * r)
+		draw_polyline(zig, Color(1, 1, 1, 0.92), maxf(1.0, r * 0.07), true)
+		for x in [-0.4, 0.0, 0.4]:
+			draw_circle(c + Vector2(x, 0.83) * r, r * 0.055, Color(1, 1, 1, 0.92))
+
+	## The snow of the snowballs that hit: a lump that slides down, a wet trail behind it, and the splash.
+	func _draw_snow(c: Vector2, r: float) -> void:
+		var now: float = room.clock
+		for s in _snow:
+			var age: float = now - s["t"]
+			var start: Vector2 = s["at"]
+			var slide := clampf((age - 0.35) / 3.4, 0.0, 1.0)
+			slide = slide * slide * (3.0 - 2.0 * slide)
+			var bottom := c.y + sqrt(maxf(0.0, r * r - pow(start.x - c.x, 2))) * 0.92
+			var p := Vector2(start.x, lerpf(start.y, bottom, slide))
+			var a := clampf((4.5 - age) / 1.0, 0.0, 1.0)
+			var grow := clampf(age / 0.12, 0.3, 1.0)
+			if p.y > start.y + 1.0:
+				draw_line(start, p, Color(SHADE, 0.55 * a), r * 0.26 * (1.0 - slide * 0.4))
+				draw_line(start, p, Color(SNOW, 0.6 * a), r * 0.14)
+			var k := r * grow * (1.0 - slide * 0.35)
+			draw_circle(p + Vector2(0, k * 0.08), k * 0.34, Color(SHADE, a))
+			draw_circle(p, k * 0.32, Color(SNOW, a))
+			draw_circle(p + Vector2(-k * 0.26, -k * 0.06), k * 0.2, Color(SNOW, a))
+			draw_circle(p + Vector2(k * 0.27, k * 0.02), k * 0.18, Color(SNOW, a))
+			draw_circle(p + Vector2(-k * 0.06, -k * 0.24), k * 0.17, Color(SNOW, a))
+			draw_circle(p + Vector2(-k * 0.1, -k * 0.1), k * 0.08, Color(1, 1, 1, a))
+			# drops left on the way
+			for j in 3:
+				var q := start.lerp(p, (j + 1) / 4.0) + Vector2((j - 1) * k * 0.3, 0)
+				draw_circle(q, k * 0.06, Color(SNOW, 0.8 * a))
+		for b in _bits:
+			var f: float = 1.0 - (now - b["t"]) / 0.6
+			draw_circle(b["p"], b["r"] * (0.5 + f * 0.5), Color(SNOW, clampf(f * 1.4, 0, 1)))
+
+	func _draw_nick(c: Vector2, r: float) -> void:
+		var font := UI.UI_FONT if UI.UI_FONT != null else ThemeDB.fallback_font
+		var fs := maxi(18, int(r * 0.5))
+		var text := nick if nick.length() <= 14 else nick.left(13) + "…"
+		var ts := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+		var o: Vector2i = room.outfit(nick)
+		var y := c.y - r - (r * 0.62 if o.x == 0 else r * 0.12)
+		var pos := Vector2(c.x - ts.x * 0.5, y)
+		draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, maxi(3, fs / 4), Color(0.12, 0.07, 0.04, 0.95))
+		draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1.0, 0.86, 0.35) if mine else Color(1, 0.97, 0.9))
+
+
+## A snowball on its way: an arc from a to b, then it hits.
+class Ball extends Control:
+	var a := Vector2.ZERO
+	var b := Vector2.ZERO
+	var r0 := 10.0
+	var r1 := 10.0
+	var started := 0.0
+	var on_hit: Callable
+	var room_clock: Callable
+	var _t := 0.0
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		z_index = 5
+
+	func _process(delta: float) -> void:
+		_t += delta / FLIGHT_SECONDS
+		if _t >= 1.0:
+			if on_hit.is_valid():
+				on_hit.call()
+			queue_free()
+			return
+		queue_redraw()
+
+	const FLIGHT_SECONDS := 0.8         # seconds a snowball flies
+
+	func _draw() -> void:
+		var h := clampf(a.distance_to(b) * 0.35, 60.0, 320.0)
+		var p := a.lerp(b, _t) - Vector2(0, sin(PI * _t) * h)
+		var r := lerpf(r0, r1, _t) * (1.0 + sin(PI * _t) * 0.25)
+		# a trail of powder behind
+		for k in 4:
+			var tt := maxf(0.0, _t - (k + 1) * 0.035)
+			var q := a.lerp(b, tt) - Vector2(0, sin(PI * tt) * h)
+			draw_circle(q, r * (0.7 - k * 0.14), Color(1, 1, 1, 0.35 - k * 0.07))
+		draw_circle(p + Vector2(0, r * 0.15), r * 1.08, Color(0.23, 0.16, 0.13, 0.85))
+		draw_circle(p, r, Color(0.97, 0.99, 1.0))
+		draw_circle(p + Vector2(r * 0.25, r * 0.3), r * 0.55, Color(0.78, 0.86, 0.95))
+		draw_circle(p - Vector2(r * 0.3, r * 0.3), r * 0.3, Color.WHITE)
+
+
+## The snowball of ours at the bottom of the screen: dark while it cools, the seconds left on it.
+class Cooldown extends Control:
+	var room
+	var _shake := 0.0
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(340, 92)
+		size = custom_minimum_size
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func shake() -> void:
+		_shake = 0.4
+
+	func _process(delta: float) -> void:
+		_shake = maxf(0.0, _shake - delta)
+		queue_redraw()
+
+	func _draw() -> void:
+		var left: float = room.cooling()
+		var dx := sin(_shake * 60.0) * 8.0 * _shake / 0.4
+		var c := Vector2(46 + dx, size.y * 0.5)
+		var r := 38.0
+		draw_style_box(_box(), Rect2(Vector2(dx, 6), size - Vector2(0, 12)))
+		draw_circle(c + Vector2(0, 3), r, Color(0.23, 0.16, 0.13))
+		draw_circle(c, r - 3, Color(0.97, 0.99, 1.0))
+		draw_circle(c + Vector2(9, 10), r * 0.45, Color(0.78, 0.86, 0.95))
+		draw_circle(c - Vector2(11, 11), r * 0.22, Color.WHITE)
+		var font := UI.UI_FONT if UI.UI_FONT != null else ThemeDB.fallback_font
+		var text := "Снежок готов"
+		if left > 0.0:
+			var part := left / COOLDOWN_SECONDS
+			var pts := PackedVector2Array([c])
+			for i in 33:
+				var a := -PI * 0.5 + TAU * (1.0 - part) + TAU * part * i / 32.0
+				pts.append(c + Vector2(cos(a), sin(a)) * (r - 3))
+			draw_colored_polygon(pts, Color(0.05, 0.08, 0.18, 0.72))
+			var n := str(ceili(left))
+			var ts := font.get_string_size(n, HORIZONTAL_ALIGNMENT_LEFT, -1, 34)
+			draw_string_outline(font, c + Vector2(-ts.x * 0.5, 12), n, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, 6, Color(0.12, 0.07, 0.04))
+			draw_string(font, c + Vector2(-ts.x * 0.5, 12), n, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color.WHITE)
+			text = "Снежок через %d с" % ceili(left)
+		draw_string(font, Vector2(96 + dx, c.y + 9), text, HORIZONTAL_ALIGNMENT_LEFT, size.x - 104, 24,
+			Color(1, 0.95, 0.85) if left > 0.0 else Color(0.75, 1.0, 0.75))
+
+	const COOLDOWN_SECONDS := 10.0
+
+	func _box() -> StyleBoxFlat:
+		var s := StyleBoxFlat.new()
+		s.bg_color = Color(0.12, 0.07, 0.04, 0.78)
+		s.set_corner_radius_all(40)
+		s.border_color = Color(1, 0.84, 0.36, 0.7)
+		s.set_border_width_all(2)
+		return s

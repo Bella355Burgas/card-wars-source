@@ -400,6 +400,17 @@ func _on_run_fight_over(winner: int) -> void:
 ## to this wagon (run_check.gd takes an ordinary run that is not over). So a player of a very long run is
 ## in the profile and the tables now, not when the run ends. A new run starts from 0 and changes nothing
 ## until it passes the old record. The train of the day has its own table: it counts at its end.
+# TODO(server): the record now goes to the server in the middle of a run (s_best with the journal so far),
+# and run_check.gd takes an ordinary run that is not over ("ongoing": true). To decide on the server side:
+#   - the relay must take such an s_best: if it checks that the run is over by itself, that check has to go;
+#   - every s_best plays the whole run again from its first wagon (~0.3 s a wagon in tests/run_check_test.gd,
+#     so a run of 2500 wagons is ~10-15 min a check, one check at a time), and a long run sends one at most
+#     every BEST_SEND_MS: the server may need a rarer sending, a queue limit per player, or a check that goes
+#     on from the last checked wagon instead of from the start;
+#   - the journal of 2500 wagons is ~6 MB (~1.3 MB packed): under JOURNAL_MAX of tools/run_check.gd (32 MB),
+#     the relay's own limit for s_best may be lower;
+#   - a run begun before the journal was kept has no "start" line: its check fails, the record stays the
+#     server's old one (a hand fix or a rule for such runs).
 func _on_wagon_passed() -> void:
 	if m.run == null or m.run.daily != "" or m.run.phase == "over":
 		return

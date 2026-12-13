@@ -55,6 +55,7 @@ const NEAR_Y := 1350.0
 const FAR_D := 74.0
 const NEAR_D := 128.0
 const COOLDOWN := 10.0               # seconds between two snowballs of ours
+const MIN_BALL := 13.0               # the least radius of a flying snowball, in pixels of the screen
 const FAKE_NICKS := ["Финн", "Джейк", "Марси", "Бубльгум", "Ледяной", "Пепперминт", "Лимонхват", "Пламя",
 	"Принцесса_Пупырка", "Гантер", "Бимо_фан", "Снежок", "Трефовый", "Дрёма", "Шелли", "Лунный_кот",
 	"Тыквоед", "Кекс", "Мятный", "Сырник", "Ёжик", "Звездочёт", "Пирожок", "Морозко", "Грибник", "Лис"]
@@ -72,6 +73,7 @@ var _cool: Control = null
 var _count: Label = null
 var _popup: Control = null
 var _fake_next := 2.0
+var _my_look := Vector2i(-1, -1)     # what we wore the last time we sat
 
 
 func _init(main: Main) -> void:
@@ -88,11 +90,26 @@ static func seat_point(i: int) -> Vector2:
 	return SEATS[i] * MARK_K
 
 
-## Which New Year thing a nick wears: 0 a hat, 1 a scarf, 2 a sweater; and its colour. The same for
-## a nick on every screen.
+## The New Year things: 0 a hat, 1 a scarf, 2 a sweater; and 4 colours. A player gets a new one every
+## time they sit down (NyRoom.new_look). By the nick only for a server that sends no "look".
 static func outfit(nick: String) -> Vector2i:
 	var h := absi(nick.to_lower().hash())
 	return Vector2i(h % 3, (h / 3) % 4)
+
+
+## A new thing to wear, of another kind than the last one.
+static func new_look(last := Vector2i(-1, -1)) -> Vector2i:
+	var kind := randi() % 3
+	if kind == last.x:
+		kind = (kind + 1 + randi() % 2) % 3
+	return Vector2i(kind, randi() % 4)
+
+
+## "look" of the server, [kind, colour]; without it the thing of the nick.
+static func look_of(v: Variant, nick: String) -> Vector2i:
+	if v is Array and v.size() == 2:
+		return Vector2i(clampi(int(v[0]), 0, 2), clampi(int(v[1]), 0, 3))
+	return outfit(nick)
 
 
 func my_nick() -> String:
@@ -239,8 +256,10 @@ func sit(i: int) -> void:
 	if me_seat >= 0:
 		seats[me_seat].clear_player()
 	me_seat = i
-	seats[i].set_player(my_nick(), m.account.texture() if m.account != null else null, true)
-	_send({"op": "ny_sit", "seat": i})
+	_my_look = new_look(_my_look)
+	seats[i].set_player(my_nick(), m.account.texture() if m.account != null else null, true, _my_look)
+	# TODO(server): the server keeps "look" with the place and sends it to everyone (ny_sit, ny_room).
+	_send({"op": "ny_sit", "seat": i, "look": [_my_look.x, _my_look.y]})
 	_refresh()
 
 
@@ -296,15 +315,17 @@ func launch(from: int, to: int) -> void:
 		return
 	var a: Vector2
 	if from >= 0:
-		a = seat_point(from)
+		a = seat_point(from) - Vector2(0, diameter(seat_point(from).y) * 0.35)
 	else:
 		a = (Vector2(root.size.x * 0.5, root.size.y + 40) - room.position) / room.scale.x
 	var b: Vector2 = seat_point(to) + Vector2(randf_range(-0.12, 0.12), randf_range(-0.25, -0.05)) * seats[to].d
 	var ball := Ball.new()
 	ball.a = a
 	ball.b = b
-	ball.r0 = diameter(a.y) * 0.22
-	ball.r1 = diameter(b.y) * 0.22
+	# Big enough to follow on any window: never under MIN_BALL pixels of the screen.
+	var least := MIN_BALL / maxf(room.scale.x, 0.01)
+	ball.r0 = maxf(diameter(a.y) * 0.3, least)
+	ball.r1 = maxf(diameter(b.y) * 0.3, least)
 	ball.started = clock
 	ball.on_hit = func(): if to < seats.size(): seats[to].hit(b - seats[to].position)
 	room.add_child(ball)
@@ -314,7 +335,10 @@ func launch(from: int, to: int) -> void:
 
 ## TODO(server): the room server keeps the room and sends every change to everyone in it:
 ##   -> {"op": "ny_room"}                       <- {"op": "ny_room", "seats": [{"seat", "nick", "av"}, ...]}
-##   -> {"op": "ny_sit", "seat": i}             <- {"op": "ny_sit", "seat", "nick", "av"} (to all; "r": "taken" to us)
+##   -> {"op": "ny_sit", "seat": i, "look": [kind, colour]}
+##                                              <- {"op": "ny_sit", "seat", "nick", "av", "look"} (to all; "r": "taken" to us)
+##   "look" is what the player wears this time (kind 0..2, colour 0..3), new at every sitting down;
+##   ny_room has it for every place too.
 ##   -> {"op": "ny_stand"}                      <- {"op": "ny_stand", "nick"}
 ##   -> {"op": "ny_snow", "to": nick}           <- {"op": "ny_snow", "from": nick, "to": nick}
 ## A player who leaves the room or the game stands up by itself (the server sends ny_stand).
@@ -342,13 +366,13 @@ func on_server(d: Dictionary) -> void:
 					s.clear_player()
 			for e in d.get("seats", []):
 				if e is Dictionary:
-					_put(int(e.get("seat", -1)), str(e.get("nick", "")), str(e.get("av", "")))
+					_put(int(e.get("seat", -1)), str(e.get("nick", "")), str(e.get("av", "")), e.get("look"))
 		"ny_sit":
 			if str(d.get("r", "")) == "taken" and me_seat == int(d.get("seat", -1)):
 				seats[me_seat].clear_player()
 				me_seat = -1
 			else:
-				_put(int(d.get("seat", -1)), str(d.get("nick", "")), str(d.get("av", "")))
+				_put(int(d.get("seat", -1)), str(d.get("nick", "")), str(d.get("av", "")), d.get("look"))
 		"ny_stand":
 			var i := _seat_of(str(d.get("nick", "")))
 			if i >= 0 and i != me_seat:
@@ -360,13 +384,13 @@ func on_server(d: Dictionary) -> void:
 	_refresh()
 
 
-func _put(i: int, nick: String, av: String) -> void:
+func _put(i: int, nick: String, av: String, look: Variant = null) -> void:
 	if i < 0 or i >= seats.size() or nick == "" or i == me_seat:
 		return
 	var old := _seat_of(nick)
 	if old >= 0:
 		seats[old].clear_player()
-	seats[i].set_player(nick, Avatar.cached(nick, av), false)
+	seats[i].set_player(nick, Avatar.cached(nick, av), false, look_of(look, nick))
 
 
 func _seat_of(nick: String) -> int:
@@ -398,7 +422,7 @@ func _seat_fakes(n: int) -> void:
 				img.convert(Image.FORMAT_RGB8)
 				img.resize(128, 128, Image.INTERPOLATE_BILINEAR)
 				tex = ImageTexture.create_from_image(img)
-		seats[at].set_player(FAKE_NICKS[k], tex, false)
+		seats[at].set_player(FAKE_NICKS[k], tex, false, new_look())
 
 
 ## Now and then one of them throws at someone, us too.
@@ -482,6 +506,7 @@ class Seat extends Control:
 	var nick := ""
 	var tex: Texture2D = null
 	var mine := false
+	var outfit := Vector2i.ZERO      # what the player wears this time (new_look)
 	var _hover := false
 	var _snow: Array = []            # {"at": Vector2 (in the place), "t": clock when it hit}
 	var _bits: Array = []            # the splash: {"p", "v", "r"}
@@ -494,7 +519,8 @@ class Seat extends Control:
 			_hover = false
 			queue_redraw())
 
-	func set_player(p_nick: String, p_tex: Texture2D, p_mine: bool) -> void:
+	func set_player(p_nick: String, p_tex: Texture2D, p_mine: bool, p_outfit := Vector2i.ZERO) -> void:
+		outfit = p_outfit
 		nick = p_nick
 		tex = p_tex
 		mine = p_mine
@@ -561,7 +587,7 @@ class Seat extends Control:
 			_draw_free(c, r)
 			return
 		_draw_face(c, r)
-		var o: Vector2i = room.outfit(nick)
+		var o := outfit
 		match o.x:
 			0: _draw_hat(c, r, COLORS[0] if o.y != 0 else Color(0.2, 0.55, 0.32))
 			1: _draw_scarf(c, r, COLORS[o.y])
@@ -710,8 +736,8 @@ class Seat extends Control:
 		var fs := maxi(18, int(r * 0.5))
 		var text := nick if nick.length() <= 14 else nick.left(13) + "…"
 		var ts := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
-		var o: Vector2i = room.outfit(nick)
-		var y := c.y - r - (r * 0.62 if o.x == 0 else r * 0.12)
+		var o := outfit
+		var y :=c.y - r - (r * 0.62 if o.x == 0 else r * 0.12)
 		var pos := Vector2(c.x - ts.x * 0.5, y)
 		draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, maxi(3, fs / 4), Color(0.12, 0.07, 0.04, 0.95))
 		draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1.0, 0.86, 0.35) if mine else Color(1, 0.97, 0.9))
@@ -719,18 +745,19 @@ class Seat extends Control:
 
 ## A snowball on its way: an arc from a to b, then it hits.
 class Ball extends Control:
+	const FLIGHT_SECONDS := 0.65        # seconds a snowball flies
+	const TRAIL := 9
 	var a := Vector2.ZERO
 	var b := Vector2.ZERO
 	var r0 := 10.0
 	var r1 := 10.0
 	var started := 0.0
 	var on_hit: Callable
-	var room_clock: Callable
 	var _t := 0.0
 
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		z_index = 5
+		z_index = 20                   # over every avatar and nick
 
 	func _process(delta: float) -> void:
 		_t += delta / FLIGHT_SECONDS
@@ -741,21 +768,32 @@ class Ball extends Control:
 			return
 		queue_redraw()
 
-	const FLIGHT_SECONDS := 0.8         # seconds a snowball flies
+	## The arc: high even between two near places, so the flight is seen.
+	func _at(t: float) -> Vector2:
+		var h := clampf(a.distance_to(b) * 0.5, 230.0, 520.0)
+		return a.lerp(b, t) - Vector2(0, sin(PI * t) * h)
 
 	func _draw() -> void:
-		var h := clampf(a.distance_to(b) * 0.35, 60.0, 320.0)
-		var p := a.lerp(b, _t) - Vector2(0, sin(PI * _t) * h)
-		var r := lerpf(r0, r1, _t) * (1.0 + sin(PI * _t) * 0.25)
+		var r := lerpf(r0, r1, _t) * (1.0 + sin(PI * _t) * 0.35)
+		# its shadow on the floor, under the line between the two places
+		var ground := a.lerp(b, _t) + Vector2(0, r * 1.2)
+		draw_set_transform(ground, 0.0, Vector2(1.0, 0.35))
+		draw_circle(Vector2.ZERO, r * 0.9, Color(0, 0, 0, 0.28))
+		draw_set_transform(Vector2.ZERO)
 		# a trail of powder behind
-		for k in 4:
-			var tt := maxf(0.0, _t - (k + 1) * 0.035)
-			var q := a.lerp(b, tt) - Vector2(0, sin(PI * tt) * h)
-			draw_circle(q, r * (0.7 - k * 0.14), Color(1, 1, 1, 0.35 - k * 0.07))
-		draw_circle(p + Vector2(0, r * 0.15), r * 1.08, Color(0.23, 0.16, 0.13, 0.85))
+		for k in TRAIL:
+			var tt := maxf(0.0, _t - (k + 1) * 0.022)
+			var f := 1.0 - float(k) / TRAIL
+			draw_circle(_at(tt), r * (0.25 + 0.6 * f), Color(0.92, 0.96, 1.0, 0.55 * f))
+		var p := _at(_t)
+		draw_circle(p + Vector2(0, r * 0.12), r * 1.12, Color(0.18, 0.12, 0.1, 0.9))
 		draw_circle(p, r, Color(0.97, 0.99, 1.0))
-		draw_circle(p + Vector2(r * 0.25, r * 0.3), r * 0.55, Color(0.78, 0.86, 0.95))
-		draw_circle(p - Vector2(r * 0.3, r * 0.3), r * 0.3, Color.WHITE)
+		# lumps that turn while it flies
+		var spin := _t * TAU * 1.5
+		for k in 3:
+			var ang := spin + TAU * k / 3.0
+			draw_circle(p + Vector2(cos(ang), sin(ang)) * r * 0.45, r * 0.22, Color(0.8, 0.87, 0.96))
+		draw_circle(p - Vector2(r * 0.32, r * 0.34), r * 0.26, Color.WHITE)
 
 
 ## The snowball of ours at the bottom of the screen: dark while it cools, the seconds left on it.

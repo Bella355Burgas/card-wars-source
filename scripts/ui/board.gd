@@ -94,6 +94,10 @@ const P_ROW := 116.0
 const P_GAP := 10.0
 const P_PANEL_H := 212.0               # the hero panels (their texts bigger: _phone_panel)
 const P_FONT := 24                   # the least font of the table's texts on a phone
+## The hit points of a hero panel: the least font a long number («Бесконечный поезд»: 100 000 and
+## more) is drawn with to fit its panel (_fit_hp), on a PC and on a phone (stage units).
+const HP_FONT_MIN := 20
+const HP_FONT_MIN_PHONE := 26
 const P_S_HAND := 0.44               # the own hand: bigger cards, each one a finger wide at least
 const P_S_UP := 0.56                 # the picked card of the own hand: up whole, its text readable
 const P_SEEN := 112.0                # the least width of a hand card that shows by the picked one
@@ -1193,7 +1197,8 @@ func _phone_panel(ui: Dictionary) -> void:
 	heart.label_settings.font_size = 38
 	ui["hp"].position = Vector2(170, 30)
 	ui["hp"].size = Vector2(140, 72)
-	ui["hp"].label_settings.font_size = 64
+	ui["hp_font"] = 64
+	_fit_hp(ui)
 	ui["info"].position = Vector2(128, 100)
 	ui["info"].size = Vector2(188, 110)
 	ui["info"].label_settings.font_size = 28
@@ -1589,6 +1594,7 @@ func _make_hero_panel(top: bool) -> Dictionary:
 	hp.position = Vector2(204, 44)
 	hp.size = Vector2(110, 86)
 	hp.pivot_offset = Vector2(44, 43)
+	hp.vertical_alignment = VERTICAL_ALIGNMENT_CENTER     # a long number, smaller, stays by the heart
 	panel.add_child(hp)
 	var heart := WoodUI.label_fixed("♥", 42, Color(0.95, 0.28, 0.3), 8)
 	heart.position = Vector2(162, 62)
@@ -1606,7 +1612,7 @@ func _make_hero_panel(top: bool) -> Dictionary:
 	turn_tag.add_child(turn_text)
 	panel.add_child(turn_tag)
 	return {"panel": panel, "portrait": portrait, "name": name_l, "hp": hp, "info": info,
-		"turn": turn_tag, "turn_text": turn_text, "shown_hp": 25.0, "side": -1}
+		"turn": turn_tag, "turn_text": turn_text, "shown_hp": 25.0, "side": -1, "hp_font": hp.label_settings.font_size}
 
 
 ## «Бесконечный поезд»: the stats of the hero under the mouse, left of its panel.
@@ -2176,7 +2182,7 @@ func _update_hud() -> void:
 				_fit_font(ui["name"], room, 30, 14)
 			ui["name"].label_settings.font_color = col
 			ui["shown_hp"] = float(ps.hp)
-		ui["hp"].text = str(maxi(ps.hp, 0))
+		_show_hp(ui, ps.hp, true)
 		ui["hp"].label_settings.font_color = Color.WHITE if ps.hp > 8 else Color(1.0, 0.45, 0.4)
 		ui["info"].text = ("Рука %d\nКолода %d\nСброс %d" if _ph else "Рука: %d\nКолода: %d\nСброс: %d") % [ps.hand.size(), ps.deck.size(), ps.discard.size()]
 		if ps.burn > 0:
@@ -2355,12 +2361,13 @@ func _update_team_panel(key: String) -> void:
 			name_l.label_settings.font_color = UI.hero_color(ps.hero)
 		ui["shown_hp"] = float(game.players[side].hp)
 	var hp: int = game.players[side].hp
-	ui["hp"].text = str(maxi(hp, 0))
+	_show_hp(ui, hp, true)
 	ui["hp"].label_settings.font_color = Color.WHITE if hp > 12 else Color(1.0, 0.45, 0.4)
 	for k in 2:
 		var seat_hp: int = game.players[seats[k]].hp
 		var hpb: Label = ui["hpb" if k == 0 else "hpb2"]
-		hpb.text = "♥ %d" % maxi(seat_hp, 0)
+		hpb.text = "♥ " + _hp_text(seat_hp, hpb.label_settings.font)
+		_fit_font(hpb, hpb.size.x - 4.0, hpb.get_meta("font", 34), HP_FONT_MIN_PHONE if _ph else 16)
 		hpb.label_settings.font_color = Color.WHITE if seat_hp > 8 else Color(1.0, 0.45, 0.4)
 	ui["info"].text = "Рука\n%d · %d" % [game.players[seats[0]].hand.size(), game.players[seats[1]].hand.size()]
 	var playing: bool = game.phase != "over"
@@ -2471,6 +2478,7 @@ func _setup_teams_table() -> void:
 				var hpb := WoodUI.label_fixed("", 34, Color.WHITE, 8)
 				hpb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 				hpb.size = Vector2(98, 40)
+				hpb.set_meta("font", hpb.label_settings.font_size)
 				panel.add_child(hpb)
 				ui["hpb" + k] = hpb
 		if tri and key == "bottom":
@@ -2662,6 +2670,37 @@ func _fits(b: Button, width: float, fs: int) -> bool:
 	return b.get_theme_font("font").get_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + pad <= width
 
 
+## The hit points of a hero panel: the number, its thousands apart, as big as the panel lets it be
+## (a short one with its usual font). `fit`: fit it again even when the number is the same (its
+## place may have changed).
+func _show_hp(ui: Dictionary, hp: int, fit := false) -> void:
+	var t := _hp_text(hp, ui["hp"].label_settings.font)
+	if t == ui["hp"].text and not fit:
+		return
+	ui["hp"].text = t
+	_fit_hp(ui)
+
+
+func _fit_hp(ui: Dictionary) -> void:
+	var l: Label = ui["hp"]
+	var room: float = ui["panel"].size.x - l.position.x - 8.0 - l.label_settings.outline_size * 0.5
+	var base: int = ui.get("hp_font", 68)
+	_fit_font(l, room, base, mini(base, HP_FONT_MIN_PHONE if _ph else HP_FONT_MIN))
+
+
+## 102380 → «102 380» (a narrow space), from five figures on; 9999 stays as it is.
+func _hp_text(hp: int, font: Font) -> String:
+	var s := str(maxi(hp, 0))
+	if s.length() < 5:
+		return s
+	var gap := " " if font.has_char(0x202f) else " "
+	var out := ""
+	while s.length() > 3:
+		out = gap + s.right(3) + out
+		s = s.left(-3)
+	return s + out
+
+
 func _fit_font(l: Label, width: float, max_size: int, min_size: int) -> void:
 	var ls: LabelSettings = l.label_settings
 	var fs := max_size
@@ -2846,7 +2885,7 @@ func _process(delta: float) -> void:
 		if ui["side"] >= 0 and ui["side"] < game.players.size():
 			var target := float(maxi(game.players[ui["side"]].hp, 0))
 			ui["shown_hp"] = lerpf(ui["shown_hp"], target, 1.0 - exp(-delta * 8.0))
-			ui["hp"].text = str(int(round(ui["shown_hp"])))
+			_show_hp(ui, roundi(ui["shown_hp"]))
 
 
 func _update_hover() -> void:

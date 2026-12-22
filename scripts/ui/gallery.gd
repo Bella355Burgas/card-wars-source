@@ -1413,7 +1413,10 @@ func close() -> void:
 			tr["ignite"] = 0.0)
 	# A moment of dark, then back to the menu.
 	tw.tween_interval(0.55)
-	tw.tween_callback(func(): closed.emit())
+	# The menu first: the hall melts away over it, not over an empty screen.
+	tw.tween_callback(func():
+		_show_under(true)
+		closed.emit())
 
 
 func _blow(i: int) -> void:

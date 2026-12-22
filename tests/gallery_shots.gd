@@ -48,6 +48,9 @@ func _times() -> void:
 	await _frames("next picture", 0.5)
 	g.close_picture()
 	await _frames("picture closes", 0.5)
+	g.closed.connect(func():
+		if not main.menu_layer.visible or not main.backdrop.get_parent().visible:
+			print("FAIL an empty grey screen on the way out"))
 	g.close()
 	await _frames("way out", func(): return not is_instance_valid(g))
 	if not main.menu_layer.visible or not main.backdrop.get_parent().visible:

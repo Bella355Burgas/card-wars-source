@@ -21,7 +21,8 @@ const ALL_RANKS_HINT := "Соперник найдётся быстрее, но 
 const DRAFT_COLS := 8
 const DRAFT_COLS_PHONE := 11        # a phone: two rows, the whole draft on the screen without scrolling
 const TILE := Vector2(96, 132)
-const TILE_PHONE := Vector2(82, 113)  # a phone: 11 of them across the screen at the full scale
+const TILE_PHONE := Vector2(82, 113)  # a phone: 11 of them across the screen, smaller on a short one (_tile_size)
+const TILE_EDGE_PHONE := 3.0
 
 var m: Main
 var _root: Control = null           # the rank window or the quick game window
@@ -104,7 +105,8 @@ func _window(title: String) -> VBoxContainer:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 18)
 	panel.add_child(v)
-	v.add_child(m._title(title))
+	# A phone: «Назад» in the header, the height goes to the window's own things.
+	v.add_child(m._phone_header(title, _make_back()) if Phone.active else m._title(title))
 	return v
 
 
@@ -115,13 +117,19 @@ func _close_window() -> void:
 	_rank_ui = {}
 
 
-func _back_button(v: Control) -> void:
+func _make_back() -> Button:
 	var back := WoodUI.button("Назад", WoodUI.BACK, 28, Vector2(220, 62))
 	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	back.pressed.connect(func():
 		_close_window()
 		m._back_to_play())
-	v.add_child(back)
+	return back
+
+
+## The back button under the window (a phone has it in the header).
+func _back_button(v: Control) -> void:
+	if not Phone.active:
+		v.add_child(_make_back())
 
 
 func show_rank() -> void:
@@ -194,14 +202,27 @@ func show_rank() -> void:
 	soon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	soon.custom_minimum_size = Vector2(0, 34)
 	v.add_child(soon)
-	hint.custom_minimum_size = Vector2(0, 56)
+	# The hint comes and goes under the pointer: its place is there from the start.
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.custom_minimum_size = Vector2(m.room_w(860.0 * WoodUI.font_scale), WoodUI.lines_height(hint, 2))
 	v.add_child(hint)
 	v.move_child(hint, soon.get_index())
 	if Phone.active:
 		# A phone is low: the rank at the left, the buttons, the box and its hint at the right.
 		v.add_theme_constant_override("separation", 10)
-		bar.custom_minimum_size.x = 400.0
 		name_l.label_settings.font_size = 40
+		# As wide as the screen and no more: a wider window would be scaled down with its buttons.
+		var wide := m.room_w(1090.0)
+		var bw := clampf((wide - 30.0 - 300.0 - 16.0) * 0.5, 240.0, 340.0)
+		var right_w := bw * 2.0 + 16.0
+		cols.add_theme_constant_override("separation", 16)
+		for c: Control in [rl, ol, find, all_ranks, top, soon_btn]:
+			c.custom_minimum_size.x = bw
+			WoodUI.fit_text(c)
+		for c: Control in [name_l, bar, pts, rec, season]:
+			c.custom_minimum_size.x = minf(400.0, wide - 30.0 - right_w)
+			if c is Label:
+				WoodUI.fit_text(c)
 		var split := HBoxContainer.new()
 		split.add_theme_constant_override("separation", 30)
 		split.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -218,8 +239,10 @@ func show_rank() -> void:
 			c.reparent(left, false)
 		for c: Control in [cols, hint, soon]:
 			c.reparent(right, false)
-		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		hint.custom_minimum_size = Vector2(700, 84)
+		hint.label_settings.font_size = 20       # three lines of it fit at any size of letters
+		hint.custom_minimum_size = Vector2(right_w, WoodUI.lines_height(hint, 3))
+		soon.visible = false          # its line comes in the hint's place
+		soon = hint
 	soon_btn.pressed.connect(func(): soon.text = "Этот режим станет доступен в будущих обновлениях")
 	_back_button(v)
 	_rank_ui = {"name": name_l, "bar": bar, "points": pts, "record": rec, "season": season, "find": find}
@@ -308,7 +331,7 @@ func _show_search(kind: String) -> void:
 func _search_tick(root: Control) -> void:
 	while root == _search and is_instance_valid(root):
 		var sec := (Time.get_ticks_msec() - _search_t0) / 1000
-		var head := "Соперник найден\nЖдём комнату" if _search_found else "Ищем соперника"
+		var head := "Соперник найден. Ждём комнату" if _search_found else "Ищем соперника"
 		root.get_meta("text").text = "%s\n%d:%02d" % [head, sec / 60, sec % 60]
 		await m.get_tree().create_timer(0.5).timeout
 
@@ -385,6 +408,7 @@ func draft_columns(cols: Control) -> void:
 	cols.add_child(_draft)
 	_names = WoodUI.label("", 26, Color.WHITE, 6, UI.UI_FONT)
 	_names.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	WoodUI.fit_text(_names)
 	_draft.add_child(_names)
 	var top := HBoxContainer.new()
 	top.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -393,21 +417,33 @@ func draft_columns(cols: Control) -> void:
 	_head = WoodUI.label("Соперник найден", 32, Color(1, 0.85, 0.5), 7, UI.UI_FONT)
 	top.add_child(_head)
 	_clock = WoodUI.label("", 32, Color.WHITE, 7, UI.UI_FONT)
+	_clock.custom_minimum_size.x = WoodUI.text_width(_clock, "0:00")
 	top.add_child(_clock)
 	_grid = GridContainer.new()
 	_grid.columns = DRAFT_COLS_PHONE if Phone.active else DRAFT_COLS
-	_grid.add_theme_constant_override("h_separation", 8)
+	_grid.add_theme_constant_override("h_separation", 4 if Phone.active else 8)
 	_grid.add_theme_constant_override("v_separation", 8)
 	_grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_draft.add_child(_grid)
 	_ready_btn = WoodUI.button("Готово", UI.GREEN, 28, Vector2(260, 62))
 	_ready_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_ready_btn.pressed.connect(_send_choice)
+	# The button goes away after the press: its place stays, so the decks do not move.
+	var place := CenterContainer.new()
+	place.custom_minimum_size = _ready_btn.custom_minimum_size
+	place.add_child(_ready_btn)
 	if Phone.active:
-		# A phone: by the clock, never below the screen's edge.
-		top.add_child(_ready_btn)
+		# A phone: by the clock, never below the screen's edge. The line at the left of the clock takes any length.
+		_head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_head.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		_head.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		WoodUI.fit_text(_head)
+		_clock.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		place.size_flags_stretch_ratio = 0.75
+		place.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top.add_child(place)
 	else:
-		_draft.add_child(_ready_btn)
+		_draft.add_child(place)
 	_tiles = {}
 	_phase = ""
 	_sel = []
@@ -477,6 +513,15 @@ func _deck_name(deck: String) -> String:
 	return CardDB.hero(CardDB.loadout_deck(deck))["name"] if CardDB.has_hero(CardDB.loadout_deck(deck)) else deck
 
 
+## A phone: the row of decks is as wide as the screen has room for, so the window is not scaled
+## down and its buttons keep the size a finger needs.
+func _tile_size() -> Vector2:
+	if not Phone.active:
+		return TILE
+	var w := floorf((m.room_w(INF) + 4.0) / DRAFT_COLS_PHONE) - 4.0 - 2.0 * TILE_EDGE_PHONE
+	return TILE_PHONE * minf(1.0, w / TILE_PHONE.x)
+
+
 func _deck_tile(deck: String) -> PanelContainer:
 	var tile := PanelContainer.new()
 	tile.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -485,13 +530,13 @@ func _deck_tile(deck: String) -> PanelContainer:
 	col.add_theme_constant_override("separation", 2)
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tile.add_child(col)
-	var tile_size := TILE_PHONE if Phone.active else TILE
+	var tile_size := _tile_size()
 	var pic: TextureRect = m._hero_card_rect(deck, tile_size)
 	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(pic)
 	var name_l := WoodUI.text(CardDB.hero(deck)["name"], 17 if Phone.active else 15)
 	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	WoodUI.fit_text(name_l)
 	name_l.custom_minimum_size = Vector2(tile_size.x, 0)
 	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(name_l)
@@ -499,6 +544,7 @@ func _deck_tile(deck: String) -> PanelContainer:
 	mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mark.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	WoodUI.fit_text(mark)
 	tile.set_meta("mark", mark)
 	pic.add_child(mark)
 	mark.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -516,8 +562,8 @@ func _style_tile(tile: PanelContainer, deck: String, banned_by: int, phase: Stri
 	if picked:
 		sb.line = UI.RED if phase == "ban" else UI.GREEN
 		sb.line_width = 6.0
-	sb.content_margin_left = 5
-	sb.content_margin_right = 5
+	sb.content_margin_left = TILE_EDGE_PHONE if Phone.active else 5.0
+	sb.content_margin_right = sb.content_margin_left
 	sb.content_margin_top = 5
 	sb.content_margin_bottom = 3
 	tile.add_theme_stylebox_override("panel", sb)

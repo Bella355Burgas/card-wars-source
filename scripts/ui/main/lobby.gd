@@ -12,6 +12,8 @@ const AILevels = preload("res://scripts/ai/ai_levels.gd")
 const FitCenter = preload("res://scripts/ui/fit_center.gd")
 const Replay = preload("res://scripts/core/replay.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
+const COL_SIDE := 12.0              # a phone: the room at the sides of a column's inside
+const TEAM_LABEL_PHONE := 74.0      # ... and «Команда 1» at the left of its two seats
 
 var m: Main
 # Tournament room (Net.tour): the seed of the last game the host started, the game number on the table.
@@ -68,8 +70,10 @@ func show_net_lobby(mode := "room") -> void:
 		_lan_columns(cols)
 
 	m._lobby_status = WoodUI.label("", 24, Color.WHITE, 6, UI.UI_FONT)
+	if Phone.active:
+		m._lobby_status.label_settings.font_size = 18      # two lines of it fit under the columns
 	m._lobby_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	m._lobby_status.custom_minimum_size = Vector2(0, 40 if Phone.active else 70)
+	m._lobby_status.custom_minimum_size = Vector2(0, WoodUI.lines_height(m._lobby_status, 2))
 	m._lobby_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(m._lobby_status)
 	var back := WoodUI.button("Назад", UI.PURPLE, 26, Vector2(220, 58))
@@ -89,7 +93,8 @@ func show_net_lobby(mode := "room") -> void:
 			other.queue_free()
 			other = null
 		else:
-			other.custom_minimum_size.x = 300
+			other.custom_minimum_size.x = 240
+			WoodUI.fit_text(other)
 		var head := m._phone_header(head_title, back, other)
 		v.add_child(head)
 		v.move_child(head, head_at)
@@ -107,8 +112,15 @@ func show_net_lobby(mode := "room") -> void:
 
 
 func _room_columns(cols: Control) -> void:
-	var host_col := _lobby_column(cols, "Создать комнату")
-	var bw := 290.0 if Phone.active else 440.0
+	var host_col := _lobby_column(cols, "" if Phone.active else "Создать комнату")      # a phone is low: the button says it
+	# A phone: three columns as wide as the screen has room for, the settings take what they need.
+	var bw := 440.0
+	var join_w := 440.0
+	if Phone.active:
+		var wide := m.room_w(1100.0) - 28.0 - 6.0 * COL_SIDE
+		var set_w := 376.0 + 190.0 * (WoodUI.font_scale - 1.0)
+		bw = clampf((wide - set_w) * 0.62, 200.0, 290.0)
+		join_w = clampf(wide - set_w - bw, 130.0, 260.0)
 	var host_btn := WoodUI.button("Создать комнату", UI.GREEN, 28, Vector2(bw, 66))
 	host_btn.pressed.connect(_net_host_room)
 	host_col.add_child(host_btn)
@@ -118,25 +130,32 @@ func _room_columns(cols: Control) -> void:
 	var three_btn := WoodUI.button("Комната на троих", UI.ORANGE, 26, Vector2(bw, 58))
 	three_btn.pressed.connect(func(): _net_host_room(3))
 	host_col.add_child(three_btn)
+	for b: Button in [host_btn, team_btn, three_btn]:
+		b.custom_minimum_size = Vector2(bw, Phone.TOUCH if Phone.active else b.custom_minimum_size.y)
+		WoodUI.fit_text(b)
 	# A phone: the room's settings in a column of their own, between the other two.
 	var set_col := _lobby_column(cols, "Комната") if Phone.active else host_col
 	set_col.add_child(_timer_row())
 	set_col.add_child(_undo_check())
 	set_col.add_child(_privacy_checks())
 	host_col.add_child(WoodUI.label("Код комнаты:", 22, UI.CREAM, 5, UI.UI_FONT))
-	m._lobby_code = WoodUI.label("—", 44 if Phone.active else 64, Color(0.6, 1.0, 0.65), 10)
+	m._lobby_code = WoodUI.label("—", 38 if Phone.active else 64, Color(0.6, 1.0, 0.65), 10)
+	WoodUI.steady(m._lobby_code, ["WWWW"])      # the copy button waits at its place
 	var code_row := HBoxContainer.new()
-	code_row.add_theme_constant_override("separation", 16)
+	code_row.add_theme_constant_override("separation", 8 if Phone.active else 16)
 	code_row.add_child(m._lobby_code)
 	code_row.add_child(_copy_button(func() -> String: return m._lobby_code.text if m._lobby_code != null else ""))
 	host_col.add_child(code_row)
 	_watch_label = WoodUI.label("", 22, UI.CREAM, 5, UI.UI_FONT)
 	var watch_row := HBoxContainer.new()
-	watch_row.add_theme_constant_override("separation", 12)
+	watch_row.add_theme_constant_override("separation", 4 if Phone.active else 12)
 	watch_row.add_child(_watch_label)
+	_watch_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	WoodUI.fit_text(_watch_label)
 	_watch_copy = _copy_button(func() -> String: return m.net.watch_code, 48)
 	_watch_copy.visible = false
 	watch_row.add_child(_watch_copy)
+	watch_row.custom_minimum_size.y = _watch_copy.custom_minimum_size.y     # its line is there before the code comes
 	host_col.add_child(watch_row)
 
 	var join_col := _lobby_column(cols, "Войти по коду")
@@ -144,7 +163,10 @@ func _room_columns(cols: Control) -> void:
 	var code_edit := _lobby_edit("ABCD", "")
 	code_edit.max_length = 8
 	join_col.add_child(code_edit)
-	var join_btn := WoodUI.button("Войти", UI.BLUE, 28, Vector2(260.0 if Phone.active else bw, 66))
+	var join_btn := WoodUI.button("Войти", UI.BLUE, 28, Vector2(join_w, 66))
+	if Phone.active:
+		code_edit.custom_minimum_size.x = join_w
+		join_btn.custom_minimum_size.x = join_w
 	join_btn.pressed.connect(func(): _net_join_room(code_edit.text))
 	code_edit.text_submitted.connect(func(txt): _net_join_room(txt))
 	join_col.add_child(join_btn)
@@ -165,7 +187,8 @@ func _copy_button(source: Callable, side := 64) -> Button:
 
 func _lan_columns(cols: Control) -> void:
 	var host_col := _lobby_column(cols, "Создать игру")
-	var host_btn := WoodUI.button("Создать игру", UI.GREEN, 28, Vector2(440, 66))
+	var bw := minf(440.0, (m.room_w(1100.0) - 30.0 - 4.0 * COL_SIDE) * 0.5 / WoodUI.font_scale)
+	var host_btn := WoodUI.button("Создать игру", UI.GREEN, 28, Vector2(bw, 66))
 	host_btn.pressed.connect(_net_host)
 	host_col.add_child(host_btn)
 	host_col.add_child(_timer_row())
@@ -181,7 +204,7 @@ func _lan_columns(cols: Control) -> void:
 	join_col.add_child(WoodUI.label("Адрес друга:", 22, UI.CREAM, 5, UI.UI_FONT))
 	var ip_edit := _lobby_edit("26.x.x.x", m._load_setting("net", "last_ip", ""))
 	join_col.add_child(ip_edit)
-	var join_btn := WoodUI.button("Подключиться", UI.BLUE, 28, Vector2(440, 66))
+	var join_btn := WoodUI.button("Подключиться", UI.BLUE, 28, Vector2(bw, 66))
 	join_btn.pressed.connect(func(): _net_join(ip_edit.text))
 	ip_edit.text_submitted.connect(func(txt): _net_join(txt))
 	join_col.add_child(join_btn)
@@ -339,13 +362,14 @@ func _refresh_lobby_hero() -> void:
 
 func _lobby_column(parent: Control, title: String) -> VBoxContainer:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", WoodUI.inset(title.hash() % 50, 22, 18))
+	panel.add_theme_stylebox_override("panel", WoodUI.inset(title.hash() % 50, COL_SIDE if Phone.active else 22.0, 10 if Phone.active else 18))
 	panel.custom_minimum_size = (Vector2(0, 0) if Phone.active else Vector2(500, 280)) * WoodUI.font_scale
 	parent.add_child(panel)
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 6 if Phone.active else 12)
 	panel.add_child(col)
-	col.add_child(WoodUI.label(title, 26 if Phone.active else 34, Color.WHITE, 8))
+	if title != "":
+		col.add_child(WoodUI.label(title, 26 if Phone.active else 34, Color.WHITE, 8))
 	return col
 
 
@@ -1186,6 +1210,7 @@ func _my_nick() -> String:
 ## The room is there (just created, or joined): the 2 на 2 lobby replaces the room screen.
 func _show_team_lobby(code: String) -> void:
 	_close_lobby()
+	m._tl_start = null
 	if m.net.is_host:
 		_team_lobby_reset()
 	var root := m._overlay_root(Color(0.03, 0.02, 0.07, 0.9))
@@ -1196,35 +1221,57 @@ func _show_team_lobby(code: String) -> void:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 16)
 	center.add_child(v)
-	v.add_child(m._title("%s · комната %s" % ["На троих" if _room_n() == 3 else "2 на 2", code]))
+	var head := "%s · комната %s" % ["На троих" if _room_n() == 3 else "2 на 2", code]
+	var phone_row: HBoxContainer = null
+	if Phone.active:
+		# A phone: «Выйти» and «Начать игру» stand in the header, the rest under the seats on one line.
+		v.add_theme_constant_override("separation", 8)
+	else:
+		v.add_child(m._title(head))
 	m._tl_box = VBoxContainer.new()
-	m._tl_box.add_theme_constant_override("separation", 14)
+	m._tl_box.add_theme_constant_override("separation", 8 if Phone.active else 14)
 	v.add_child(m._tl_box)
-	if m.net.is_host:
+	if Phone.active:
+		phone_row = HBoxContainer.new()
+		phone_row.alignment = BoxContainer.ALIGNMENT_CENTER
+		phone_row.add_theme_constant_override("separation", 30)
+		v.add_child(phone_row)
+		if m.net.is_host:
+			phone_row.add_child(_timer_row())
+	elif m.net.is_host:
 		var trow := CenterContainer.new()
 		trow.add_child(_timer_row())
 		v.add_child(trow)
 	m._lobby_status = WoodUI.label("", 24, Color.WHITE, 6, UI.UI_FONT)
 	m._lobby_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	m._lobby_status.custom_minimum_size = Vector2(0, 40)
+	m._lobby_status.custom_minimum_size = Vector2(0, 28 if Phone.active else 40)
 	v.add_child(m._lobby_status)
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 20)
-	v.add_child(row)
 	if m.net.is_host:
 		m._tl_start = WoodUI.button("Начать игру", UI.GREEN, 30, Vector2(300, 66))
 		m._tl_start.pressed.connect(_team_start)
-		row.add_child(m._tl_start)
 	var mine := WoodUI.button("Мой герой", UI.BLUE, 26, Vector2(240, 66))
 	mine.pressed.connect(func(): m.show_hero_select("net"))
-	row.add_child(mine)
 	var back := WoodUI.button("Выйти", UI.PURPLE, 26, Vector2(200, 66))
+	if Phone.active:
+		phone_row.add_child(mine)
+		if m._tl_start != null:
+			m._tl_start.custom_minimum_size.x = 220.0
+			WoodUI.fit_text(m._tl_start)
+		var top := m._phone_header(head, back, m._tl_start)
+		v.add_child(top)
+		v.move_child(top, 0)
+	else:
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", 20)
+		v.add_child(row)
+		for b in [m._tl_start, mine, back]:
+			if b != null:
+				row.add_child(b)
 	back.pressed.connect(func():
 		m.net.leave()
 		_close_lobby()
 		show_net_lobby())
-	row.add_child(back)
 	_team_lobby_draw()
 	if not m.net.is_host:
 		_set_lobby_status("Подключаемся…")
@@ -1240,7 +1287,20 @@ func _team_lobby_draw() -> void:
 	for ch in m._tl_box.get_children():
 		ch.queue_free()
 	var places: Array = m._tl["places"]
-	if _room_n() == 3:
+	if _room_n() == 3 and Phone.active:
+		# A phone is low: the three seats side by side.
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 10)
+		m._tl_box.add_child(line)
+		for gs in 3:
+			var cell := VBoxContainer.new()
+			cell.add_theme_constant_override("separation", 2)
+			line.add_child(cell)
+			var name_l := WoodUI.label("Место %d" % (gs + 1), 20, Main.SLOT_COLORS[gs], 6)
+			name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			cell.add_child(name_l)
+			cell.add_child(_team_seat_panel(gs, int(places[gs])))
+	elif _room_n() == 3:
 		# Each for itself: one seat a row.
 		for gs in 3:
 			var row3 := HBoxContainer.new()
@@ -1254,10 +1314,12 @@ func _team_lobby_draw() -> void:
 	for team in (0 if _room_n() == 3 else 2):
 		var row := HBoxContainer.new()
 		row.alignment = BoxContainer.ALIGNMENT_CENTER
-		row.add_theme_constant_override("separation", 20)
+		row.add_theme_constant_override("separation", 8 if Phone.active else 20)
 		m._tl_box.add_child(row)
-		var label := WoodUI.label("Команда %d" % (team + 1), 26, Main.SLOT_COLORS[team], 6)
-		label.custom_minimum_size = Vector2(170, 0)
+		var label := WoodUI.label(("Команда\n%d" if Phone.active else "Команда %d") % (team + 1), 18 if Phone.active else 26, Main.SLOT_COLORS[team], 6)
+		label.custom_minimum_size = Vector2(TEAM_LABEL_PHONE if Phone.active else 170.0, 0)
+		if Phone.active:
+			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		row.add_child(label)
 		for gs in [team, team + 2]:
 			row.add_child(_team_seat_panel(gs, int(places[gs])))
@@ -1289,7 +1351,10 @@ func _team_seat_panel(gs: int, r: int) -> Control:
 		sb.line_width = 4.0
 	sb.content_margin_right = 12
 	panel.add_theme_stylebox_override("panel", sb)
-	panel.custom_minimum_size = Vector2(560, 150) * WoodUI.font_scale
+	panel.custom_minimum_size = Vector2(560, 176) * WoodUI.font_scale      # the same with a hero and without
+	if Phone.active:
+		_phone_seat(panel, gs, r, me)
+		return panel
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 12)
 	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1334,6 +1399,73 @@ func _team_seat_panel(gs: int, r: int) -> Control:
 				_team_lobby_changed())
 			ctl.add_child(other)
 	return panel
+
+
+## A seat on a phone: the card, two lines of text, the buttons (a finger high) under them. Two seats
+## or three stand in a row, together as wide as the screen.
+func _phone_seat(panel: PanelContainer, gs: int, r: int, me: bool) -> void:
+	var three := _room_n() == 3
+	var room := FitCenter.safe_rect(m).size.x
+	var w := floorf((minf(room, 1080.0) - 20.0) / 3.0 if three else (minf(room, 1100.0) - TEAM_LABEL_PHONE - 16.0) / 2.0)
+	panel.custom_minimum_size = Vector2(w, 0)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 9)
+	panel.add_child(box)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 10)
+	head.custom_minimum_size.y = 72.0
+	box.add_child(head)
+	var pick: String = String(m._tl["heroes"].get(r, "")) if r >= 0 else String(m._tl["ai_heroes"][gs])
+	var valid := CardDB.valid_loadout(pick)
+	if valid:
+		head.add_child(m._hero_card_rect(CardDB.loadout_card(pick), Vector2(50, 69)))
+	var col := VBoxContainer.new()
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.add_theme_constant_override("separation", 0)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(col)
+	var who: String = "ИИ · " + AILevels.level(m._tl["levels"][gs])["name"] if r < 0 else String(m._tl["nicks"].get(r, "Игрок"))
+	var lines := [WoodUI.label(who + (" (ты)" if me else ""), 21, Color.WHITE, 6)]
+	if valid:
+		var deck := CardDB.loadout_deck(pick)
+		lines.append(WoodUI.label(CardDB.hero_card(CardDB.loadout_card(pick))["name"], 18, CardDB.hero_color(deck), 6))
+		lines.append(WoodUI.label("Колода: " + CardDB.hero(deck)["name"], 15, UI.CREAM, 4, UI.UI_FONT))
+	else:
+		lines.append(WoodUI.label("выбирает героя…", 18, UI.CREAM, 4, UI.UI_FONT))
+	for l: Label in lines:
+		WoodUI.fit_text(l)
+		col.add_child(l)
+	if not m.net.is_host:
+		return
+	var ctl := HFlowContainer.new()
+	ctl.add_theme_constant_override("h_separation", 6)
+	ctl.add_theme_constant_override("v_separation", 6)
+	box.add_child(ctl)
+	var inner := w - panel.get_theme_stylebox("panel").get_minimum_size().x
+	var bw := floorf((inner - 6.0) / 2.0 if three else (inner - 18.0 - 2.0 * Phone.TOUCH) / 2.0)
+	var buttons := [["Пересадить", UI.PURPLE, bw, func(): _team_pick_seat(gs)]]
+	if r < 0:
+		var other := ["Другой герой", UI.BLUE, bw, func():
+			m._tl["ai_heroes"][gs] = m._random_hero()
+			_team_lobby_changed()]
+		var level := func(step: int):
+			m._tl["levels"][gs] = AILevels.shift(m._tl["levels"][gs], step)
+			m.seat_state(_room_mode())["levels"][gs] = m._tl["levels"][gs]
+			m._save_setting(_room_mode(), "level_%d" % gs, m._tl["levels"][gs])
+			_team_lobby_changed()
+		var arrow_w := bw if three else Phone.TOUCH
+		var arrows := [["◀", UI.BLUE, arrow_w, level.bind(-1)], ["▶", UI.BLUE, arrow_w, level.bind(1)]]
+		buttons += ([other] + arrows) if three else (arrows + [other])
+	for d: Array in buttons:
+		var b := WoodUI.button(d[0], d[1], 18, Vector2(0, Phone.TOUCH) / WoodUI.font_scale)
+		b.custom_minimum_size.x = d[2]
+		for st in ["normal", "hover", "pressed"]:      # the names of the actions fit with thin margins
+			var sb := b.get_theme_stylebox(st)
+			sb.content_margin_left = 6.0
+			sb.content_margin_right = 6.0
+		WoodUI.fit_text(b)
+		b.pressed.connect(d[3])
+		ctl.add_child(b)
 
 
 ## Host: the first click picks a seat, the second swaps the two seats' players.

@@ -129,6 +129,64 @@ static func label_fixed(s: String, size := 28, color := Color.WHITE, outline := 
 	return label(s, maxi(size, STAGE_FONT_MIN) if Phone.active else size, color, outline, font, false)
 
 
+## How wide a text is in the font of this Button or Label.
+static func text_width(c: Control, s: String) -> float:
+	var font: Font = c.label_settings.font if c is Label else c.get_theme_font("font")
+	var size: int = c.label_settings.font_size if c is Label else c.get_theme_font_size("font_size")
+	var w := 0.0
+	for line in s.split("\n"):
+		w = maxf(w, font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x)
+	return ceilf(w)
+
+
+## A Button or a Label that shows these texts in turn is as wide as the widest of them from the
+## start: nothing around it moves when the text changes.
+static func steady(c: Control, texts: Array) -> void:
+	var w := 0.0
+	for s in texts:
+		w = maxf(w, text_width(c, String(s)))
+	if c is Button:
+		w += c.get_theme_stylebox("normal").get_minimum_size().x + 2.0
+	c.custom_minimum_size.x = maxf(c.custom_minimum_size.x, w)
+
+
+## The text never makes this Button or Label (of one line) wider: a long one takes a smaller font,
+## down to the least one, and only then ends with «…». Give it its width (custom_minimum_size or
+## the container's), and set .text as usual.
+static func fit_text(c: Control) -> void:
+	c.set_meta("fit_font", c.label_settings.font_size if c is Label else c.get_theme_font_size("font_size"))
+	if c is Button:
+		c.clip_text = true
+	c.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	c.draw.connect(func(): _fit_now.call_deferred(c))      # a new text and a new size both draw it anew
+
+
+static func _fit_now(c) -> void:
+	if not is_instance_valid(c):
+		return
+	var key := "%s %d" % [c.text, roundi(c.size.x)]
+	if c.get_meta("fit_key", "") == key:
+		return
+	c.set_meta("fit_key", key)
+	var room: float = c.size.x - (c.get_theme_stylebox("normal").get_minimum_size().x if c is Button else 0.0) - 1.0
+	var top: int = c.get_meta("fit_font")
+	var least := mini(top, Phone.FONT_MIN)
+	for px in range(top, least - 1, -1):
+		if c is Label:
+			c.label_settings.font_size = px
+		else:
+			c.add_theme_font_size_override("font_size", px)
+		if text_width(c, c.text) <= room:
+			break
+
+
+## The height of `n` lines of this Label: a status keeps it from the start, so the window does not
+## grow when a long one comes.
+static func lines_height(l: Label, n: int) -> float:
+	var ls := l.label_settings
+	return ceilf(ls.font.get_height(ls.font_size) * n + ls.line_spacing * (n - 1)) + 2.0
+
+
 ## The bright colours of the old menus, softened to the paper ones of the table.
 static func tone(c: Color) -> Color:
 	if c == UI.RED:

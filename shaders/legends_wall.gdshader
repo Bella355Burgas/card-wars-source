@@ -1,20 +1,22 @@
 shader_type canvas_item;
-// The wall of legends in one rect: rough stone blocks that scroll, and round them a still frame, a
-// lintel at the top and a pillar at each side. Drawn like the game's cards: flat tones, thick ink
+// The stones of the wall of legends, without light. Slow on purpose: the script (legends_wall.gd) draws
+// them with it once, into pictures, and the screen only gets those pictures (legends_light.gdshader).
+// part 0: the still frame, a lintel at the top and a pillar at each side. part 1: one row of the wall.
+// Drawn like the game's cards: flat tones, thick ink
 // lines, a light edge at the top left of a stone and a dark one at the bottom.
 // The blocks come from the script (legends_wall.gd) as a small texture, a line of texels per row: the
 // right edge of each block, so every nick has a stone of its own and no joint goes through it.
 
 uniform vec2 rect_size = vec2(1920.0, 1080.0);
 uniform float unit = 1.0;              // pixels in a stage unit
-uniform float scroll = 0.0;            // stage units
+uniform int part = 0;
+uniform float margin = 0.0;            // part 1: the joint above and below that is in the picture too
+uniform float row = 0.0;               // part 1: which row
 uniform sampler2D edges : filter_nearest, repeat_disable;
 uniform float left = 150.0;            // the inner edge of the left pillar, stage units
 uniform float right = 1770.0;
 uniform float top = 190.0;             // the lower edge of the lintel
 uniform float row_h = 150.0;
-uniform float torch_y = 470.0;
-uniform float torch_x = 75.0;          // from each side of the screen
 
 const vec3 INK = vec3(0.10, 0.075, 0.075);
 
@@ -30,19 +32,6 @@ float noise(vec2 p) {
 	f = f * f * (3.0 - 2.0 * f);
 	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
 		mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-
-// The same light as in legends_scratch.gdshader.
-vec3 torch_light(vec2 s, float w) {
-	vec3 sum = vec3(0.50, 0.47, 0.52);
-	for (int i = 0; i < 2; i++) {
-		vec2 at = vec2(i == 0 ? torch_x : w - torch_x, torch_y - 60.0);
-		float r = length(s - at);
-		float t = TIME + float(i) * 4.7;
-		float fl = 0.93 + 0.04 * sin(t * 9.0) + 0.03 * sin(t * 15.7 + 1.0);
-		sum += vec3(1.0, 0.62, 0.30) * fl * (0.95 / (1.0 + r * r * 0.0000045) * smoothstep(1500.0, 0.0, r) + 0.75 * exp(-r / 110.0));
-	}
-	return sum;
 }
 
 // A stone: p in stage units, the box it fills, its number. a = 0 in the joint.
@@ -116,10 +105,8 @@ void fragment() {
 	float w = rect_size.x / unit;
 	float bottom = rect_size.y / unit;
 	vec3 col;
-	bool in_wall = s.y > top && s.x > left && s.x < right;
-	if (in_wall) {
-		vec2 p = vec2(s.x - left, s.y - top + scroll);
-		float row = floor(p.y / row_h);
+	if (part == 1) {
+		vec2 p = vec2(s.x, s.y - margin + row * row_h);
 		int rows = textureSize(edges, 0).y;
 		int cols = textureSize(edges, 0).x;
 		int ri = int(mod(row, float(rows)));
@@ -139,9 +126,6 @@ void fragment() {
 			vec3(0.47, 0.445, 0.455), 0.0);
 		vec3 joint = mix(INK * 0.9, vec3(0.19, 0.24, 0.11), smoothstep(0.5, 0.56, noise(p * 0.02 + 5.0) * 0.6 + noise(p * 0.09) * 0.4) * 0.7);
 		col = mix(joint, st.rgb, st.a);
-		// The frame stands out of the wall: its shadow.
-		float sh = min(s.y - top, min(s.x - left, right - s.x) * 1.5);
-		col *= 0.45 + 0.55 * smoothstep(0.0, 46.0, sh + noise(s * 0.05) * 8.0);
 	} else {
 		vec2 lo;
 		vec2 hi;
@@ -162,12 +146,6 @@ void fragment() {
 		}
 		vec4 st = stone(s, lo, hi, id, vec3(0.57, 0.52, 0.50), -0.04);
 		col = mix(INK * 0.8, st.rgb, st.a);
-		// The soot over a torch.
-		vec2 td = vec2(min(abs(s.x - torch_x), abs(s.x - w + torch_x)), s.y - torch_y + 150.0);
-		col *= 1.0 - 0.4 * smoothstep(90.0, 10.0, length(td * vec2(1.4, 0.55)));
 	}
-	col *= torch_light(s, w);
-	vec2 v = UV - 0.5;
-	col *= 1.0 - 0.45 * smoothstep(0.35, 0.75, length(v * vec2(0.9, 1.1)));
 	COLOR = vec4(col, 1.0);
 }

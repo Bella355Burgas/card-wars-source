@@ -8,7 +8,8 @@ uniform float seed = 0.0;
 uniform float px = 1.0;                // pixels of the texture in a stage unit
 uniform float depth = 1.0;             // the width of the lips, stage units / 3
 uniform float rough = 1.0;             // 1: scratched with a knife, 0.3: cut with a chisel
-uniform float bright = 1.0;            // the light of the torches here (from the script)
+uniform float bright = 1.0;            // of the chips and crumbs
+uniform bool over = false;             // true: the glowing nick laid over its picture, lit is its alpha
 
 float hash(vec2 p) {
 	p = fract(p * vec2(0.1031, 0.1030) + 0.37);
@@ -89,11 +90,14 @@ void fragment() {
 	o = mix(o, vec4(vec3(0.05), 0.5), crumb_sh * (1.0 - o.a));
 	o = mix(o, vec4(light_stone * 0.85, 1.0), crumb);
 	o = mix(o, vec4(light_stone, 0.85), worn * 0.6);
-	o = mix(o, vec4(light_stone, 0.95), lip);
+	o = mix(o, vec4(light_stone * 1.25, 1.0), lip);
 	o = mix(o, vec4(deep, 1.0), inside);
-	float glow = smoothstep(0.0, 0.7, halo) * lit * 0.75 * (1.0 - inside);
+	float glow = smoothstep(0.0, 0.7, halo) * lit * 0.6 * (1.0 - inside);
 	o.rgb = mix(o.rgb, vec3(1.0, 0.66, 0.16), glow);
 	o.a = max(o.a, glow);
 	o.rgb = mix(o.rgb, gold, inside * lit * (1.0 - 0.45 * shade));
+	if (over) {
+		o.a *= lit;
+	}
 	COLOR = o;
 }

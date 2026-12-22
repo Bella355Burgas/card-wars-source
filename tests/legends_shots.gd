@@ -148,6 +148,10 @@ func _run(live: bool) -> void:
 		many.append({"nick": "%s_%d" % [["Легенда", "Legend", "Ы", "Длиннющий_ник"][i % 4], i], "merit": "тест", "merit_en": "", "example": true})
 	await _open(many)
 	_ok("many names scroll", wall._max_scroll() > 500.0)
+	for i in 24:
+		wall._go(wall.target + 22.0)
+		await _wait(0.03)
+	await _shot("4_scrolling")
 	wall._go(wall._max_scroll())
 	await _wait(1.2)
 	await _shot("4_scrolled_to_end")

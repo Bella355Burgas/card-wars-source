@@ -8,8 +8,10 @@ extends Control
 ## While that list is empty and the game runs from the project (never in an exported game), the
 ## wall shows EXAMPLES: made-up merits next to nicks of the leaderboard, to see how it looks.
 ##
-## Drawing: the wall is one rect with a shader (legends_wall.gdshader); each nick is a mask made once
-## in a SubViewport and cut into the stone by legends_scratch.gdshader.
+## Drawing, made for weak PCs and phones: the stones and the scratched nicks are slow shaders, so each
+## row of the wall is drawn with them ONCE into a picture (_bake), and so are the frame and the torches.
+## Every frame only moves the ready pictures and lights them with a short shader (legends_light.gdshader).
+## Rows far off the screen are let go. While the wall scrolls its stones shake and shed dust.
 
 signal closed
 
@@ -22,6 +24,9 @@ const Leaderboard = preload("res://scripts/ui/main/leaderboard.gd")
 const WALL := preload("res://shaders/legends_wall.gdshader")
 const SCRATCH := preload("res://shaders/legends_scratch.gdshader")
 const FIRE := preload("res://shaders/legends_fire.gdshader")
+const LIGHT := preload("res://shaders/legends_light.gdshader")
+const TORCH := preload("res://shaders/legends_torch.gdshader")
+const PlateBox = preload("res://scripts/ui/legends_plate.gd")
 const LIST := "res://data/legends.json"
 
 const TEXT := {
@@ -57,9 +62,15 @@ const PILLAR := 150.0
 const LINTEL := 190.0
 const ROW := 150.0                   # a row of stones; a nick has a stone of its own
 const TORCH_Y := 500.0
+const TORCH_AREA := Rect2(-70, -40, 140, 230)     # what its picture holds round its top
 const PAD := 34.0                    # round the letters in their mask: tails, crumbs, the glow
 const LETTERS := [68.0, 84.0]        # sizes of the nicks
 const TEXEL_COLS := 16               # the most stones in a row
+const JOINT := 3.0                   # a stone's picture reaches this far over the joints: no gaps when it moves
+const AHEAD := 2                     # rows drawn before they are seen
+const MASK_H := 176.0                # a row's mask: its nicks with PAD round them
+const KEEP := 3                      # rows off the screen that keep their pictures
+const INK := Color(0.05, 0.035, 0.035)
 
 var main: Node                       # main.gd: its language, account link; null in a bare test
 var lang := "ru"
@@ -67,15 +78,28 @@ var items: Array = []                # {nick, merit, merit_en, example}
 var u := 1.0                         # canvas pixels in a stage unit
 var scroll := 0.0
 var target := 0.0
-var marks: Array = []                # {node, mat, view, i (item, -1 a doodle), at, size (units), lit}
+var marks: Array = []                # the nicks: {i (item), at, size (units), angle, lit, node (the glow), mat}
 var active := -1                     # the mark whose plate is shown
 var pinned := -1                     # the mark chosen by a tap or the keys
-var _wall: ColorRect
-var _wall_mat: ShaderMaterial
 var _clip: Control                   # the part of the wall between the pillars, under the lintel
-var _strip: Control
-var _title: Dictionary = {}
+var _strip: Control                  # the rows: moves with the scroll
+var _old_strip: Control              # the rows of the last layout, until the new ones are drawn
+var _rows: Array = []                # {holder, state, blocks: [{x, w, i, node, phase, lag, ...}], ...}: see _bake
+var _frame: Control                  # the lintel, the pillars and the title
+var _stale: Array = []               # the SubViewports of the last layout
+var _frame_bake := {}
+var _edges: ImageTexture
+var _row_light: ShaderMaterial
+var _frame_light: ShaderMaterial
+var _torch_view: SubViewport
+var _views: Node                     # the rows' SubViewports, used again and again (_take)
 var _torches: Array = []
+var _dust: Array = []                # CPUParticles2D in the strip
+var _torch_y := TORCH_Y              # a phone's screen is lower: the whole torch still fits
+var _dust_at := 0.0
+var _shake := 0.0                    # 0..1: how much the stones move
+var _still := true                   # the stones lie in their places
+var _speed := 0.0                    # of the scroll, smoothed, units a second
 var _back: Button
 var _plate: PanelContainer
 var _plate_nick: Label
@@ -88,7 +112,6 @@ var _press_scroll := 0.0
 var _dragged := false
 var _font: FontVariation
 var _title_font: FontVariation
-var _laid := Vector2.ZERO
 
 
 # ================================================================ who is on the wall
@@ -182,8 +205,6 @@ func set_items(list: Array) -> void:
 	if items.is_empty():
 		items = [{"nick": TEXT[lang]["empty"], "merit": "", "merit_en": "", "example": false}]
 	_layout()
-	_strip.modulate.a = 0.0
-	_strip.create_tween().tween_property(_strip, "modulate:a", 1.0, 0.35)
 
 
 # ================================================================ building
@@ -203,20 +224,24 @@ func _ready() -> void:
 	_title_font.base_font = WoodUI.BOLD
 	_title_font.variation_embolden = 0.5
 	_title_font.spacing_glyph = 8
-	_wall = ColorRect.new()
-	_wall.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_wall.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_wall_mat = ShaderMaterial.new()
-	_wall_mat.shader = WALL
-	_wall.material = _wall_mat
-	add_child(_wall)
+	_row_light = ShaderMaterial.new()
+	_row_light.shader = LIGHT
+	_frame_light = ShaderMaterial.new()
+	_frame_light.shader = LIGHT
 	_clip = Control.new()
 	_clip.clip_contents = true
 	_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_clip)
-	_strip = Control.new()
-	_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_clip.add_child(_strip)
+	# Between the stones, when they move.
+	var gap := ColorRect.new()
+	gap.color = INK
+	gap.set_anchors_preset(Control.PRESET_FULL_RECT)
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_clip.add_child(gap)
+	_views = Node.new()
+	add_child(_views)
+	_frame = _plain()
+	add_child(_frame)
 	for i in 2:
 		_add_torch(i)
 	_back = WoodUI.button(TEXT[lang]["back"], WoodUI.BACK, 28, Vector2(150, 58) if Phone.active else Vector2(190, 62))
@@ -232,6 +257,18 @@ func _ready() -> void:
 	_load()
 
 
+## A phone may drop the pictures while the game is in the background: they are drawn again.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_RESUMED and is_node_ready():
+		_layout()
+
+
+func _plain() -> Control:
+	var c := Control.new()
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return c
+
+
 ## KeyNav (key_nav.gd) leaves the arrows to the wall.
 func kb_claims() -> bool:
 	return is_visible_in_tree() and not is_queued_for_deletion()
@@ -241,57 +278,98 @@ func close() -> void:
 	closed.emit()
 
 
+## The merit on a slab of slate: the nick in gold, a scratched line, the words.
 func _build_plate() -> void:
 	_plate = PanelContainer.new()
 	_plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_plate.add_theme_stylebox_override("panel", WoodUI.card(WoodUI.PAPER, 18.0, 5))
+	_plate.add_theme_stylebox_override("panel", PlateBox.new(WoodUI.font_scale))
 	_plate.visible = false
+	_plate.z_index = 2
 	add_child(_plate)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 2)
+	v.add_theme_constant_override("separation", 4)
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_plate.add_child(v)
-	_plate_nick = WoodUI.text("", 30, WoodUI.INK, true)
-	_plate_text = WoodUI.text("", 24, WoodUI.INK)
-	_plate_note = WoodUI.text("", 16, Color(WoodUI.INK, 0.6))
-	for l: Label in [_plate_nick, _plate_text, _plate_note]:
-		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		v.add_child(l)
+	_plate_nick = WoodUI.text("", 32, Color(1.0, 0.8, 0.36), true, 7)
+	_plate_text = WoodUI.text("", 24, Color(0.95, 0.89, 0.79), false, 4)
+	_plate_text.add_theme_constant_override("line_spacing", -6)
+	_plate_note = WoodUI.text("", 16, Color(0.95, 0.89, 0.79, 0.55))
+	var line := _plain()
+	line.custom_minimum_size = Vector2(0, 10)
+	line.draw.connect(func():
+		var pts := PackedVector2Array()
+		for i in 13:
+			pts.append(Vector2(line.size.x * i / 12.0, 4.0 + sin(i * 2.4) * 1.3))
+		line.draw_polyline(pts, INK, 4.0, true)
+		for i in pts.size():
+			pts[i].y += 2.6
+		line.draw_polyline(pts, Color(0.75, 0.56, 0.34, 0.7), 1.6, true))
+	for c: Control in [_plate_nick, line, _plate_text, _plate_note]:
+		c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if c is Label:
+			c.add_theme_color_override("font_outline_color", INK)
+			c.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(c)
 
 
+## A torch: its picture, the flame, a few sparks.
 func _add_torch(i: int) -> void:
-	var t := Control.new()
-	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	t.draw.connect(_draw_torch.bind(t))
+	var t := _plain()
 	add_child(t)
 	var flame := ColorRect.new()
-	flame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var mat := ShaderMaterial.new()
 	mat.shader = FIRE
 	mat.set_shader_parameter("seed", 1.0 + i * 3.7)
 	flame.material = mat
-	t.add_child(flame)
-	_torches.append({"node": t, "flame": flame})
+	var pic := TextureRect.new()
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	var sparks := CPUParticles2D.new()
+	sparks.amount = 7
+	sparks.lifetime = 1.5
+	sparks.preprocess = 1.5
+	sparks.direction = Vector2.UP
+	sparks.spread = 16.0
+	sparks.gravity = Vector2.ZERO
+	sparks.scale_amount_min = 0.5
+	var fade := Gradient.new()
+	fade.colors = PackedColorArray([Color(1.0, 0.85, 0.4), Color(1.0, 0.45, 0.1), Color(1.0, 0.3, 0.05, 0.0)])
+	fade.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+	sparks.color_ramp = fade
+	for c: Node in [pic, flame, sparks]:
+		if c is Control:
+			c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		t.add_child(c)
+	_torches.append({"node": t, "flame": flame, "pic": pic, "sparks": sparks})
 
 
-## The torch on its iron holder; (0, 0) is its cup.
-func _draw_torch(t: Control) -> void:
-	t.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE * u)
-	var ink := WoodUI.INK.darkened(0.5)
-	var iron := Color(0.27, 0.27, 0.31)
-	t.draw_rect(Rect2(-30, 84, 60, 44), iron)
-	t.draw_rect(Rect2(-30, 84, 60, 44), ink, false, 4.0)
-	for x in [-19, 19]:
-		t.draw_circle(Vector2(x, 106), 4.5, Color(0.5, 0.5, 0.55))
-	var stick := PackedVector2Array([Vector2(-14, 4), Vector2(14, 4), Vector2(8, 160), Vector2(-8, 160)])
-	t.draw_colored_polygon(stick, Color(0.5, 0.31, 0.17))
-	t.draw_colored_polygon(PackedVector2Array([Vector2(-14, 4), Vector2(-4, 4), Vector2(-3, 160), Vector2(-8, 160)]), Color(0.63, 0.41, 0.23))
-	t.draw_polyline(stick + PackedVector2Array([stick[0]]), ink, 4.0)
-	t.draw_rect(Rect2(-19, -14, 38, 28), Color(0.36, 0.23, 0.14))
-	t.draw_line(Vector2(-19, 6), Vector2(19, -6), ink, 3.0)
-	t.draw_rect(Rect2(-19, -14, 38, 28), ink, false, 4.0)
-	t.draw_rect(Rect2(-20, 48, 40, 15), iron)
-	t.draw_rect(Rect2(-20, 48, 40, 15), ink, false, 4.0)
+## Both torches show the same picture.
+func _place_torches(w: float, px: float) -> void:
+	if _torch_view != null:
+		_torch_view.queue_free()
+	var paint := ColorRect.new()
+	var mat := ShaderMaterial.new()
+	mat.shader = TORCH
+	paint.material = mat
+	_torch_view = _view(TORCH_AREA.size * px, paint)
+	paint.size = _torch_view.size
+	_torch_view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(_torch_view)
+	for i in 2:
+		var t: Dictionary = _torches[i]
+		t["node"].position = Vector2(PILLAR * 0.5 if i == 0 else w - PILLAR * 0.5, _torch_y) * u
+		t["flame"].size = Vector2(150, 210) * u
+		t["flame"].position = Vector2(-75, -196) * u
+		t["pic"].texture = _torch_view.get_texture()
+		t["pic"].position = TORCH_AREA.position * u
+		t["pic"].size = TORCH_AREA.size * u
+		var s: CPUParticles2D = t["sparks"]
+		s.position = Vector2(0, -70) * u
+		s.emission_shape = CPUParticles2D.EMISSION_SHAPE_SPHERE
+		s.emission_sphere_radius = 22.0 * u
+		s.initial_velocity_min = 90.0 * u
+		s.initial_velocity_max = 190.0 * u
+		s.scale_amount_max = 4.5 * u
+		s.scale_amount_min = 2.0 * u
 
 
 # ================================================================ the layout
@@ -338,59 +416,77 @@ func _pack(inner: float, min_rows: int) -> Array:
 	return rows
 
 
+func _px() -> float:
+	# The pictures have the pixels of the screen, not of the canvas (they differ on a phone and with «Масштаб»).
+	return clampf(u * get_viewport().get_final_transform().get_scale().y, 0.4, 2.5)
+
+
 func _layout() -> void:
-	if size.x < 10.0 or size.y < 10.0 or _strip == null:
+	if size.x < 10.0 or size.y < 10.0 or _clip == null or _torches.size() < 2:
 		return
 	var stage_h := STAGE_H_PHONE if Phone.active else STAGE_H
 	u = minf(size.y / stage_h, size.x / 1100.0)
-	_laid = size
 	var w := size.x / u
 	var inner := w - 2.0 * PILLAR
-	for m in marks:
-		m["node"].queue_free()
+	_torch_y = minf(TORCH_Y, size.y / u - TORCH_AREA.end.y - 16.0)
+	# The rows that are on the screen stay until the new ones are ready.
+	if _old_strip != null and is_instance_valid(_old_strip):
+		if _strip != null:
+			_strip.queue_free()
+	else:
+		_old_strip = _strip
+	for row: Dictionary in _rows:
+		for key: String in ["view", "mask"]:
+			if row.get(key) != null:
+				_stale.append(row[key])
+	_strip = _plain()
+	_strip.modulate.a = 0.0
+	_clip.add_child(_strip)
 	marks.clear()
 	active = -1
 	pinned = -1
 	_plate.visible = false
-	var rows := _pack(inner, ceili(_view_h() / ROW) + 1)
-	var img := Image.create(TEXEL_COLS, rows.size(), false, Image.FORMAT_RF)
+	_rows = _pack(inner, ceili(_view_h() / ROW) + 1)
+	var img := Image.create(TEXEL_COLS, _rows.size(), false, Image.FORMAT_RF)
 	img.fill(Color(inner + 1.0, 0, 0))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
 	_content = 0.0
-	for r in rows.size():
-		var row: Dictionary = rows[r]
+	for r in _rows.size():
+		var row: Dictionary = _rows[r]
+		row["state"] = 0
+		row["holder"] = null
 		for c in row["edges"].size():
 			img.set_pixel(c, r, Color(row["edges"][c], 0, 0))
 		for b: Dictionary in row["blocks"]:
+			b["phase"] = rng.randf() * TAU
+			b["lag"] = rng.randf_range(-1.0, 1.0)
 			var mid := Vector2(b["x"] + b["w"] * 0.5, (r + 0.5) * ROW)
+			b["seed"] = rng.randf() * 10.0
+			b["mark"] = -1
 			if b["i"] >= 0:
 				_content = (r + 1) * ROW
 				var slack: float = maxf(0.0, b["w"] - b["text_w"] - 80.0) * 0.5
 				mid += Vector2(rng.randf_range(-slack, slack), rng.randf_range(-7.0, 7.0))
 				# A long nick leans less: its ends stay on the stone.
 				var lean := minf(0.06, 22.0 / b["text_w"])
-				_add_mark(b["i"], mid, Vector2(b["text_w"], b["fs"] * 1.25), b["fs"], rng.randf_range(-lean, lean), rng.randf() * 10.0)
-			elif b["doodle"] < 5 and not items.is_empty():
-				_add_mark(-1 - b["doodle"], mid, Vector2(90, 90), 0.0, rng.randf_range(-0.2, 0.2), rng.randf() * 10.0)
-	_wall_mat.set_shader_parameter("edges", ImageTexture.create_from_image(img))
-	_wall_mat.set_shader_parameter("rect_size", size)
-	_wall_mat.set_shader_parameter("unit", u)
-	_wall_mat.set_shader_parameter("left", PILLAR)
-	_wall_mat.set_shader_parameter("right", w - PILLAR)
-	_wall_mat.set_shader_parameter("top", LINTEL)
-	_wall_mat.set_shader_parameter("row_h", ROW)
-	_wall_mat.set_shader_parameter("torch_y", TORCH_Y)
-	_wall_mat.set_shader_parameter("torch_x", PILLAR * 0.5)
+				b["mark"] = marks.size()
+				marks.append({"i": b["i"], "at": mid, "size": Vector2(b["text_w"], b["fs"] * 1.25), "fs": b["fs"],
+					"angle": rng.randf_range(-lean, lean), "lit": 0.0, "node": null, "mat": null})
+			else:
+				b["at"] = mid
+				b["angle"] = rng.randf_range(-0.2, 0.2)
+	_edges = ImageTexture.create_from_image(img)
+	for m: ShaderMaterial in [_row_light, _frame_light]:
+		m.set_shader_parameter("unit", u)
+		m.set_shader_parameter("screen", size / u)
+		m.set_shader_parameter("torch", Vector2(PILLAR * 0.5, _torch_y - 60.0))
+	_row_light.set_shader_parameter("hole", Color(PILLAR, LINTEL, w - PILLAR, 1.0))
 	_clip.position = Vector2(PILLAR, LINTEL) * u
 	_clip.size = Vector2(inner, _view_h()) * u
-	for i in 2:
-		var t: Dictionary = _torches[i]
-		t["node"].position = Vector2(PILLAR * 0.5 if i == 0 else w - PILLAR * 0.5, TORCH_Y) * u
-		t["flame"].size = Vector2(150, 210) * u
-		t["flame"].position = Vector2(-75, -196) * u
-		t["node"].queue_redraw()
-	_place_title(w)
+	_place_torches(w, _px())
+	_start_frame(w)
+	_add_dust()
 	var room := FitCenter.safe_rect(self, 16.0)
 	_back.reset_size()
 	_back.position = room.position
@@ -399,9 +495,109 @@ func _layout() -> void:
 	_scrolled()
 
 
-func _place_title(w: float) -> void:
-	if not _title.is_empty():
-		_title["node"].queue_free()
+# ================================================================ the pictures
+
+func _view(sz: Vector2, content: Node = null) -> SubViewport:
+	var view := SubViewport.new()
+	view.size = Vector2i(sz.ceil())
+	view.transparent_bg = true
+	view.disable_3d = true
+	view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	if content != null:
+		view.add_child(content)
+	return view
+
+
+## A rect with the stones' shader.
+func _stones(into: Node, sz: Vector2, px: float, part: int, row: int) -> void:
+	var w := size.x / u
+	var r := ColorRect.new()
+	r.size = sz
+	var mat := ShaderMaterial.new()
+	mat.shader = WALL
+	for p: Array in [["edges", _edges], ["rect_size", sz], ["unit", px], ["left", PILLAR], ["right", w - PILLAR],
+			["top", LINTEL], ["row_h", ROW], ["part", part], ["row", float(row)], ["margin", JOINT]]:
+		mat.set_shader_parameter(p[0], p[1])
+	r.material = mat
+	into.add_child(r)
+
+
+## The mask of the title: white letters on nothing, PAD units of room round them.
+func _mask(text: String, font: Font, sz: Vector2, fs: float, px: float) -> SubViewport:
+	var pen := _plain()
+	var view := _view((sz + Vector2.ONE * PAD * 2.0) * px, pen)
+	view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	pen.draw.connect(func(): _write(pen, text, font, fs, px, Vector2(view.size) * 0.5))
+	return view
+
+
+## A text with its middle at `mid` (pixels). All nicks take their letters at one size and scale them, so
+## the font does not make new ones for each.
+func _write(pen: Control, text: String, font: Font, fs: float, px: float, mid: Vector2) -> void:
+	var real := maxi(8, roundi(maxf(LETTERS[1], fs) * px))
+	var k := fs * px / real
+	var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, real).x * k
+	var y := mid.y + (font.get_ascent(real) - font.get_descent(real)) * k * 0.5
+	pen.draw_set_transform(Vector2(mid.x - tw * 0.5, y), 0.0, Vector2.ONE * k)
+	pen.draw_string(font, Vector2.ZERO, text, HORIZONTAL_ALIGNMENT_LEFT, -1, real)
+
+
+## A SubViewport of this size for a row: one that is free now, else a new one. Making one costs 2 ms and
+## more, so while the wall scrolls none are made.
+func _take(sz: Vector2, content: Control) -> SubViewport:
+	var want := Vector2i(sz.ceil())
+	for v: SubViewport in _views.get_children():
+		if v.size == want and not v.get_meta("used") and not v.is_queued_for_deletion():
+			v.set_meta("used", true)
+			for c in v.get_children():
+				c.queue_free()
+			v.add_child(content)
+			return v
+	var view := _view(sz, content)
+	view.set_meta("used", true)
+	_views.add_child(view)
+	return view
+
+
+func _give_back(row: Dictionary) -> void:
+	for key: String in ["view", "mask"]:
+		if row.get(key) != null and is_instance_valid(row[key]):
+			row[key].render_target_update_mode = SubViewport.UPDATE_DISABLED
+			row[key].set_meta("used", false)
+			row[key] = null
+
+
+## The rect that cuts a mask (its `part`, in units) into the stone; k: pixels of its canvas in a unit,
+## mid: its middle there.
+func _cut(mask: SubViewport, part: Rect2, px: float, k: float, mid: Vector2, angle: float, seed: float) -> TextureRect:
+	var node := TextureRect.new()
+	node.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	node.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	var tex := AtlasTexture.new()
+	tex.atlas = mask.get_texture()
+	tex.region = Rect2(part.position * px, part.size * px)
+	node.texture = tex
+	node.size = part.size * k
+	node.pivot_offset = node.size * 0.5
+	node.rotation = angle
+	node.position = mid - node.size * 0.5
+	var mat := ShaderMaterial.new()
+	mat.shader = SCRATCH
+	mat.set_shader_parameter("seed", seed)
+	mat.set_shader_parameter("px", px)
+	node.material = mat
+	return node
+
+
+func _start_frame(w: float) -> void:
+	if _frame_bake.has("holder") and _frame_bake["state"] < 3:
+		_frame_bake["holder"].queue_free()
+	var px := _px()
+	var holder := _plain()
+	_frame.add_child(holder)
+	var view := _view(size / u * px)
+	holder.add_child(view)
+	_stones(view, view.size, px, 0, 0)
 	var text: String = TEXT[lang]["title"]
 	var fs := 108.0
 	var tw := _title_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 64).x / 64.0 * fs
@@ -409,68 +605,278 @@ func _place_title(w: float) -> void:
 	if tw > most:
 		fs *= most / tw
 		tw = most
-	_title = _make_mark(text, _title_font, Vector2(tw, fs * 1.25), fs, 1.0, 0)
-	var mat: ShaderMaterial = _title["mat"]
-	mat.set_shader_parameter("rough", 0.3)
-	mat.set_shader_parameter("depth", 1.9)
-	mat.set_shader_parameter("bright", 1.0)
-	add_child(_title["node"])
-	move_child(_title["node"], _clip.get_index() + 1)
-	_title["node"].position = Vector2(w * 0.5, LINTEL * 0.5 - 4.0) * u - _title["node"].size * 0.5
+	var mask := _mask(text, _title_font, Vector2(tw, fs * 1.25), fs, px)
+	holder.add_child(mask)
+	var cut := _cut(mask, Rect2(Vector2.ZERO, Vector2(mask.size) / px), px, px, Vector2(w * 0.5, LINTEL * 0.5 - 4.0) * px, 0.0, 1.0)
+	cut.material.set_shader_parameter("rough", 0.3)
+	cut.material.set_shader_parameter("depth", 1.9)
+	cut.material.set_shader_parameter("bright", 0.95)
+	view.add_child(cut)
+	_frame_bake = {"holder": holder, "view": view, "state": 1, "px": px, "at": Engine.get_frames_drawn()}
 
 
-func _add_mark(i: int, mid: Vector2, sz: Vector2, fs: float, angle: float, seed: float) -> void:
-	var m := _make_mark(items[i]["nick"] if i >= 0 else "", _font, sz, fs, seed, -1 - i if i < 0 else 0)
-	m["i"] = maxi(i, -1)
-	m["at"] = mid
-	m["angle"] = angle
-	m["size"] = sz
-	m["lit"] = 0.0
-	var node: TextureRect = m["node"]
-	node.pivot_offset = node.size * 0.5
-	node.rotation = angle
-	node.position = mid * u - node.size * 0.5
-	if i < 0:
-		node.modulate.a = 0.6
-	_strip.add_child(node)
-	marks.append(m)
+func _start_row(r: int) -> void:
+	var row: Dictionary = _rows[r]
+	var px := _px()
+	var inner := size.x / u - 2.0 * PILLAR
+	var holder := _plain()
+	holder.position.y = r * ROW * u
+	_strip.add_child(holder)
+	_strip.move_child(holder, 0)                  # the dust stays on top
+	var content := _plain()
+	var view := _take(Vector2(inner, ROW + 2.0 * JOINT) * px, content)
+	_stones(content, view.size, px, 1, r)
+	# One mask for the row: each nick or doodle in the middle of its own stone's part.
+	var pen := _plain()
+	var mask := _take(Vector2(inner, MASK_H) * px, pen)
+	pen.draw.connect(_draw_row_mask.bind(pen, row, px))
+	mask.render_target_update_mode = SubViewport.UPDATE_ONCE
+	for b: Dictionary in row["blocks"]:
+		var nick: bool = b["mark"] >= 0
+		if not nick and (b["doodle"] >= 5 or items.is_empty()):
+			continue
+		var m: Dictionary = marks[b["mark"]] if nick else b
+		var sz: Vector2 = (m["size"] if nick else Vector2(90, 90)) + Vector2.ONE * PAD * 2.0
+		sz = sz.min(Vector2(b["w"], MASK_H))
+		b["part"] = Rect2(Vector2(b["x"] + b["w"] * 0.5, MASK_H * 0.5) - sz * 0.5, sz)
+		var cut := _cut(mask, b["part"], px, px, (m["at"] - Vector2(0, r * ROW - JOINT)) * px, m["angle"], b["seed"])
+		cut.material.set_shader_parameter("bright", 0.95 if nick else 0.7)
+		if not nick:
+			cut.modulate.a = 0.6
+		content.add_child(cut)
+	row.merge({"holder": holder, "view": view, "mask": mask, "state": 1, "px": px, "at": Engine.get_frames_drawn()}, true)
 
 
-## A text (or, without one, a doodle) as a mask in a SubViewport and the rect that cuts it into the stone.
-func _make_mark(text: String, font: Font, sz: Vector2, fs: float, seed: float, doodle: int) -> Dictionary:
-	# The mask has the pixels of the screen, not of the canvas (they differ on a phone and with «Масштаб»).
-	var px := clampf(u * get_viewport().get_final_transform().get_scale().y, 0.4, 2.5)
-	var full := sz + Vector2.ONE * PAD * 2.0
-	var view := SubViewport.new()
-	view.size = Vector2i((full * px).ceil())
-	view.transparent_bg = true
-	view.disable_3d = true
-	view.render_target_update_mode = SubViewport.UPDATE_ONCE
-	var pen := Control.new()
-	pen.draw.connect(func():
-		pen.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE * px)
-		if text == "":
-			_draw_doodle(pen, doodle, full * 0.5)
-			return
-		# Drawn at its real size for sharp letters.
-		var real := maxi(8, roundi(fs * px))
-		pen.draw_set_transform(Vector2.ZERO)
-		var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, real).x
-		var y := (view.size.y + font.get_ascent(real) - font.get_descent(real)) * 0.5
-		pen.draw_string(font, Vector2((view.size.x - tw) * 0.5, y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, real))
-	view.add_child(pen)
-	var node := TextureRect.new()
-	node.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	node.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	node.size = Vector2(view.size) / px * u
-	node.add_child(view)
-	node.texture = view.get_texture()
-	var mat := ShaderMaterial.new()
-	mat.shader = SCRATCH
-	mat.set_shader_parameter("seed", seed)
-	mat.set_shader_parameter("px", px)
-	node.material = mat
-	return {"node": node, "mat": mat, "view": view}
+func _draw_row_mask(pen: Control, row: Dictionary, px: float) -> void:
+	for b: Dictionary in row["blocks"]:
+		var mid := Vector2(b["x"] + b["w"] * 0.5, MASK_H * 0.5)
+		if b["mark"] >= 0:
+			var m: Dictionary = marks[b["mark"]]
+			_write(pen, items[m["i"]]["nick"], _font, m["fs"], px, mid * px)
+		elif b.has("part"):
+			pen.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE * px)
+			_draw_doodle(pen, b["doodle"], mid)
+
+
+## A picture on its way: 1 its masks are being drawn, 2 it is being drawn itself, 3 ready. A frame between
+## the steps, as a picture may only be used once the one it is made of is there. True when it got ready now.
+func _advance(b: Dictionary) -> bool:
+	var now := Engine.get_frames_drawn()
+	if b["state"] in [0, 3] or now < b["at"] + 2:
+		return false
+	b["at"] = now
+	b["state"] += 1
+	if b["state"] == 2:
+		b["view"].render_target_update_mode = SubViewport.UPDATE_ONCE
+		return false
+	# Only the picture is needed from now on.
+	for c in b["view"].get_children():
+		c.queue_free()
+	return true
+
+
+## Every frame: draws the rows that are on the screen or near it, lets the far ones go.
+func _bake() -> void:
+	if _frame_bake.has("state") and _advance(_frame_bake):
+		var f := _frame_bake
+		var h: float = size.y / u
+		var w: float = size.x / u
+		for part: Rect2 in [Rect2(0, 0, w, LINTEL), Rect2(0, LINTEL, PILLAR, h - LINTEL), Rect2(w - PILLAR, LINTEL, PILLAR, h - LINTEL)]:
+			f["holder"].add_child(_piece(f["view"], f["px"], part, _frame_light))
+		for c in _frame.get_children():
+			if c != f["holder"]:
+				c.queue_free()
+	var first := floori(scroll / ROW)
+	var last := floori((scroll + _view_h()) / ROW)
+	var started := 0
+	var drawn := 0
+	var ready := true
+	# The visible ones first, then those ahead. One slow picture a frame, so a weak PC does not stumble.
+	var order := range(first, last + 1)
+	for n in AHEAD:
+		order.append_array([last + 1 + n, first - 1 - n])
+	for r: int in order:
+		if r < 0 or r >= _rows.size():
+			continue
+		var row: Dictionary = _rows[r]
+		if row["state"] == 0:
+			if started > 0:
+				continue
+			_start_row(r)
+			started += 1
+		elif row["state"] != 1 or drawn == 0:
+			var before: int = row["state"]
+			if _advance(row):
+				_finish_row(r)
+			elif before == 1 and row["state"] == 2:
+				drawn += 1
+		if r >= first and r <= last and row["state"] != 3:
+			ready = false
+	for r in _rows.size():
+		var row: Dictionary = _rows[r]
+		if row["holder"] == null:
+			continue
+		row["holder"].visible = r >= first and r <= last
+		if r < first - KEEP or r > last + KEEP:
+			row["holder"].queue_free()
+			_give_back(row)
+			row["holder"] = null
+			row["state"] = 0
+			for b: Dictionary in row["blocks"]:
+				b.erase("node")
+				if b["mark"] >= 0:
+					marks[b["mark"]]["node"] = null
+	# While nothing else goes on: the SubViewports the scrolling will need, one a frame.
+	if ready and started == 0 and drawn == 0 and _max_scroll() > 0.0 and _strip.modulate.a == 1.0:
+		var pairs := mini(_rows.size(), last - first + 2 + 2 * KEEP)
+		if _views.get_child_count() < pairs * 2:
+			var n := _views.get_child_count() % 2
+			var spare := _view(Vector2(size.x / u - 2.0 * PILLAR, [ROW + 2.0 * JOINT, MASK_H][n]) * _px())
+			spare.set_meta("used", false)
+			_views.add_child(spare)
+	if ready and _strip.modulate.a == 0.0:
+		_strip.modulate.a = 0.004
+		var tw := _strip.create_tween()
+		tw.tween_property(_strip, "modulate:a", 1.0, 0.35)
+		tw.tween_callback(_drop_old.bind(_old_strip, _stale))
+		_old_strip = null
+		_stale = []
+
+
+func _drop_old(strip: Control, views: Array) -> void:
+	if strip != null and is_instance_valid(strip):
+		strip.queue_free()
+	for v in views:
+		if is_instance_valid(v):
+			v.queue_free()
+
+
+## A part of a ready picture (in units) as a node of its own.
+func _piece(view: SubViewport, px: float, part: Rect2, light: ShaderMaterial) -> Control:
+	var c := _plain()
+	c.position = part.position * u
+	c.size = part.size * u
+	c.material = light
+	var tex := view.get_texture()
+	c.draw.connect(func(): c.draw_texture_rect_region(tex, Rect2(Vector2.ZERO, part.size * u), Rect2(part.position * px, part.size * px)))
+	return c
+
+
+func _finish_row(r: int) -> void:
+	var row: Dictionary = _rows[r]
+	for b: Dictionary in row["blocks"]:
+		# With the joints round it; the node itself starts at the stone's own corner.
+		var part := Rect2(b["x"], JOINT, b["w"], ROW).grow(JOINT).intersection(Rect2(0, 0, size.x / u - 2.0 * PILLAR, ROW + 2.0 * JOINT))
+		var node := _piece(row["view"], row["px"], part, _row_light)
+		node.position.y -= JOINT * u
+		row["holder"].add_child(node)
+		b["node"] = node
+		b["home"] = node.position
+		if b["mark"] >= 0:
+			# The gold over the nick, seen only while it is lit.
+			var m: Dictionary = marks[b["mark"]]
+			var glow := _cut(row["mask"], b["part"], row["px"], u, (m["at"] - Vector2(part.position.x, r * ROW - JOINT)) * u, m["angle"], b["seed"])
+			glow.material.set_shader_parameter("over", true)
+			glow.material.set_shader_parameter("lit", m["lit"])
+			glow.visible = m["lit"] > 0.0
+			glow.z_index = 1
+			node.add_child(glow)
+			m["node"] = glow
+			m["mat"] = glow.material
+
+
+# ================================================================ the dust
+
+func _add_dust() -> void:
+	_dust.clear()
+	var soft := GradientTexture2D.new()
+	soft.width = 48
+	soft.height = 48
+	soft.fill = GradientTexture2D.FILL_RADIAL
+	soft.fill_from = Vector2(0.5, 0.5)
+	soft.fill_to = Vector2(1.0, 0.5)
+	soft.gradient = Gradient.new()
+	soft.gradient.colors = PackedColorArray([Color.WHITE, Color(1, 1, 1, 0.45), Color(1, 1, 1, 0)])
+	soft.gradient.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+	# 0: clouds that hang and thin out, 1: crumbs of stone and moss that fall.
+	for n in 2:
+		var p := CPUParticles2D.new()
+		p.emitting = false
+		p.local_coords = true
+		p.emission_shape = CPUParticles2D.EMISSION_SHAPE_POINTS
+		p.amount = ([26, 34] if Phone.active else [44, 60])[n]
+		p.lifetime = [1.5, 0.9][n]
+		p.randomness = 0.5
+		p.direction = Vector2(0, 1)
+		p.spread = [70.0, 40.0][n]
+		p.gravity = Vector2(0, [26.0, 760.0][n]) * u
+		p.initial_velocity_min = [8.0, 10.0][n] * u
+		p.initial_velocity_max = [40.0, 70.0][n] * u
+		var ramp := Gradient.new()
+		if n == 0:
+			p.texture = soft
+			p.scale_amount_min = 1.8 * u
+			p.scale_amount_max = 4.6 * u
+			var grow := Curve.new()
+			grow.add_point(Vector2(0, 0.45))
+			grow.add_point(Vector2(1, 1))
+			p.scale_amount_curve = grow
+			ramp.colors = PackedColorArray([Color(0.74, 0.62, 0.5, 0.0), Color(0.78, 0.64, 0.5, 0.42), Color(0.6, 0.52, 0.46, 0.0)])
+			ramp.offsets = PackedFloat32Array([0.0, 0.15, 1.0])
+		else:
+			p.scale_amount_min = 3.0 * u
+			p.scale_amount_max = 8.0 * u
+			p.angular_velocity_max = 300.0
+			var kinds := Gradient.new()
+			kinds.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CONSTANT
+			kinds.colors = PackedColorArray([Color(0.68, 0.54, 0.43), Color(0.42, 0.34, 0.31), Color(0.38, 0.45, 0.18)])
+			kinds.offsets = PackedFloat32Array([0.0, 0.45, 0.75])
+			p.color_initial_ramp = kinds
+			ramp.colors = PackedColorArray([Color.WHITE, Color.WHITE, Color(1, 1, 1, 0)])
+			ramp.offsets = PackedFloat32Array([0.0, 0.7, 1.0])
+		p.color_ramp = ramp
+		_strip.add_child(p)
+		_dust.append(p)
+
+
+## The dust comes out of the joints that are on the screen now.
+func _aim_dust() -> void:
+	var pts := PackedVector2Array()
+	for r in range(maxi(0, floori(scroll / ROW)), mini(_rows.size(), floori((scroll + _view_h()) / ROW) + 1)):
+		for b: Dictionary in _rows[r]["blocks"]:
+			pts.append(Vector2(b["x"] + 6.0, (r + randf()) * ROW) * u)
+			for n in 3:
+				pts.append(Vector2(b["x"] + randf() * b["w"], (r + 1) * ROW - 5.0) * u)
+	if not pts.is_empty():
+		for p: CPUParticles2D in _dust:
+			p.emission_points = pts
+
+
+## The stones grind on each other while the wall moves: each lags a little in its own way and trembles.
+func _move_stones(delta: float, moved: float) -> void:
+	_speed = lerpf(_speed, moved / maxf(delta, 0.001), 1.0 - exp(-delta * 14.0))
+	var want := clampf((absf(_speed) - 25.0) / 700.0, 0.0, 1.0)
+	_shake = maxf(want, move_toward(_shake, 0.0, delta * 3.0))
+	var on := want > 0.06
+	for p: CPUParticles2D in _dust:
+		if p.emitting != on:
+			p.emitting = on
+	_dust_at -= delta
+	if on and _dust_at <= 0.0:
+		_dust_at = 0.12
+		_aim_dust()
+	if _shake <= 0.0 and _still:
+		return
+	_still = _shake <= 0.0
+	var t := Time.get_ticks_msec() / 1000.0
+	var pull := clampf(_speed / 700.0, -1.0, 1.0) * 3.5
+	for row: Dictionary in _rows:
+		if row["holder"] == null or not row["holder"].visible:
+			continue
+		for b: Dictionary in row["blocks"]:
+			if b.has("node"):
+				var ph: float = b["phase"]
+				b["node"].position = b["home"] + Vector2(sin(t * 41.0 + ph) * 1.2, sin(t * 47.0 + ph * 2.0) * 1.1 + b["lag"] * pull) * _shake * u
 
 
 ## Scratches between the nicks: a tally, a star, a crown, two swords, an ear of corn.
@@ -513,27 +919,16 @@ func _max_scroll() -> float:
 
 func _scrolled() -> void:
 	_strip.position.y = -scroll * u
-	_wall_mat.set_shader_parameter("scroll", scroll)
-	var w := size.x / u
-	for m in marks:
-		var at: Vector2 = m["at"] + Vector2(PILLAR, LINTEL - scroll)
-		m["node"].visible = at.y > LINTEL - ROW and at.y < size.y / u + ROW
-		# The light of the torches there, about as the wall's shader counts it.
-		var b := 0.5
-		for x in [PILLAR * 0.5, w - PILLAR * 0.5]:
-			var r := at.distance_to(Vector2(x, TORCH_Y - 60.0))
-			b += 0.8 / (1.0 + r * r * 0.0000045) * smoothstep(1500.0, 0.0, r)
-		m["mat"].set_shader_parameter("bright", clampf(b, 0.75, 1.15))
 
 
-## The mark under a point of the screen, -1 when none. Only nicks with a merit answer.
+## The nick under a point of the screen, -1 when none. Only those with a merit answer.
 func mark_at(at: Vector2) -> int:
 	if not Rect2(_clip.position, _clip.size).has_point(at) or _back.get_rect().has_point(at):
 		return -1
 	var p := (at - _strip.position - _clip.position) / u
 	for k in marks.size():
 		var m: Dictionary = marks[k]
-		if m["i"] < 0 or items[m["i"]]["merit"] == "":
+		if items[m["i"]]["merit"] == "":
 			continue
 		var q: Vector2 = (p - m["at"]).rotated(-m["angle"])
 		if absf(q.x) < m["size"].x * 0.5 + 14.0 and absf(q.y) < m["size"].y * 0.5 + 6.0:
@@ -608,7 +1003,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _step(dir: int) -> void:
 	var able: Array = []
 	for k in marks.size():
-		if marks[k]["i"] >= 0 and items[marks[k]["i"]]["merit"] != "":
+		if items[marks[k]["i"]]["merit"] != "":
 			able.append(k)
 	if able.is_empty():
 		return
@@ -621,10 +1016,16 @@ func _step(dir: int) -> void:
 	_go(clampf(target, y + ROW - _view_h(), y - ROW))
 
 
+
 func _process(delta: float) -> void:
+	if _strip == null:
+		return
+	var was := scroll
 	if absf(scroll - target) > 0.05:
 		scroll = lerpf(scroll, target, 1.0 - exp(-delta * (30.0 if _dragged and _press_at != Vector2.INF else 12.0)))
 		_scrolled()
+	_bake()
+	_move_stones(delta, scroll - was)
 	var want := pinned
 	if want < 0 and TouchInput.hovers() and _mouse != Vector2.INF and not (_dragged and _press_at != Vector2.INF):
 		want = mark_at(_mouse)
@@ -642,10 +1043,14 @@ func _process(delta: float) -> void:
 			_plate.visible = false
 	for k in marks.size():
 		var m: Dictionary = marks[k]
+	for k in marks.size():
+		var m: Dictionary = marks[k]
 		var to := 1.0 if k == active else 0.0
-		if m["i"] >= 0 and m["lit"] != to:
+		if m["lit"] != to:
 			m["lit"] = move_toward(m["lit"], to, delta * 6.0)
-			m["mat"].set_shader_parameter("lit", m["lit"])
+			if m["node"] != null:
+				m["node"].visible = m["lit"] > 0.0
+				m["mat"].set_shader_parameter("lit", m["lit"])
 	if active >= 0:
 		_place_plate(marks[active])
 

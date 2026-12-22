@@ -97,6 +97,7 @@ func _ready_wall() -> void:
 
 
 var covered := 0
+var smooth := true
 var up_by_board := true
 
 
@@ -111,8 +112,15 @@ func _click(k: int) -> void:
 		up_by_board = up_by_board and wall.opened == -1
 	await _point(_pos(k), true)
 	var t0 := Time.get_ticks_msec()
+	var last := -INF
 	while not (wall.opened == k and wall.hang.state == 3) and Time.get_ticks_msec() - t0 < 3000:
 		await process_frame
+		# On its way the board is over the screen or lower than a frame ago, never at its place too early.
+		if wall.hang.state == 1:
+			smooth = smooth and wall.hang.position.y < -2000.0
+		elif wall.hang.state == 2:
+			smooth = smooth and wall.hang.position.y >= last
+			last = wall.hang.position.y
 
 
 func _run(live: bool) -> void:
@@ -158,6 +166,7 @@ func _run(live: bool) -> void:
 	Engine.time_scale = 1.0
 	_ok("the mouse only lights a nick", lit)
 	_ok("a click on the board pulls it up (%d times)" % covered, up_by_board)
+	_ok("the board only falls, without a flash at its place", smooth)
 	_ok("every nick shows its plate", shown)
 	_ok("the plates stay on the screen", inside)
 	for e: String in ends:

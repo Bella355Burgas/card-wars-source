@@ -199,6 +199,7 @@ func _process(delta: float) -> void:
 		_wait += 1
 		if _wait == 2:
 			_lay_out()
+			return          # still over the screen: a frame at its place would flash
 		elif _wait >= 5:
 			state = FALLING
 			_y = -(plate.position.y + plate.size.y + MARGIN * _k + 40.0)

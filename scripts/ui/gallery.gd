@@ -13,16 +13,22 @@ extends Control
 ## in user://gallery_cache, the last list too, so they show without the internet as well.
 ## The list's format and the plan for the bot: assets/gallery/README.md.
 ##
-## Light: the hall is one rect drawn by a shader (gallery_hall.gdshader) that gets the torches on
-## the screen as uniforms, and each flame is a small rect with its own shader. Nothing is redrawn
-## by the script each frame (the leaves on the menu once lagged for that).
+## The look is that of the wall of legends. The wall, the frames, the boards and the torch are painted by
+## slow shaders once, into pictures (_bake), while the hall is still dark; after that the ready pictures
+## only move and get the light of the torches from a short shader (gallery_light.gdshader).
 
 signal closed
 
 const UI = preload("res://scripts/ui/ui_kit.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 const FIRE := preload("res://shaders/gallery_fire.gdshader")
-const HALL := preload("res://shaders/gallery_hall.gdshader")
+const TouchInput = preload("res://scripts/ui/touch_input.gd")
+const STONE := preload("res://shaders/gallery_stone.gdshader")
+const LIGHT := preload("res://shaders/gallery_light.gdshader")
+const TORCH := preload("res://shaders/gallery_torch.gdshader")
+const FRAME_PAINT := preload("res://shaders/gallery_frame.gdshader")
+const BOARD := preload("res://shaders/gallery_board.gdshader")
+const ROPE := preload("res://shaders/gallery_rope.gdshader")
 const DIR := "res://assets/gallery/"
 const LIST := "res://assets/gallery/gallery.json"
 const PICS := ["png", "jpg", "jpeg", "webp"]
@@ -39,23 +45,44 @@ const WIND := preload("res://shaders/gallery_wind.gdshader")
 const SMOKE := preload("res://shaders/gallery_smoke.gdshader")
 
 # The hall in units of the 1080-high stage.
-const BOX := Vector2(500, 375)       # the picture with its mat
-const FRAME := 24.0                  # the width of the frame
-const GAP := 300.0                   # from frame to frame: the torch stands in the middle
-const PIC_Y := 590.0                 # the middle of the pictures
-const TORCH_Y := 520.0               # the cup of the torch, where the flame starts
-const MAX_LIGHTS := 12               # gallery_hall.gdshader: lights[12]
+const SLOT := 848.0                   # from torch to torch; gallery_stone.gdshader repeats after three
+const BOX := Vector2(540, 385)       # the biggest drawing
+const FRAME := 40.0                  # the width of the frame
+const ROOM := 34.0                   # round the frame: its ornaments and shadow
+const TOP := 352.0                   # the upper edge of the biggest frame
+const BOARD_Y := 208.0               # the board over it
+const BOARD_H := 92.0
+const EDGE := 30.0                   # round a board: the ropes above, the shadow below
+const SIGN := Vector2(430, 100)      # the board with the name of the hall
+const HANG := 100.0                  # the beam the ropes are thrown over: things swing round it
+const ROPE_L := 250.0
+const TORCH_Y := 520.0               # the top of the torch, where the flame starts
+const TORCH_AREA := Rect2(-70, -40, 140, 230)     # what its picture holds round its top
+const MAX_LIGHTS := 8                # gallery_light.gdshader: lights[8]
+const HALL_STRIPS := 12
+const INK := Color(0.05, 0.035, 0.035)
 
+var main                             # the menu, hidden while the hall covers it
 var items: Array = []                # {file, title, author}
 var u := 1.0                         # screen pixels in a stage unit
 var scroll := 0.0                    # the left edge of the screen on the wall, stage units
 var target := 0.0                    # where scroll goes (it follows smoothly)
-var hall: ColorRect
+var hall: Control
 var strip: Control                   # the pictures and the torches: moves with the scroll
 var torches: Array = []              # {node, flame: ShaderMaterial, ignite: float, seed: float}
-var frames: Array = []               # {node: Panel, pic: TextureRect, plaque: Control, hover: float}
+var frames: Array = []               # {node, frame, pic, border, board, ropes, name, by, hover, turn}
 var ui: Control                      # the buttons and the name, over the hall
 var _hall_mat: ShaderMaterial
+var _thing_mat: ShaderMaterial       # the same light, a little stronger, for what hangs on the wall
+var _board_mat: ShaderMaterial       # ... and more for the names: they hang high, in the dark
+var _views := {}                     # key -> SubViewport with a painted picture
+var _bakes: Array = []               # the ones to draw, one a frame
+var _power := 0.0                    # how many of the torches in sight burn, 0..1
+var _was := 0.0
+var _pace := 0.0
+var _hidden: Array = []
+var _dust: CPUParticles2D
+var _trail: CPUParticles2D
 var _spark: ColorRect                # the fire that flies from torch to torch on the way in
 var _spark_mat: ShaderMaterial
 var _spark_light := 0.0
@@ -128,20 +155,40 @@ func _ready() -> void:
 	black.set_anchors_preset(Control.PRESET_FULL_RECT)
 	black.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(black)
-	hall = ColorRect.new()
-	hall.set_anchors_preset(Control.PRESET_FULL_RECT)
-	hall.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hall_mat = ShaderMaterial.new()
-	_hall_mat.shader = HALL
-	hall.material = _hall_mat
+	_hall_mat.shader = LIGHT
+	_thing_mat = ShaderMaterial.new()
+	_thing_mat.shader = LIGHT
+	_thing_mat.set_shader_parameter("boost", 1.7)
+	_board_mat = ShaderMaterial.new()
+	_board_mat.shader = LIGHT
+	_board_mat.set_shader_parameter("boost", 2.5)
+	_hall_mat.set_shader_parameter("boost", 1.22)
+	hall = _plain()
 	add_child(hall)
-	strip = Control.new()
-	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for i in 3:
+		var t := _pic(_hall_mat)
+		hall.add_child(t)
+	strip = _plain()
 	add_child(strip)
 	for i in items.size() + 1:
 		_add_torch(i)
 	for i in items.size():
 		_add_frame(i)
+	_dust = CPUParticles2D.new()
+	_dust.amount = 26
+	_dust.lifetime = 9.0
+	_dust.preprocess = 9.0
+	_dust.gravity = Vector2.ZERO
+	_dust.direction = Vector2(1, -0.4)
+	_dust.spread = 70.0
+	_dust.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	var haze := Gradient.new()
+	haze.colors = PackedColorArray([Color(1, 0.8, 0.5, 0), Color(1, 0.8, 0.5, 0.34), Color(1, 0.8, 0.5, 0)])
+	haze.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+	_dust.color_ramp = haze
+	_dust.modulate.a = 0.0
+	add_child(_dust)
 	_spark = ColorRect.new()
 	_spark.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_spark_mat = ShaderMaterial.new()
@@ -150,6 +197,10 @@ func _ready() -> void:
 	_spark.material = _spark_mat
 	_spark.visible = false
 	strip.add_child(_spark)
+	_trail = _embers(40, 0.7)
+	_trail.emitting = false
+	_trail.local_coords = false
+	strip.add_child(_trail)
 	_build_ui()
 	var kn := get_tree().root.get_node_or_null("KeyNav")
 	if kn != null:
@@ -167,6 +218,112 @@ func _ready() -> void:
 		_fetch_list()
 
 
+func _exit_tree() -> void:
+	_show_under(true)
+
+
+## The menu is not drawn while the hall covers it: the computer has less to do.
+func _show_under(on: bool) -> void:
+	if on:
+		for c in _hidden:
+			if is_instance_valid(c):
+				c.visible = true
+		_hidden.clear()
+	elif main != null and _hidden.is_empty():
+		for c in [main.menu_layer, main.backdrop.get_parent()]:
+			if c.visible:
+				c.visible = false
+				_hidden.append(c)
+
+
+# ---------------------------------------------------------------- the painted pictures
+
+func _plain() -> Control:
+	var c := Control.new()
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return c
+
+
+func _pic(mat: Material = null) -> TextureRect:
+	var t := TextureRect.new()
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	t.material = mat
+	return t
+
+
+## Pixels of the screen in a stage unit (not of the canvas: they differ on a phone and with «Масштаб»).
+func _px() -> float:
+	return clampf(u * get_viewport().get_final_transform().get_scale().y, 0.4, 2.5)
+
+
+## A picture a slow shader draws once; the same one is given to everybody who asks for this key.
+## They are drawn one a frame (_run_bakes), so no frame is long.
+func _bake(key: String, sz: Vector2, shader: Shader, params: Dictionary, px: float) -> Texture2D:
+	if _views.has(key):
+		return _views[key].get_texture()
+	var view := SubViewport.new()
+	view.size = Vector2i((sz * px).ceil())
+	view.transparent_bg = true
+	view.disable_3d = true
+	view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	var r := ColorRect.new()
+	r.size = view.size
+	r.material = ShaderMaterial.new()
+	r.material.shader = shader
+	for p: String in params:
+		r.material.set_shader_parameter(p, params[p])
+	view.add_child(r)
+	add_child(view)
+	_views[key] = view
+	_bakes.append(view)
+	return view.get_texture()
+
+
+## The hall is one big picture: it is drawn in strips, one a frame.
+func _bake_hall(px: float) -> Texture2D:
+	var w := minf(roundf(_slot() * 3.0 * px), 4096.0)
+	var h := ceilf(1080.0 * px)
+	var view := SubViewport.new()
+	view.size = Vector2i(int(w), int(h))
+	view.transparent_bg = true          # else its alpha stays 0
+	view.disable_3d = true
+	view.render_target_clear_mode = SubViewport.CLEAR_MODE_NEVER
+	view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	var r := ColorRect.new()
+	r.material = ShaderMaterial.new()
+	r.material.shader = STONE
+	r.material.set_shader_parameter("slot", _slot())
+	view.add_child(r)
+	add_child(view)
+	_views["hall"] = view
+	for i in HALL_STRIPS:
+		var a := roundf(h * i / HALL_STRIPS)
+		var b := roundf(h * (i + 1) / HALL_STRIPS)
+		_bakes.append([view, r, Rect2(0, a, w, b - a), Vector4(0, a / h * 1080.0, _slot() * 3.0, (b - a) / h * 1080.0)])
+	return view.get_texture()
+
+
+func _run_bakes() -> void:
+	if _bakes.is_empty():
+		return
+	var b = _bakes.pop_front()
+	if b is Array:
+		b[1].position = b[2].position
+		b[1].size = b[2].size
+		b[1].material.set_shader_parameter("area", b[3])
+		b[0].render_target_update_mode = SubViewport.UPDATE_ONCE
+	elif is_instance_valid(b):
+		b.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+func _drop_views() -> void:
+	for v in _views.values():
+		v.queue_free()
+	_views.clear()
+	_bakes.clear()
+
+
 ## KeyNav (key_nav.gd) leaves the arrows to the hall.
 func kb_claims() -> bool:
 	return is_visible_in_tree() and not is_queued_for_deletion()
@@ -175,81 +332,182 @@ func kb_claims() -> bool:
 # ---------------------------------------------------------------- building
 
 func _slot() -> float:
-	return BOX.x + 2.0 * FRAME + GAP
+	return SLOT
 
 
+func _embers(amount: int, life: float) -> CPUParticles2D:
+	var s := CPUParticles2D.new()
+	s.amount = amount
+	s.lifetime = life
+	s.direction = Vector2.UP
+	s.spread = 16.0
+	s.gravity = Vector2.ZERO
+	var fade := Gradient.new()
+	fade.colors = PackedColorArray([Color(1.0, 0.85, 0.4), Color(1.0, 0.45, 0.1), Color(1.0, 0.3, 0.05, 0.0)])
+	fade.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+	s.color_ramp = fade
+	return s
+
+
+## The same torch as on the wall of legends: one picture for all of them, and each its own flame.
 func _add_torch(i: int) -> void:
-	var t := Control.new()
-	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	t.draw.connect(_draw_torch.bind(t))
+	var t := _plain()
 	strip.add_child(t)
+	strip.move_child(t, mini(i, strip.get_child_count() - 1))
+	var pic := _pic()
+	t.add_child(pic)
 	var flame := ColorRect.new()
 	flame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var mat := ShaderMaterial.new()
 	mat.shader = FIRE
-	var seed := fmod(i * 1.618, 10.0)
+	var seed := fmod(1.0 + i * 1.618, 10.0)
 	mat.set_shader_parameter("seed", seed)
 	mat.set_shader_parameter("ignite", 0.0)
 	flame.material = mat
 	t.add_child(flame)
-	torches.append({"node": t, "flame_rect": flame, "flame": mat, "ignite": 0.0, "seed": seed})
+	var sparks := _embers(7, 1.5)
+	sparks.preprocess = 1.5
+	sparks.emitting = false
+	t.add_child(sparks)
+	torches.append({"node": t, "pic": pic, "flame_rect": flame, "flame": mat, "sparks": sparks, "ignite": 0.0, "seed": seed})
+	if _views.has("torch"):
+		_place_torch(i)
 
 
-## The torch on its iron holder: drawn once (and again only when the screen changes size).
-func _draw_torch(t: Control) -> void:
-	var k := u
-	var ink := Color(0.08, 0.05, 0.04)
-	var stick := PackedVector2Array([Vector2(-9, 6), Vector2(9, 6), Vector2(6, 120), Vector2(-6, 120)])
-	var s2 := PackedVector2Array()
-	for p in stick:
-		s2.append(p * k)
-	t.draw_colored_polygon(s2, Color(0.36, 0.22, 0.12))
-	t.draw_polyline(s2 + PackedVector2Array([s2[0]]), ink, 3.0 * k)
-	# The wrap of cloth at the top that burns.
-	t.draw_rect(Rect2(Vector2(-13, -10) * k, Vector2(26, 18) * k), Color(0.27, 0.17, 0.1))
-	# The iron ring and the plate on the wall.
-	t.draw_rect(Rect2(Vector2(-14, 40) * k, Vector2(28, 10) * k), Color(0.2, 0.2, 0.22))
-	t.draw_rect(Rect2(Vector2(-14, 40) * k, Vector2(28, 10) * k), ink, false, 2.0 * k)
-	t.draw_rect(Rect2(Vector2(-6, 50) * k, Vector2(12, 40) * k), Color(0.17, 0.17, 0.19))
-	t.draw_rect(Rect2(Vector2(-18, 86) * k, Vector2(36, 26) * k), Color(0.2, 0.2, 0.22))
-	t.draw_rect(Rect2(Vector2(-18, 86) * k, Vector2(36, 26) * k), ink, false, 2.0 * k)
-	for x in [-11, 11]:
-		t.draw_circle(Vector2(x, 99) * k, 3.0 * k, Color(0.35, 0.35, 0.38))
-
-
+## A board and a picture in its frame, on two ropes thrown over the beam. The pictures of them are made
+## only when they come near the screen (_dress).
 func _add_frame(i: int) -> void:
 	var it: Dictionary = items[i]
-	var frame := Panel.new()
-	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	strip.add_child(frame)
-	var pic := TextureRect.new()
-	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	var node := _plain()
+	strip.add_child(node)
+	var ropes := [_pic(_thing_mat), _pic(_thing_mat), _pic(_thing_mat), _pic(_thing_mat)]
+	for r in ropes:
+		node.add_child(r)
+	var frame := _plain()
+	node.add_child(frame)
+	var mat_back := ColorRect.new()
+	mat_back.color = Color(0.07, 0.055, 0.05)
+	mat_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	frame.add_child(mat_back)
+	var pic := _pic()
+	pic.clip_contents = true
 	frame.add_child(pic)
-	var plaque := PanelContainer.new()
-	plaque.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	strip.add_child(plaque)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 0)
-	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	plaque.add_child(v)
-	var name_l := Label.new()
-	name_l.text = it["title"]
-	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	name_l.add_theme_font_override("font", WoodUI.BOLD)
-	name_l.add_theme_color_override("font_color", WoodUI.INK)
-	v.add_child(name_l)
-	var by := Label.new()
-	by.text = ("Автор: " + it["author"]) if it["author"] != "" else "Автор неизвестен"
-	by.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	by.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	by.add_theme_font_override("font", WoodUI.REGULAR)
-	by.add_theme_color_override("font_color", Color(WoodUI.INK, 0.8))
-	v.add_child(by)
-	frames.append({"node": frame, "pic": pic, "plaque": plaque, "name": name_l, "by": by, "hover": 0.0})
+	var border := _pic(_thing_mat)
+	frame.add_child(border)
+	var board := _pic(_board_mat)
+	node.add_child(board)
+	var name_l := _board_label(it["title"], Color(1.0, 0.8, 0.36), WoodUI.BOLD)
+	node.add_child(name_l)
+	var by := _board_label(("Автор: " + it["author"]) if it["author"] != "" else "Автор неизвестен",
+		Color(0.98, 0.92, 0.8), WoodUI.REGULAR)
+	node.add_child(by)
+	frames.append({"node": node, "frame": frame, "back": mat_back, "pic": pic, "border": border, "board": board,
+		"ropes": ropes, "name": name_l, "by": by, "hover": 0.0, "turn": 0.0, "turn_v": 0.0, "dressed": false})
 	_load_picture(i)
+
+
+func _board_label(s: String, color: Color, font: Font) -> Label:
+	var l := Label.new()
+	l.text = s
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	l.add_theme_font_override("font", font)
+	l.add_theme_color_override("font_color", color)
+	l.add_theme_color_override("font_outline_color", INK)
+	return l
+
+
+func _aspect(tex: Texture2D) -> float:
+	if tex == null or tex.get_height() <= 0:
+		return 4.0 / 3.0
+	return clampf(float(tex.get_width()) / tex.get_height(), 0.5, 2.2)
+
+
+## The sizes of a picture's things and their looks; again when the picture itself has come.
+func _dress(i: int) -> void:
+	var f: Dictionary = frames[i]
+	f["dressed"] = true
+	var px := _px()
+	var a := _aspect(f["pic"].texture)
+	var inner := Vector2(minf(BOX.x, BOX.y * a), 0)
+	inner.y = inner.x / a
+	inner = (inner / 5.0).round() * 5.0          # alike pictures share a frame
+	var outer := inner + Vector2.ONE * FRAME * 2.0
+	var top := TOP + (BOX.y - inner.y) * 0.32
+	var node: Control = f["node"]
+	node.position = Vector2(_center_of(i), HANG) * u          # it swings round the beam
+	var frame: Control = f["frame"]
+	frame.size = outer * u
+	frame.pivot_offset = frame.size * 0.5
+	frame.position = Vector2(-outer.x * 0.5, top - HANG) * u
+	f["back"].position = Vector2.ONE * (FRAME - 3.0) * u
+	f["back"].size = (inner + Vector2.ONE * 6.0) * u
+	var pic: TextureRect = f["pic"]
+	pic.position = f["back"].position
+	pic.size = f["back"].size
+	var real := a
+	if pic.texture != null:
+		real = float(pic.texture.get_width()) / maxf(pic.texture.get_height(), 1.0)
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED if is_equal_approx(real, a) else TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	var kind := i % 3
+	f["border"].texture = _bake("frame %s %d" % [inner, kind], outer + Vector2.ONE * ROOM * 2.0, FRAME_PAINT,
+		{"size": outer, "rim": FRAME, "margin": ROOM, "kind": kind}, px)
+	f["border"].position = -Vector2.ONE * ROOM * u
+	f["border"].size = (outer + Vector2.ONE * ROOM * 2.0) * u
+	# The board.
+	var fs := 31.0
+	var need := WoodUI.BOLD.get_string_size(f["name"].text, HORIZONTAL_ALIGNMENT_LEFT, -1, 64).x / 64.0 * fs
+	need = maxf(need, WoodUI.REGULAR.get_string_size(f["by"].text, HORIZONTAL_ALIGNMENT_LEFT, -1, 64).x / 64.0 * 23.0)
+	var bw := clampf(ceilf((need + 120.0) / 30.0) * 30.0, 300.0, 580.0)
+	var bs := Vector2(bw, BOARD_H)
+	_lay_board(f["board"], bs, i % 4, px)
+	var by := (BOARD_Y - HANG)
+	f["board"].position = Vector2(-bw * 0.5 - EDGE, by - EDGE) * u
+	for l: Array in [["name", fs, 8.0, 44.0], ["by", 23.0, 50.0, 32.0]]:
+		var lab: Label = f[l[0]]
+		lab.add_theme_font_size_override("font_size", roundi(l[1] * u))
+		lab.add_theme_constant_override("outline_size", roundi(8.0 * u))
+		lab.position = Vector2(-bw * 0.5 + 46.0, by + l[2]) * u
+		lab.size = Vector2(bw - 92.0, l[3]) * u
+	# The ropes: over the beam down to the board, and from it to the frame, which may be narrower.
+	var low := top + 12.0
+	for s in 4:
+		var x := bw * 0.5 - 24.0 if s < 2 else minf(bw * 0.5 - 24.0, outer.x * 0.5 - 22.0)
+		var long := ROPE_L if s < 2 else roundf(low - BOARD_Y - 20.0)
+		var end := BOARD_Y + 10.0 if s < 2 else low
+		var r: TextureRect = f["ropes"][s]
+		r.texture = _bake("rope %d" % long, Vector2(16, long), ROPE, {"size": Vector2(16, long)}, px)
+		r.size = Vector2(16, long) * u
+		r.position = Vector2((x if s % 2 == 1 else -x) - 8.0, end - HANG - long) * u
+
+
+func _lay_board(t: TextureRect, sz: Vector2, seed: int, px: float) -> void:
+	t.texture = _bake("board %s %d" % [sz, seed], sz + Vector2.ONE * EDGE * 2.0, BOARD,
+		{"size": sz, "margin": EDGE, "seed": float(seed)}, px)
+	t.size = (sz + Vector2.ONE * EDGE * 2.0) * u
+
+
+func _place_torch(i: int) -> void:
+	var t: Dictionary = torches[i]
+	t["node"].position = Vector2(i * _slot(), TORCH_Y) * u
+	t["pic"].texture = _views["torch"].get_texture()
+	t["pic"].position = TORCH_AREA.position * u
+	t["pic"].size = TORCH_AREA.size * u
+	t["flame_rect"].size = Vector2(150, 210) * u
+	t["flame_rect"].position = Vector2(-75, -196) * u
+	_ember_size(t["sparks"], Vector2(0, -70), 22.0)
+
+
+func _ember_size(s: CPUParticles2D, at: Vector2, r: float) -> void:
+	s.position = at * u
+	s.emission_shape = CPUParticles2D.EMISSION_SHAPE_SPHERE
+	s.emission_sphere_radius = r * u
+	s.initial_velocity_min = 90.0 * u
+	s.initial_velocity_max = 190.0 * u
+	s.scale_amount_max = 4.5 * u
+	s.scale_amount_min = 2.0 * u
 
 
 func _load_picture(i: int) -> void:
@@ -267,11 +525,13 @@ func _load_picture(i: int) -> void:
 			_loading[path] = i
 			return
 		frames[i]["pic"].texture = load(path)
+		frames[i]["dressed"] = false
 		return
 	# Not imported (the game run from the folder): read the file itself.
 	var img := Image.load_from_file(ProjectSettings.globalize_path(path))
 	if img != null and not img.is_empty():
 		frames[i]["pic"].texture = ImageTexture.create_from_image(img)
+		frames[i]["dressed"] = false
 
 
 # ---------------------------------------------------------------- the server
@@ -338,7 +598,7 @@ func _on_list(result: int, code: int, _headers: PackedStringArray, body: PackedB
 				torches.back()["ignite"] = 0.0 if _intro_on else 1.0
 				_add_frame(items.size() - 1)
 		if added:
-			_layout()
+			_update_hint()
 	_next_download()
 
 
@@ -380,6 +640,7 @@ func _set_image(i: int, bytes: PackedByteArray) -> bool:
 	if err != OK or img.is_empty():
 		return false
 	frames[i]["pic"].texture = ImageTexture.create_from_image(img)
+	frames[i]["dressed"] = false
 	return true
 
 
@@ -401,20 +662,19 @@ func _build_ui() -> void:
 		send.name = "Send"
 		send.pressed.connect(func(): OS.shell_open(SUBMIT_LINK))
 		ui.add_child(send)
-	var title := WoodUI.label("Галерея", 64, WoodUI.GOLD, 14)
+	var sign_pic := _pic()
+	sign_pic.name = "Sign"
+	ui.add_child(sign_pic)
+	var title := _board_label("Галерея", Color(1.0, 0.8, 0.36), WoodUI.BOLD)
 	title.name = "Title"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ui.add_child(title)
-	var hint := WoodUI.label("", 22, Color(UI.CREAM, 0.85), 6, UI.UI_FONT)
+	sign_pic.add_child(title)
+	var hint := WoodUI.label("", 22, UI.CREAM, 8, UI.UI_FONT)
 	hint.name = "Hint"
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(hint)
 	for side in ["Left", "Right"]:
-		var b := WoodUI.button("<" if side == "Left" else ">", WoodUI.ORANGE, 36, Vector2(90, 70))
-		b.name = side
-		b.focus_mode = Control.FOCUS_NONE
+		var b := _arrow_button(side)
 		b.pressed.connect(step.bind(-1 if side == "Left" else 1))
 		ui.add_child(b)
 	if items.is_empty():
@@ -424,78 +684,106 @@ func _build_ui() -> void:
 		ui.add_child(empty)
 
 
+## A plank with a golden arrow.
+func _arrow_button(title: String) -> Button:
+	var b := Button.new()
+	b.name = title
+	b.focus_mode = Control.FOCUS_NONE
+	b.flat = true
+	for s in ["normal", "hover", "pressed", "disabled", "focus"]:
+		b.add_theme_stylebox_override(s, StyleBoxEmpty.new())
+	var p := _pic()
+	p.name = "Pic"
+	b.add_child(p)
+	var look := func():
+		if b.disabled:
+			p.self_modulate = Color(0.4, 0.4, 0.42)
+		else:
+			p.self_modulate = Color(1.25, 1.2, 1.1) if b.is_hovered() else Color.WHITE
+		b.scale = Vector2.ONE * (0.93 if b.button_pressed else 1.0)
+	b.draw.connect(look)
+	b.mouse_entered.connect(func():
+		if not b.disabled:
+			UI.sfx("hover"))
+	b.pressed.connect(func(): UI.sfx("click"))
+	return b
+
+
+func _place_arrow(b: Button, dir: int) -> void:
+	var sz := Vector2(112, 92)
+	b.size = sz * u
+	b.pivot_offset = b.size * 0.5
+	var p: TextureRect = b.get_node("Pic")
+	p.texture = _bake("arrow %d" % dir, sz + Vector2.ONE * EDGE * 2.0, BOARD,
+		{"size": sz, "margin": EDGE, "arrow": float(dir), "seed": 2.0}, _px())
+	p.size = (sz + Vector2.ONE * EDGE * 2.0) * u
+	p.position = -Vector2.ONE * EDGE * u
+
+
 func _layout() -> void:
-	if size.y <= 0.0:
+	if size.y <= 0.0 or ui == null:
 		return
 	u = size.y / 1080.0
-	var slot := _slot()
+	var px := _px()
+	_drop_views()
+	var tex := _bake_hall(px)
+	for t: TextureRect in hall.get_children():
+		t.texture = tex
+		t.size = Vector2(_slot() * 3.0 * u, size.y)
+	for m: ShaderMaterial in [_hall_mat, _thing_mat, _board_mat]:
+		m.set_shader_parameter("unit", u)
+		m.set_shader_parameter("screen", size / u)
+	_bake("torch", TORCH_AREA.size, TORCH, {}, px)
 	for i in torches.size():
-		var t: Control = torches[i]["node"]
-		t.position = Vector2(i * slot, TORCH_Y) * u
-		var fr: ColorRect = torches[i]["flame_rect"]
-		fr.size = Vector2(84, 150) * u
-		fr.position = Vector2(-42, -138) * u
-		t.queue_redraw()
+		_place_torch(i)
 	for i in frames.size():
-		var f: Dictionary = frames[i]
-		var frame: Panel = f["node"]
-		var outer := BOX + Vector2.ONE * FRAME * 2.0
-		frame.size = outer * u
-		frame.pivot_offset = frame.size * 0.5
-		frame.position = (Vector2((i + 0.5) * slot, PIC_Y) - outer * 0.5) * u
-		frame.add_theme_stylebox_override("panel", _frame_box())
-		var pic: TextureRect = f["pic"]
-		pic.position = Vector2.ONE * (FRAME + 14.0) * u
-		pic.size = (BOX - Vector2.ONE * 28.0) * u
-		var plaque: PanelContainer = f["plaque"]
-		plaque.add_theme_stylebox_override("panel", WoodUI.paper(WoodUI.PAPER, 8.0 * u, i * 7, 3.0 * u))
-		f["name"].add_theme_font_size_override("font_size", roundi(26 * u))
-		f["by"].add_theme_font_size_override("font_size", roundi(19 * u))
-		var pw := 380.0
-		plaque.custom_minimum_size = Vector2(pw, 0) * u
-		plaque.size = Vector2(pw, 0) * u
-		f["name"].custom_minimum_size.x = (pw - 24.0) * u
-		plaque.reset_size()
-		var py := PIC_Y - outer.y * 0.5 - 26.0
-		plaque.position = Vector2((i + 0.5) * slot * u - plaque.size.x * 0.5, py * u - plaque.size.y)
-	_spark.size = Vector2(46, 80) * u
-	_hall_mat.set_shader_parameter("rect_size", size)
-	_hall_mat.set_shader_parameter("unit", u)
+		frames[i]["dressed"] = false
+		frames[i]["node"].position = Vector2(_center_of(i), HANG) * u
+	_spark.size = Vector2(90, 130) * u
+	_ember_size(_trail, Vector2.ZERO, 14.0)
+	_trail.initial_velocity_min = 10.0 * u
+	_trail.initial_velocity_max = 60.0 * u
+	_dust.position = size * 0.5
+	_dust.emission_rect_extents = size * Vector2(0.55, 0.36)
+	_dust.initial_velocity_min = 5.0 * u
+	_dust.initial_velocity_max = 20.0 * u
+	_dust.scale_amount_min = 1.5 * u
+	_dust.scale_amount_max = 3.5 * u
 	var back: Control = ui.get_node("Back")
 	back.position = Vector2(24, 24) * u
 	if ui.has_node("Send"):
 		ui.get_node("Send").position = Vector2(24 + 200 + 16, 24) * u
-	var title: Label = ui.get_node("Title")
-	title.size = Vector2(size.x, 0)
-	title.position = Vector2(0, 10 * u)
+	# The name of the hall on a board that hangs from above.
+	var sign_pic: TextureRect = ui.get_node("Sign")
+	_lay_board(sign_pic, SIGN, 5, px)
+	sign_pic.position = Vector2((size.x - sign_pic.size.x) * 0.5, (22.0 - EDGE) * u)
+	var title: Label = sign_pic.get_node("Title")
+	title.add_theme_font_size_override("font_size", roundi(66 * u))
+	title.add_theme_constant_override("outline_size", roundi(16 * u))
+	title.position = Vector2.ONE * EDGE * u
+	title.size = SIGN * u
+	_update_hint()
 	var hint: Label = ui.get_node("Hint")
 	hint.size = Vector2(size.x, 0)
-	hint.position = Vector2(0, size.y - 88 * u)
-	var left: Control = ui.get_node("Left")
-	var right: Control = ui.get_node("Right")
+	hint.position = Vector2(0, size.y - 98 * u)
+	var left: Button = ui.get_node("Left")
+	var right: Button = ui.get_node("Right")
+	_place_arrow(left, -1)
+	_place_arrow(right, 1)
 	# Under the row, at the sides of the hint: the torches stay in sight.
-	var by := size.y - 105.0 * u
-	left.position = Vector2(size.x * 0.5 - 560.0 * u - left.size.x, by)
-	right.position = Vector2(size.x * 0.5 + 560.0 * u, by)
+	var by := size.y - 130.0 * u
+	var half := maxf(560.0 * u, hint.get_combined_minimum_size().x * 0.5 + 60.0 * u)
+	left.position = Vector2(size.x * 0.5 - half - left.size.x, by)
+	right.position = Vector2(size.x * 0.5 + half, by)
 	if ui.has_node("Empty"):
 		var e: Label = ui.get_node("Empty")
 		e.size = Vector2(size.x, 0)
-		e.position = Vector2(0, PIC_Y * u - 30 * u)
+		e.position = Vector2(0, 560.0 * u)
 	target = clampf(target, _lo(), _hi())
 	scroll = clampf(scroll, _lo() - 400.0, _hi() + 400.0)
 	_update_hint()
-
-
-func _frame_box() -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.13, 0.11, 0.1)
-	sb.border_color = Color(0.66, 0.47, 0.2)
-	sb.set_border_width_all(roundi(FRAME * u))
-	sb.set_corner_radius_all(roundi(4 * u))
-	sb.shadow_color = Color(0, 0, 0, 0.6)
-	sb.shadow_size = roundi(16 * u)
-	sb.shadow_offset = Vector2(0, 10) * u
-	return sb
+	if _zoom != null:
+		close_picture(true)
 
 
 # ---------------------------------------------------------------- the row
@@ -549,7 +837,9 @@ func _update_hint() -> void:
 	if ui == null or items.is_empty():
 		return
 	var hint: Label = ui.get_node("Hint")
-	hint.text = "%d из %d  ·  колесо мыши или стрелки листают, клик открывает рисунок" % [current() + 1, items.size()]
+	var how := "колесо мыши или стрелки листают, клик открывает рисунок" if TouchInput.hovers() \
+		else "листай пальцем, нажми на рисунок, чтобы открыть"
+	hint.text = "%d из %d  ·  %s" % [current() + 1, items.size(), how]
 	ui.get_node("Left").disabled = target <= _lo() + 1.0
 	ui.get_node("Right").disabled = target >= _hi() - 1.0
 
@@ -559,67 +849,131 @@ func _process(delta: float) -> void:
 		var st := ResourceLoader.load_threaded_get_status(path)
 		if st == ResourceLoader.THREAD_LOAD_LOADED:
 			frames[_loading[path]]["pic"].texture = ResourceLoader.load_threaded_get(path)
+			frames[_loading[path]]["dressed"] = false
 			_loading.erase(path)
 		elif st != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			_loading.erase(path)
+	var before := scroll
 	if _press_at == Vector2.INF:
 		scroll = lerpf(scroll, target, 1.0 - exp(-delta * 9.0))
 		if absf(scroll - target) < 0.3:
 			scroll = target
 	strip.position.x = roundf(-scroll * u)
-	_hall_mat.set_shader_parameter("scroll", scroll * u)
+	var dt := clampf(delta, 0.001, 0.034)
+	var pace := clampf((scroll - _was) / dt, -6000.0, 6000.0)
+	_was = scroll
+	_swing(dt, pace - _pace)
+	_pace = pace
+	# The wall is one picture that meets itself at the ends.
+	var w := _slot() * 3.0
+	var first := floorf(scroll / w)
+	for i in 3:
+		var t: TextureRect = hall.get_child(i)
+		t.position.x = strip.position.x + (first + i) * w * u
+		t.visible = t.position.x < size.x
 	_update_lights(delta)
+	_run_bakes()
 
 
-## The torches on the screen go to the hall's shader; the pictures and plaques take their light.
+## The pictures hang on ropes: they swing when the row starts and stops.
+func _swing(dt: float, push: float) -> void:
+	var t := Time.get_ticks_msec() / 1000.0
+	var w := _view_w()
+	for i in frames.size():
+		var f: Dictionary = frames[i]
+		var x := _center_of(i) - scroll
+		var node: Control = f["node"]
+		if x < -_slot() or x > w + _slot():
+			node.visible = false
+			f["turn"] = 0.0
+			f["turn_v"] = 0.0
+			continue
+		node.visible = true
+		if not f["dressed"]:
+			_dress(i)
+		f["turn_v"] += (-42.0 * f["turn"] - 3.2 * f["turn_v"]) * dt + push * 0.000032
+		f["turn_v"] = clampf(f["turn_v"], -0.16, 0.16)
+		f["turn"] += f["turn_v"] * dt
+		node.rotation = f["turn"] + 0.0012 * sin(t * 0.9 + i * 1.7)
+
+
+## The torches on the screen light the wall and the things on it (gallery_light.gdshader).
 func _update_lights(delta: float) -> void:
 	var lights: Array = []
 	var w := _view_w()
 	var t := Time.get_ticks_msec() / 1000.0
+	var burn := 0.0
+	var seen := 0
 	for i in torches.size():
 		var tr: Dictionary = torches[i]
-		tr["flame"].set_shader_parameter("ignite", tr["ignite"])
 		var x: float = i * _slot() - scroll
-		if tr["ignite"] > 0.0 and x > -700.0 and x < w + 700.0 and lights.size() < MAX_LIGHTS - 1:
-			lights.append(Vector4(x * u, (TORCH_Y - 70.0) * u, minf(tr["ignite"], 1.6), tr["seed"]))
+		var near := x > -800.0 and x < w + 800.0
+		tr["node"].visible = x > -160.0 and x < w + 160.0
+		if not near:
+			continue
+		var on: float = tr["ignite"]
+		tr["flame"].set_shader_parameter("ignite", minf(on, 1.08))     # a flare: more light, not a flame cut by its rect
+		tr["flame_rect"].visible = on > 0.01
+		var c := clampf(on + 0.10 * _power, 0.0, 1.0)
+		tr["pic"].modulate = Color(c, c, c)
+		tr["sparks"].emitting = on > 0.6 and not _closing
+		burn += minf(on, 1.0)
+		seen += 1
+		if on > 0.0 and lights.size() < MAX_LIGHTS - 1:
+			var s: float = tr["seed"]
+			var fl := 0.92 + 0.05 * sin(t * 9.0 + s * 3.1) + 0.04 * sin(t * 15.7 + s * 5.3)
+			lights.append(Vector4(x, TORCH_Y - 60.0, minf(on, 1.5) * fl, 0))
 	if _spark.visible and _spark_light > 0.0:
-		var c := _spark.position + _spark.size * 0.5 + strip.position
-		lights.append(Vector4(c.x, c.y, _spark_light, 1.0))
-	var packed: Array = []
-	for l in lights:
-		packed.append(l)
+		var at := (_spark.position + _spark.size * 0.5 + strip.position) / u
+		lights.append(Vector4(at.x, at.y, _spark_light, 0))
+	_power = burn / maxf(seen, 1.0)
+	_dust.modulate.a = _power
+	var packed := lights.duplicate()
 	while packed.size() < MAX_LIGHTS:
 		packed.append(Vector4.ZERO)
-	_hall_mat.set_shader_parameter("lights", packed)
-	_hall_mat.set_shader_parameter("light_count", lights.size())
+	for m: ShaderMaterial in [_hall_mat, _thing_mat, _board_mat]:
+		m.set_shader_parameter("lights", packed)
+		m.set_shader_parameter("light_count", lights.size())
+		m.set_shader_parameter("power", _power)
 	for i in frames.size():
 		var f: Dictionary = frames[i]
-		var x: float = _center_of(i) - scroll
-		if x < -600.0 or x > w + 600.0:
+		if not f["node"].visible:
 			continue
-		var a: float = torches[i]["ignite"]
-		var b: float = torches[i + 1]["ignite"]
-		var lit := clampf((minf(a, 1.2) + minf(b, 1.2)) * 0.5, 0.0, 1.2)
-		var fl := 1.0 + 0.04 * sin(t * 9.0 + i) + 0.03 * sin(t * 14.3 + i * 2.0)
-		var k := (0.07 + 0.93 * lit) * fl
-		var col := Color(k, k * 0.9, k * 0.78).lerp(Color(k, k, k), 0.25)
-		f["node"].modulate = col
-		f["plaque"].modulate = col
+		# The drawing itself keeps its colours: only a little of the fire is on it.
+		var lit := clampf((minf(torches[i]["ignite"], 1.2) + minf(torches[i + 1]["ignite"], 1.2)) * 0.5, 0.0, 1.1)
 		f["hover"] = lerpf(f["hover"], 1.0 if i == _hover and _zoom == null else 0.0, 1.0 - exp(-delta * 12.0))
-		f["node"].scale = Vector2.ONE * (1.0 + 0.04 * f["hover"])
+		var k: float = lit * (0.93 + 0.02 * sin(t * 9.0 + i) + 0.015 * sin(t * 14.3 + i * 2.0) + 0.09 * f["hover"])
+		var col := Color(k, k * 0.965, k * 0.90)
+		f["pic"].modulate = col
+		f["back"].modulate = col
+		f["name"].modulate = col
+		f["by"].modulate = col
+		f["border"].modulate = Color.WHITE * (1.0 + 0.25 * f["hover"])
+		f["frame"].scale = Vector2.ONE * (1.0 + 0.025 * f["hover"])
 
 
 # ---------------------------------------------------------------- the way in
 
-## The hall is dark; the first torch lights, and the fire flies along the row from torch to torch.
-## Only the torches on the screen take part; those past it light at the end at once.
+## The hall is dark while its pictures are painted; then the first torch lights, and the fire flies along
+## the row from torch to torch. Only the torches on the screen take part; those past it light at the end.
 func _play_intro() -> void:
 	_intro_on = true
 	ui.modulate.a = 0.0
+	_warm()
+	var t0 := Time.get_ticks_msec()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	while is_inside_tree() and (not _bakes.is_empty() or not _loading.is_empty()) and Time.get_ticks_msec() - t0 < 2500:
+		await get_tree().process_frame
+	if not is_inside_tree() or _closing or not _intro_on:
+		return
+	_show_under(false)
 	var first := clampi(floori(scroll / _slot()), 0, torches.size() - 1)
 	var last := clampi(ceili((scroll + _view_w()) / _slot()), 0, torches.size() - 1)
+	while first < last and first * _slot() < scroll - 60.0:
+		first += 1
 	_intro = create_tween()
-	_intro.tween_interval(0.45)
+	_intro.tween_interval(0.3)
 	_intro.tween_callback(_flare.bind(first))
 	_intro.tween_interval(0.35)
 	for i in range(first + 1, last + 1):
@@ -630,26 +984,48 @@ func _play_intro() -> void:
 	_intro.tween_callback(_finish_intro)
 
 
+## The shaders of later moments are drawn once now, in the dark: the first use of one takes the driver a while.
+func _warm() -> void:
+	var view := SubViewport.new()
+	view.size = Vector2i(16, 16)
+	view.disable_3d = true
+	for sh: Shader in [SMOKE, WIND, FIRE, LIGHT]:
+		var r := ColorRect.new()
+		r.size = Vector2(16, 16)
+		r.material = ShaderMaterial.new()
+		r.material.shader = sh
+		view.add_child(r)
+	add_child(view)
+	view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	get_tree().create_timer(0.5).timeout.connect(func():
+		if is_instance_valid(view):
+			view.queue_free())
+
+
 func _flare(i: int) -> void:
 	var tr: Dictionary = torches[i]
 	var tw := create_tween()
-	tw.tween_method(func(v): tr["ignite"] = v, 0.0, 1.5, 0.22).set_ease(Tween.EASE_OUT)
-	tw.tween_method(func(v): tr["ignite"] = v, 1.5, 1.0, 0.5).set_trans(Tween.TRANS_SINE)
+	tw.tween_method(func(v): tr["ignite"] = v, 0.0, 1.35, 0.22).set_ease(Tween.EASE_OUT)
+	tw.tween_method(func(v): tr["ignite"] = v, 1.35, 1.0, 0.5).set_trans(Tween.TRANS_SINE)
 
 
-## A tongue of fire jumps from one torch to the next along an arc.
+## A tongue of fire jumps from one torch to the next along an arc, embers fall off it.
 func _fly_spark(from: int, to: int) -> void:
 	var a := Vector2(from * _slot(), TORCH_Y - 70.0) * u
 	var b := Vector2(to * _slot(), TORCH_Y - 70.0) * u
 	_spark.visible = true
 	_spark_mat.set_shader_parameter("ignite", 1.0)
+	_trail.position = a
+	_trail.emitting = true
 	var tw := create_tween()
 	tw.tween_method(func(k: float):
 		var p := a.lerp(b, k) + Vector2(0, -sin(k * PI) * 150.0 * u)
-		_spark.position = p - _spark.size * 0.5
+		_spark.position = p - _spark.size * Vector2(0.5, 0.7)
+		_trail.position = p
 		_spark_light = 0.55 * sin(k * PI) + 0.15, 0.0, 1.0, 0.4).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tw.tween_callback(func():
 		_spark.visible = false
+		_trail.emitting = false
 		_spark_light = 0.0)
 
 
@@ -658,12 +1034,14 @@ func _finish_intro() -> void:
 	for tr in torches:
 		if tr["ignite"] <= 0.0:
 			tr["ignite"] = 1.0
-	var title: Control = ui.get_node("Title")
-	title.pivot_offset = Vector2(size.x * 0.5, 0)
+	# The board with the name comes down on its ropes, the rest shows.
+	var sign_pic: Control = ui.get_node("Sign")
+	var y := sign_pic.position.y
+	sign_pic.position.y = y - 200.0 * u
 	var tw := create_tween().set_parallel()
-	tw.tween_property(ui, "modulate:a", 1.0, 0.45)
-	title.scale = Vector2(0.85, 0.85)
-	tw.tween_property(title, "scale", Vector2.ONE, 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(ui, "modulate:a", 1.0, 0.3)
+	tw.tween_property(sign_pic, "position:y", y, 0.6).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	UI.sfx("place")
 
 
 ## A key or a click on the way in: everything lights at once.
@@ -673,6 +1051,7 @@ func _skip_intro() -> void:
 	if _intro != null:
 		_intro.kill()
 	_spark.visible = false
+	_trail.emitting = false
 	_spark_light = 0.0
 	for tr in torches:
 		tr["ignite"] = maxf(tr["ignite"], 1.0)
@@ -726,10 +1105,15 @@ func _gui_input(event: InputEvent) -> void:
 
 func _frame_at(at: Vector2) -> int:
 	for i in frames.size():
-		var fr: Panel = frames[i]["node"]
-		if Rect2(fr.position + strip.position, fr.size).has_point(at):
+		if _frame_rect(i).has_point(at):
 			return i
 	return -1
+
+
+## Where the frame is on the screen.
+func _frame_rect(i: int) -> Rect2:
+	var fr: Control = frames[i]["frame"]
+	return Rect2(fr.position + frames[i]["node"].position + strip.position, fr.size)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -781,47 +1165,51 @@ func open_picture(i: int) -> void:
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 			close_picture())
 	_zoom.add_child(dim)
-	var frame := Panel.new()
+	var frame := Control.new()
 	frame.name = "Frame"
 	frame.mouse_filter = Control.MOUSE_FILTER_STOP
-	frame.add_theme_stylebox_override("panel", _frame_box())
 	_zoom.add_child(frame)
 	var pic := TextureRect.new()
 	pic.name = "Pic"
 	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	pic.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, roundi((FRAME + 10.0) * u))
 	frame.add_child(pic)
-	var caption := WoodUI.label("", 34, UI.CREAM, 8)
+	var border := _pic()
+	border.name = "Border"
+	frame.add_child(border)
+	var caption := _pic()
 	caption.name = "Caption"
-	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_zoom.add_child(caption)
+	var name_l := _board_label("", Color(1.0, 0.8, 0.36), WoodUI.BOLD)
+	name_l.name = "Name"
+	caption.add_child(name_l)
+	var by_l := _board_label("", Color(0.98, 0.92, 0.8), WoodUI.REGULAR)
+	by_l.name = "By"
+	caption.add_child(by_l)
 	var close_b := WoodUI.button("Закрыть", WoodUI.RED, 26, Vector2(220, 60))
 	close_b.name = "Close"
 	close_b.pressed.connect(close_picture)
 	_zoom.add_child(close_b)
 	for side in ["Prev", "Next"]:
-		var b := WoodUI.button("<" if side == "Prev" else ">", WoodUI.ORANGE, 40, Vector2(76, 96))
-		b.name = side
-		b.focus_mode = Control.FOCUS_NONE
+		var b := _arrow_button(side)
 		b.pressed.connect(func(): _zoom_to(_zoom_i + (-1 if side == "Prev" else 1)))
 		_zoom.add_child(b)
 	_fill_zoom()
 	# Out of the frame on the wall.
-	var from: Panel = frames[i]["node"]
+	var from := _frame_rect(i)
 	var end_pos := frame.position
-	var end_size := frame.size
-	frame.position = from.position + strip.position
-	frame.size = from.size
-	pic.offset_left = (FRAME + 10.0) * u
+	frame.position = from.position
+	frame.scale = from.size / frame.size
+	frames[i]["frame"].visible = false
+	_zoom.tree_exiting.connect(func(): _bring_back(i))
+	create_tween().tween_property(ui, "modulate:a", 0.0, 0.2)
 	dim.modulate.a = 0.0
 	for n in ["Caption", "Close", "Prev", "Next"]:
 		_zoom.get_node(n).modulate.a = 0.0
 	var tw := _zoom.create_tween().set_parallel()
 	tw.tween_property(frame, "position", end_pos, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tw.tween_property(frame, "size", end_size, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(frame, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	tw.tween_property(dim, "modulate:a", 1.0, 0.25)
 	for n in ["Caption", "Close", "Prev", "Next"]:
 		tw.tween_property(_zoom.get_node(n), "modulate:a", 1.0, 0.25).set_delay(0.15)
@@ -835,21 +1223,54 @@ func _fill_zoom() -> void:
 	if tex != null and tex.get_height() > 0:
 		aspect = float(tex.get_width()) / tex.get_height()
 	var room := Vector2(size.x - 260.0 * u, size.y - 250.0 * u)
-	var pad := (FRAME + 10.0) * 2.0 * u
+	# The frame is a bit bigger here: k stage units in one of its own.
+	var k := 1.25
+	var pad := FRAME * 2.0 * k * u
 	var inner := Vector2(room.x - pad, (room.x - pad) / aspect)
 	if inner.y > room.y - pad:
 		inner = Vector2((room.y - pad) * aspect, room.y - pad)
+	inner = inner.max(Vector2.ONE * 120.0 * u)
 	var outer := inner + Vector2.ONE * pad
-	var frame: Panel = _zoom.get_node("Frame")
+	var frame: Control = _zoom.get_node("Frame")
 	frame.size = outer
-	frame.position = Vector2((size.x - outer.x) * 0.5, 60.0 * u + (room.y - outer.y) * 0.5)
-	(_zoom.get_node("Frame/Pic") as TextureRect).texture = tex
-	var caption: Label = _zoom.get_node("Caption")
-	caption.text = it["title"] + ("  ·  " + it["author"] if it["author"] != "" else "")
-	caption.size = Vector2(size.x, 0)
-	caption.position = Vector2(0, size.y - 170.0 * u)
+	frame.position = Vector2((size.x - outer.x) * 0.5, 40.0 * u + (room.y - outer.y) * 0.5)
+	var pic: TextureRect = _zoom.get_node("Frame/Pic")
+	pic.texture = tex
+	pic.position = Vector2.ONE * (FRAME * k - 3.0) * u
+	pic.size = inner + Vector2.ONE * 6.0 * u
+	# Its paint is made for this picture and goes when the next one is open.
+	for old: String in ["zoom frame", "zoom board"]:
+		if _views.has(old):
+			_bakes.erase(_views[old])
+			_views[old].queue_free()
+			_views.erase(old)
+	var border: TextureRect = _zoom.get_node("Frame/Border")
+	var own := outer / (u * k)
+	border.texture = _bake("zoom frame", own + Vector2.ONE * ROOM * 2.0, FRAME_PAINT,
+		{"size": own, "rim": FRAME, "margin": ROOM, "kind": _zoom_i % 3}, _px() * k)
+	border.position = -Vector2.ONE * ROOM * k * u
+	border.size = outer + Vector2.ONE * ROOM * 2.0 * k * u
+	var caption: TextureRect = _zoom.get_node("Caption")
+	var name_l: Label = caption.get_node("Name")
+	var by_l: Label = caption.get_node("By")
+	name_l.text = it["title"]
+	by_l.text = frames[_zoom_i]["by"].text
+	var need := maxf(WoodUI.BOLD.get_string_size(name_l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 64).x / 64.0 * 34.0,
+		WoodUI.REGULAR.get_string_size(by_l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 64).x / 64.0 * 24.0)
+	var bs := Vector2(clampf(need + 130.0, 380.0, 900.0), 96.0)
+	caption.texture = _bake("zoom board", bs + Vector2.ONE * EDGE * 2.0, BOARD, {"size": bs, "margin": EDGE,
+		"seed": float(_zoom_i % 4)}, _px())
+	caption.size = (bs + Vector2.ONE * EDGE * 2.0) * u
+	caption.position = Vector2((size.x - caption.size.x) * 0.5, size.y - (190.0 + EDGE) * u)
+	for l: Array in [[name_l, 34.0, 8.0, 46.0], [by_l, 24.0, 52.0, 34.0]]:
+		l[0].add_theme_font_size_override("font_size", roundi(l[1] * u))
+		l[0].add_theme_constant_override("outline_size", roundi(8.0 * u))
+		l[0].position = Vector2(EDGE + 46.0, EDGE + l[2]) * u
+		l[0].size = Vector2(bs.x - 92.0, l[3]) * u
 	var close_b: Control = _zoom.get_node("Close")
-	close_b.position = Vector2((size.x - close_b.size.x) * 0.5, size.y - 100.0 * u)
+	close_b.position = Vector2((size.x - close_b.size.x) * 0.5, size.y - 82.0 * u)
+	_place_arrow(_zoom.get_node("Prev"), -1)
+	_place_arrow(_zoom.get_node("Next"), 1)
 	var prev: BaseButton = _zoom.get_node("Prev")
 	var next: BaseButton = _zoom.get_node("Next")
 	prev.position = Vector2(30 * u, (size.y - prev.size.y) * 0.5)
@@ -861,6 +1282,7 @@ func _fill_zoom() -> void:
 func _zoom_to(i: int) -> void:
 	if _zoom == null or i < 0 or i >= items.size() or i == _zoom_i:
 		return
+	_bring_back(_zoom_i)
 	_zoom_i = i
 	target = clampf(_center_of(i) - _view_w() * 0.5, _lo(), _hi())
 	_update_hint()
@@ -870,11 +1292,20 @@ func _zoom_to(i: int) -> void:
 	_zoom.create_tween().tween_property(frame, "modulate:a", 1.0, 0.2)
 
 
+## The picture is in its place on the wall again.
+func _bring_back(i: int) -> void:
+	if i >= 0 and i < frames.size():
+		frames[i]["frame"].visible = true
+
+
 func close_picture(now := false) -> void:
 	if _zoom == null:
 		return
 	var z := _zoom
 	_zoom = null
+	_bring_back(_zoom_i)
+	if not _closing:
+		create_tween().tween_property(ui, "modulate:a", 1.0, 0.2)
 	if now:
 		z.queue_free()
 		return
@@ -895,10 +1326,12 @@ func close() -> void:
 		return
 	_closing = true
 	close_picture(true)
+	_show_under(false)
 	if _intro != null:
 		_intro.kill()
 	_intro_on = false
 	_spark.visible = false
+	_trail.emitting = false
 	_spark_light = 0.0
 	_hover = -1
 	target = scroll

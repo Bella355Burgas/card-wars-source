@@ -574,6 +574,7 @@ func show_gallery() -> void:
 		return
 	var root := _overlay_root(Color(0, 0, 0, 1))
 	var g := GalleryScript.new()
+	g.main = self
 	root.add_child(g)
 	g.closed.connect(func(): _close_overlay(root))
 

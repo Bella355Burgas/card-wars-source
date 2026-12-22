@@ -292,6 +292,7 @@ func _ready() -> void:
 	_boom = AudioStreamPlayer.new()
 	_boom.stream = BOOM
 	_boom.bus = "SFX"
+	_boom.volume_db = 7.0               # the loudest thing here, over the compressor of the bus
 	add_child(_boom)
 	_back = WoodUI.button(TEXT[lang]["back"], WoodUI.BACK, 28, Vector2(150, 58) if Phone.active else Vector2(190, 62))
 	_back.pressed.connect(close)

@@ -198,8 +198,9 @@ func _run(live: bool) -> void:
 	await _wait(1.2)
 	await _shot("4_scrolled_to_end")
 	_ok("the last name is on the screen", wall._clip.get_rect().has_point(_pos(wall.marks.size() - 1)) or wall.scroll >= wall._max_scroll() - 1.0)
-	await _key(KEY_ESCAPE)
+	await _point(wall._back.get_global_rect().get_center(), true)
 	await _wait(1.0)
+	_ok("the Back button closes the wall", not is_instance_valid(wall))
 	await _server_and_english()
 	print("LEGENDS fails=%d" % fails)
 	quit(1 if fails else 0)
@@ -209,7 +210,8 @@ func _run(live: bool) -> void:
 func _server_and_english() -> void:
 	var s = main.social
 	s.set_process(false)
-	main.account.token = "test"
+	if not main.account.logged_in():
+		main.account.token = "test"       # only in memory; a real one is left alone
 	s.link_up = true
 	var before: int = s._req
 	_open()
@@ -219,7 +221,8 @@ func _server_and_english() -> void:
 	s._answers[before + 2] = {"op": "s_online", "players": [{"nick": "Онлайн_2"}, {"nick": "Top_1"}]}
 	await _wait(0.6)
 	_ok("nicks of the server, each once", wall.items.map(func(x): return x["nick"]) == ["Bella355Burgas", "Top_1", "Онлайн_2"])
-	main.account.token = ""
+	if main.account.token == "test":
+		main.account.token = ""
 	await _key(KEY_ESCAPE)
 	await _wait(1.0)
 	wall = load("res://scripts/ui/legends_wall.gd").new()

@@ -1,6 +1,7 @@
 shader_type canvas_item;
-render_mode blend_add;
-// A torch flame on a small rect: tongues of fire that run up, drawn by the card itself, no
+render_mode blend_premul_alpha;
+// A torch flame on a small rect: tongues of fire that run up, round at the foot where it licks the cloth.
+// Laid over the wall, not added to it: added, the stones behind showed as a straight line across it. No
 // sprites. ignite 0 = out, 1 = burning (more = a flare). seed gives each torch its own dance.
 
 uniform float ignite : hint_range(0.0, 2.0) = 1.0;
@@ -29,13 +30,16 @@ void fragment() {
 		+ noise(vec2(uv.x * 11.0, uv.y * 9.0 + t * 4.1)) * 0.4;
 	// The tongue sways a little: more at the top.
 	float x = uv.x - 0.5 + (n - 0.5) * 0.28 * y + sin(t * 1.3) * 0.04 * y - wind * 0.45 * y * y;
-	float width = 0.34 * pow(max(1.0 - y, 0.0), 0.65) * (0.75 + 0.25 * smoothstep(0.0, 0.25, y));
-	float shape = 1.0 - smoothstep(width * 0.55, width, abs(x));
+	// A drop: round below (uneven, it licks the cloth), wide at a fifth of its height, thin at the tip.
+	float foot = 0.05 + 0.05 * noise(vec2(uv.x * 9.0 + seed, t * 1.7));
+	float up = max(y - foot, 0.0);
+	float width = 0.33 * pow(max(1.0 - y, 0.0), 0.7) * sqrt(clamp(up / 0.20, 0.0, 1.0) * (2.0 - clamp(up / 0.20, 0.0, 1.0)));
+	float shape = 1.0 - smoothstep(width * 0.45, width + 0.004, abs(x));
 	shape *= smoothstep(1.05, 0.55 + n * 0.35, y);
-	shape *= smoothstep(-0.05, 0.08, y);
-	float heat = shape * (1.15 - y * 0.85) * (0.75 + n * 0.5);
+	shape *= smoothstep(0.0, 0.16, up);
+	float heat = shape * (1.12 - y * 0.85) * (0.72 + n * 0.5);
 	vec3 col = mix(vec3(0.75, 0.12, 0.02), vec3(1.0, 0.55, 0.1), smoothstep(0.15, 0.55, heat));
-	col = mix(col, vec3(1.0, 0.93, 0.7), smoothstep(0.65, 1.0, heat));
-	float a = clamp(heat * 1.6, 0.0, 1.0) * smoothstep(0.0, 0.15, h);
+	col = mix(col, vec3(1.0, 0.95, 0.72), smoothstep(0.52, 0.92, heat));
+	float a = smoothstep(0.0, 0.42, heat) * smoothstep(0.0, 0.15, h);
 	COLOR = vec4(col * a, a);
 }

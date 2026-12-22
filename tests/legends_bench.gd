@@ -14,6 +14,8 @@ func _initialize() -> void:
 	var wall = main.overlay.get_child(main.overlay.get_child_count() - 1).get_child(1)
 	while wall.items.is_empty():
 		await create_timer(0.1).timeout
+	while wall._intro != 2 or wall._burning:
+		await process_frame
 	var many: Array = []
 	for i in 60:
 		many.append({"nick": "Легенда_%d" % i, "merit": "тест", "merit_en": "", "example": true})

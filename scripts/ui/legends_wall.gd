@@ -1,7 +1,11 @@
 extends Control
 ## «Стена легенд»: an old stone wall between two torches with the nicks of the game's legends
-## scratched into it. The mouse on a nick (a tap on a phone): its grooves light up gold and a plate
-## tells what the player did. The wall scrolls by the wheel, a drag or the arrows.
+## scratched into it. The mouse on a nick: its grooves light up gold. A click (a tap): a board with what
+## the player did drops on ropes (legends_hang.gd); a click elsewhere or on the board has it pulled up.
+## The wall scrolls by the wheel, a drag or the arrows.
+##
+## The way in (_run_intro): the torches light in the dark while the stones fall and land with a boom and a
+## lot of dust; when it clears, the nicks burn through in gold. A click skips it. The way out: the torches die.
 ##
 ## Who is on the wall: data/legends.json, a line per legend (the developer adds them, the game itself
 ## never does). TODO(server): later the list can come from the server, see _server_list().
@@ -26,7 +30,9 @@ const SCRATCH := preload("res://shaders/legends_scratch.gdshader")
 const FIRE := preload("res://shaders/legends_fire.gdshader")
 const LIGHT := preload("res://shaders/legends_light.gdshader")
 const TORCH := preload("res://shaders/legends_torch.gdshader")
-const PlateBox = preload("res://scripts/ui/legends_plate.gd")
+const GLOW := preload("res://shaders/legends_glow.gdshader")
+const Hang = preload("res://scripts/ui/legends_hang.gd")
+const BOOM := preload("res://assets/legends/boom.wav")
 const LIST := "res://data/legends.json"
 
 const TEXT := {
@@ -53,7 +59,8 @@ const EXAMPLE_FIRST := "Bella355Burgas"
 const EXAMPLE_NICKS := ["Кукурузный_Рыцарь", "Finn_2016", "Пупырка", "IceKing99", "Свинозавр", "BMO", "Тихий Лич",
 	"CoolGuy", "Блинчик_Джейка", "Marcy", "Мастер_Болот_777", "Gunter", "Ёжик", "WWWWWWWWWWWWWWWW", "Лорд_Лимонхват"]
 const EXAMPLE_MAX := 40
-const LINK_WAIT := 1.5               # seconds to wait for the link to the server
+const NAMES_WAIT := 2.0              # ... and for its answers, all in all: the wall is dark till then
+const LINK_WAIT := 1.0               # seconds to wait for the link to the server
 
 # The stage in units: 1080 high on a PC, less on a phone (so everything is bigger there).
 const STAGE_H := 1080.0
@@ -66,6 +73,14 @@ const TORCH_AREA := Rect2(-70, -40, 140, 230)     # what its picture holds round
 const PAD := 34.0                    # round the letters in their mask: tails, crumbs, the glow
 const LETTERS := [68.0, 84.0]        # sizes of the nicks
 const TEXEL_COLS := 16               # the most stones in a row
+# The way in, seconds from its start.
+const FALL_TIME := 0.42              # of one stone
+const LAND := 0.8                    # the last stone is down
+const BOOM_LEAD := 0.2               # the big hit in boom.wav comes this late
+const NICKS := 1.45                  # the first nick lights up
+const NICKS_FULL := 2.1              # all of them burn: now they are cut into the stones
+const OUT_TIME := 0.55               # the torches die
+
 const JOINT := 3.0                   # a stone's picture reaches this far over the joints: no gaps when it moves
 const AHEAD := 2                     # rows drawn before they are seen
 const MASK_H := 176.0                # a row's mask: its nicks with PAD round them
@@ -79,8 +94,22 @@ var u := 1.0                         # canvas pixels in a stage unit
 var scroll := 0.0
 var target := 0.0
 var marks: Array = []                # the nicks: {i (item), at, size (units), angle, lit, node (the glow), mat}
-var active := -1                     # the mark whose plate is shown
-var pinned := -1                     # the mark chosen by a tap or the keys
+var active := -1                     # the mark that is lit: under the mouse or chosen by the keys
+var pinned := -1                     # the mark chosen by the keys
+var opened := -1                     # the mark whose board hangs
+var hang: Hang
+var _next := -1                      # the mark to open when the board is up
+var _loaded := false                 # the names are known: before that no stones, only the dark
+var _intro := 0                      # 0 not yet, 1 running, 2 over
+var _t := 0.0                        # of the way in
+var _power := 0.0                    # of the torches
+var _out := -1.0                     # seconds of the way out
+var _burning := false                # the nicks are gold and not cut into the stones yet
+var _shaking := -1.0                 # seconds since the landing
+var _boomed := false
+var _haze: ColorRect
+var _boom: AudioStreamPlayer
+var _hidden: Array = []              # what lies under the wall and is not drawn while it covers the screen
 var _clip: Control                   # the part of the wall between the pillars, under the lintel
 var _strip: Control                  # the rows: moves with the scroll
 var _old_strip: Control              # the rows of the last layout, until the new ones are drawn
@@ -101,10 +130,6 @@ var _shake := 0.0                    # 0..1: how much the stones move
 var _still := true                   # the stones lie in their places
 var _speed := 0.0                    # of the scroll, smoothed, units a second
 var _back: Button
-var _plate: PanelContainer
-var _plate_nick: Label
-var _plate_text: Label
-var _plate_note: Label
 var _content := 0.0                  # the height of the rows with nicks, units
 var _mouse := Vector2.INF
 var _press_at := Vector2.INF
@@ -187,15 +212,24 @@ func _nicks_from_server() -> Array:
 	return out
 
 
+func _ask_nicks(got: Dictionary) -> void:
+	got["nicks"] = await _nicks_from_server()
+
+
 func _load() -> void:
 	items = load_legends()
 	for it in await _server_list():
 		if not items.any(func(x): return x["nick"] == it["nick"]):
 			items.append(it)
 	if items.is_empty() and examples_on():
-		var nicks: Array = await _nicks_from_server()
-		if not is_inside_tree():
-			return
+		var got := {}
+		_ask_nicks(got)
+		var t0 := Time.get_ticks_msec()
+		while not got.has("nicks") and Time.get_ticks_msec() - t0 < NAMES_WAIT * 1000.0:
+			await get_tree().process_frame
+			if not is_inside_tree():
+				return
+		var nicks: Array = got.get("nicks", [])
 		items = example_items(nicks if not nicks.is_empty() else EXAMPLE_NICKS)
 	set_items(items)
 
@@ -204,6 +238,7 @@ func set_items(list: Array) -> void:
 	items = list
 	if items.is_empty():
 		items = [{"nick": TEXT[lang]["empty"], "merit": "", "merit_en": "", "example": false}]
+	_loaded = true
 	_layout()
 
 
@@ -228,26 +263,45 @@ func _ready() -> void:
 	_row_light.shader = LIGHT
 	_frame_light = ShaderMaterial.new()
 	_frame_light.shader = LIGHT
+	var dark := ColorRect.new()
+	dark.color = Color.BLACK
+	dark.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(dark)
 	_clip = Control.new()
 	_clip.clip_contents = true
 	_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_clip)
 	# Between the stones, when they move.
 	var gap := ColorRect.new()
-	gap.color = INK
+	gap.color = Color.BLACK
 	gap.set_anchors_preset(Control.PRESET_FULL_RECT)
 	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_clip.add_child(gap)
 	_views = Node.new()
 	add_child(_views)
+	_haze = ColorRect.new()
+	_haze.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_haze.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_haze.visible = false
 	_frame = _plain()
 	add_child(_frame)
 	for i in 2:
 		_add_torch(i)
+	add_child(_haze)
+	_boom = AudioStreamPlayer.new()
+	_boom.stream = BOOM
+	_boom.bus = "SFX"
+	add_child(_boom)
 	_back = WoodUI.button(TEXT[lang]["back"], WoodUI.BACK, 28, Vector2(150, 58) if Phone.active else Vector2(190, 62))
 	_back.pressed.connect(close)
 	add_child(_back)
-	_build_plate()
+	hang = Hang.new()
+	hang.z_index = 2
+	add_child(hang)
+	hang.gone.connect(_board_gone)
+	hang.landed.connect(func(at: Vector2, width: float): _puff(at, Vector2(width * 0.5, 4), 10, 1.0))
+	_set_power(0.0)
 	var kn := get_tree().root.get_node_or_null("KeyNav")
 	if kn != null:
 		kn.claim(self)
@@ -274,42 +328,41 @@ func kb_claims() -> bool:
 	return is_visible_in_tree() and not is_queued_for_deletion()
 
 
+## The torches die, then the menu. A second press does not wait.
 func close() -> void:
+	if _out >= 0.0:
+		_leave()
+		return
+	_out = 0.0
+	opened = -1
+	_next = -1
+	hang.raise()
+
+
+func _leave() -> void:
+	if _out >= 100.0:
+		return
+	_out = 100.0
+	_show_under(true)
 	closed.emit()
 
 
-## The merit on a slab of slate: the nick in gold, a scratched line, the words.
-func _build_plate() -> void:
-	_plate = PanelContainer.new()
-	_plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_plate.add_theme_stylebox_override("panel", PlateBox.new(WoodUI.font_scale))
-	_plate.visible = false
-	_plate.z_index = 2
-	add_child(_plate)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 4)
-	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_plate.add_child(v)
-	_plate_nick = WoodUI.text("", 32, Color(1.0, 0.8, 0.36), true, 7)
-	_plate_text = WoodUI.text("", 24, Color(0.95, 0.89, 0.79), false, 4)
-	_plate_text.add_theme_constant_override("line_spacing", -6)
-	_plate_note = WoodUI.text("", 16, Color(0.95, 0.89, 0.79, 0.55))
-	var line := _plain()
-	line.custom_minimum_size = Vector2(0, 10)
-	line.draw.connect(func():
-		var pts := PackedVector2Array()
-		for i in 13:
-			pts.append(Vector2(line.size.x * i / 12.0, 4.0 + sin(i * 2.4) * 1.3))
-		line.draw_polyline(pts, INK, 4.0, true)
-		for i in pts.size():
-			pts[i].y += 2.6
-		line.draw_polyline(pts, Color(0.75, 0.56, 0.34, 0.7), 1.6, true))
-	for c: Control in [_plate_nick, line, _plate_text, _plate_note]:
-		c.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		if c is Label:
-			c.add_theme_color_override("font_outline_color", INK)
-			c.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		v.add_child(c)
+func _exit_tree() -> void:
+	_show_under(true)
+
+
+## The menu under the wall is not drawn while nobody sees it.
+func _show_under(on: bool) -> void:
+	if on:
+		for c in _hidden:
+			if is_instance_valid(c):
+				c.visible = true
+		_hidden.clear()
+	elif main != null and _hidden.is_empty():
+		for c in [main.menu_layer, main.backdrop.get_parent()]:
+			if c.visible:
+				c.visible = false
+				_hidden.append(c)
 
 
 ## A torch: its picture, the flame, a few sparks.
@@ -445,9 +498,15 @@ func _layout() -> void:
 	marks.clear()
 	active = -1
 	pinned = -1
-	_plate.visible = false
-	_rows = _pack(inner, ceili(_view_h() / ROW) + 1)
-	var img := Image.create(TEXEL_COLS, _rows.size(), false, Image.FORMAT_RF)
+	if opened >= 0:
+		opened = -1
+		hang.raise()
+	if _intro == 1:
+		_finish_intro()
+	_rows = [] if not _loaded else _pack(inner, ceili(_view_h() / ROW) + 1)
+	for row: Dictionary in _rows:
+		row["bare"] = _intro < 2             # the way in: first the stones without the nicks
+	var img := Image.create(TEXEL_COLS, maxi(1, _rows.size()), false, Image.FORMAT_RF)
 	img.fill(Color(inner + 1.0, 0, 0))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
@@ -641,10 +700,11 @@ func _start_row(r: int) -> void:
 		b["part"] = Rect2(Vector2(b["x"] + b["w"] * 0.5, MASK_H * 0.5) - sz * 0.5, sz)
 		var cut := _cut(mask, b["part"], px, px, (m["at"] - Vector2(0, r * ROW - JOINT)) * px, m["angle"], b["seed"])
 		cut.material.set_shader_parameter("bright", 0.95 if nick else 0.7)
+		cut.visible = not row["bare"]
 		if not nick:
 			cut.modulate.a = 0.6
 		content.add_child(cut)
-	row.merge({"holder": holder, "view": view, "mask": mask, "state": 1, "px": px, "at": Engine.get_frames_drawn()}, true)
+	row.merge({"content": content, "holder": holder, "view": view, "mask": mask, "state": 1, "px": px, "at": Engine.get_frames_drawn()}, true)
 
 
 func _draw_row_mask(pen: Control, row: Dictionary, px: float) -> void:
@@ -670,8 +730,9 @@ func _advance(b: Dictionary) -> bool:
 		b["view"].render_target_update_mode = SubViewport.UPDATE_ONCE
 		return false
 	# Only the picture is needed from now on.
-	for c in b["view"].get_children():
-		c.queue_free()
+	if not b.get("bare", false):
+		for c in b["view"].get_children():
+			c.queue_free()
 	return true
 
 
@@ -686,6 +747,8 @@ func _bake() -> void:
 		for c in _frame.get_children():
 			if c != f["holder"]:
 				c.queue_free()
+	if _rows.is_empty():
+		return
 	var first := floori(scroll / ROW)
 	var last := floori((scroll + _view_h()) / ROW)
 	var started := 0
@@ -727,14 +790,17 @@ func _bake() -> void:
 				if b["mark"] >= 0:
 					marks[b["mark"]]["node"] = null
 	# While nothing else goes on: the SubViewports the scrolling will need, one a frame.
-	if ready and started == 0 and drawn == 0 and _max_scroll() > 0.0 and _strip.modulate.a == 1.0:
+	if ready and started == 0 and drawn == 0 and _max_scroll() > 0.0 and _strip.modulate.a == 1.0 and _intro == 2:
 		var pairs := mini(_rows.size(), last - first + 2 + 2 * KEEP)
 		if _views.get_child_count() < pairs * 2:
 			var n := _views.get_child_count() % 2
 			var spare := _view(Vector2(size.x / u - 2.0 * PILLAR, [ROW + 2.0 * JOINT, MASK_H][n]) * _px())
 			spare.set_meta("used", false)
 			_views.add_child(spare)
-	if ready and _strip.modulate.a == 0.0:
+	if ready and _intro == 0:
+		if _frame_bake["state"] == 3:
+			_start_intro()
+	elif ready and _strip.modulate.a == 0.0:
 		_strip.modulate.a = 0.004
 		var tw := _strip.create_tween()
 		tw.tween_property(_strip, "modulate:a", 1.0, 0.35)
@@ -776,6 +842,8 @@ func _finish_row(r: int) -> void:
 			# The gold over the nick, seen only while it is lit.
 			var m: Dictionary = marks[b["mark"]]
 			var glow := _cut(row["mask"], b["part"], row["px"], u, (m["at"] - Vector2(part.position.x, r * ROW - JOINT)) * u, m["angle"], b["seed"])
+			if row["bare"]:
+				glow.material.shader = GLOW
 			glow.material.set_shader_parameter("over", true)
 			glow.material.set_shader_parameter("lit", m["lit"])
 			glow.visible = m["lit"] > 0.0
@@ -856,6 +924,8 @@ func _aim_dust() -> void:
 func _move_stones(delta: float, moved: float) -> void:
 	_speed = lerpf(_speed, moved / maxf(delta, 0.001), 1.0 - exp(-delta * 14.0))
 	var want := clampf((absf(_speed) - 25.0) / 700.0, 0.0, 1.0)
+	if _intro == 1 and _t < LAND:
+		return
 	_shake = maxf(want, move_toward(_shake, 0.0, delta * 3.0))
 	var on := want > 0.06
 	for p: CPUParticles2D in _dust:
@@ -936,7 +1006,44 @@ func mark_at(at: Vector2) -> int:
 	return -1
 
 
+## A nick: its board drops (the one that hangs goes up first). Anything else: the board goes up.
+func _click(at: Vector2) -> void:
+	var k := -1 if hang.rect().has_point(at) else mark_at(at)
+	_open(k if k != opened else -1)
+
+
+func _open(k: int) -> void:
+	_next = k
+	if not hang.up():
+		opened = -1
+		if hang.open():
+			hang.raise()
+	elif k >= 0:
+		_board_gone()
+
+
+func _board_gone() -> void:
+	if _next < 0 or _out >= 0.0:
+		return
+	opened = _next
+	_next = -1
+	var m: Dictionary = marks[opened]
+	var it: Dictionary = items[m["i"]]
+	var merit: String = it["merit_en"] if lang == "en" and it["merit_en"] != "" else it["merit"]
+	var mid: Vector2 = m["at"] * u + _strip.position + _clip.position
+	var half: float = (m["size"].y * 0.5 + absf(sin(m["angle"])) * m["size"].x * 0.5) * u
+	hang.drop(it["nick"], TEXT[lang]["merit"] % merit, TEXT[lang]["example"] if it["example"] else "", mid, half, m["size"].x * 0.5 * u, FitCenter.safe_rect(self, 34.0))
+
+
 func _gui_input(event: InputEvent) -> void:
+	if _out >= 0.0:
+		return
+	if _intro != 2:
+		if event is InputEventMouseButton and event.pressed:
+			_finish_intro()
+		elif event is InputEventMouseMotion:
+			_mouse = event.position
+		return
 	if event is InputEventMouseButton:
 		if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and event.pressed:
 			var step: float = ROW * 0.8 * (event.factor if event.factor > 0.0 else 1.0)
@@ -950,8 +1057,7 @@ func _gui_input(event: InputEvent) -> void:
 			elif _press_at != Vector2.INF:
 				_press_at = Vector2.INF
 				if not _dragged:
-					var k := mark_at(event.position)
-					pinned = k if k != pinned else -1
+					_click(event.position)
 			accept_event()
 	elif event is InputEventMouseMotion:
 		_mouse = event.position
@@ -968,7 +1074,11 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _go(to: float) -> void:
-	target = clampf(to, 0.0, _max_scroll())
+	to = clampf(to, 0.0, _max_scroll())
+	# The board hangs by its nick: when the wall moves, it goes.
+	if absf(to - target) > 1.0 and (opened >= 0 or _next >= 0):
+		_open(-1)
+	target = to
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -977,7 +1087,15 @@ func _unhandled_input(event: InputEvent) -> void:
 	match (event as InputEventKey).keycode:
 		KEY_ESCAPE:
 			if not event.echo:
-				close()
+				if opened >= 0 and _out < 0.0:
+					_open(-1)
+				else:
+					close()
+		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
+			if _intro == 1:
+				_finish_intro()
+			elif _intro == 2 and _out < 0.0 and not event.echo and active >= 0:
+				_open(active if active != opened else -1)
 		KEY_LEFT, KEY_A:
 			_step(-1)
 		KEY_RIGHT, KEY_D:
@@ -1001,6 +1119,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## The keys: the next nick (or the one before), scrolled into view.
 func _step(dir: int) -> void:
+	if _intro != 2 or _out >= 0.0:
+		return
 	var able: Array = []
 	for k in marks.size():
 		if items[marks[k]["i"]]["merit"] != "":
@@ -1016,81 +1136,186 @@ func _step(dir: int) -> void:
 	_go(clampf(target, y + ROW - _view_h(), y - ROW))
 
 
-
 func _process(delta: float) -> void:
-	if _strip == null:
+	if _strip == null or _out >= 100.0:
 		return
 	var was := scroll
 	if absf(scroll - target) > 0.05:
 		scroll = lerpf(scroll, target, 1.0 - exp(-delta * (30.0 if _dragged and _press_at != Vector2.INF else 12.0)))
 		_scrolled()
 	_bake()
+	if _intro == 1:
+		_run_intro(minf(delta, 0.05))
+	_cut_nicks()
 	_move_stones(delta, scroll - was)
+	if _out >= 0.0:
+		_out += delta
+		_set_power(minf(_power, 1.0 - _out / OUT_TIME))
+		if _out >= OUT_TIME:
+			_leave()
+			return
 	var want := pinned
-	if want < 0 and TouchInput.hovers() and _mouse != Vector2.INF and not (_dragged and _press_at != Vector2.INF):
+	if _intro != 2 or _out >= 0.0:
+		want = -1
+	elif want < 0 and TouchInput.hovers() and _mouse != Vector2.INF and not (_dragged and _press_at != Vector2.INF) \
+			and not hang.rect().has_point(_mouse):
 		want = mark_at(_mouse)
-	if want >= 0:
-		# Scrolled away: the plate goes with it.
-		var y: float = marks[want]["at"].y - scroll
-		if absf(scroll - target) < 1.0 and (y < 0.0 or y > _view_h()):
-			want = -1
-			pinned = -1
 	if want != active:
 		active = want
 		if active >= 0:
-			_show_plate(items[marks[active]["i"]])
-		else:
-			_plate.visible = false
+			UI.sfx("click")
 	for k in marks.size():
 		var m: Dictionary = marks[k]
-	for k in marks.size():
-		var m: Dictionary = marks[k]
-		var to := 1.0 if k == active else 0.0
+		var to := 1.0 if k == active or k == opened or k == _next else 0.0
+		if _burning:
+			to = 1.0 if _t > NICKS + m["at"].x * u / size.x * 0.4 else 0.0
 		if m["lit"] != to:
-			m["lit"] = move_toward(m["lit"], to, delta * 6.0)
+			m["lit"] = move_toward(m["lit"], to, delta * (4.5 if _burning else 6.0))
 			if m["node"] != null:
 				m["node"].visible = m["lit"] > 0.0
 				m["mat"].set_shader_parameter("lit", m["lit"])
-	if active >= 0:
-		_place_plate(marks[active])
+		elif to == 0.0 and _intro == 2 and m["node"] != null and m["mat"].shader == GLOW and not _rows[int(m["at"].y / ROW)]["bare"]:
+			m["mat"].shader = SCRATCH          # from now on it is lit one at a time, in full detail
 
 
-func _show_plate(it: Dictionary) -> void:
-	UI.sfx("click")
-	var merit: String = it["merit_en"] if lang == "en" and it["merit_en"] != "" else it["merit"]
-	_plate_nick.text = it["nick"]
-	_plate_note.text = TEXT[lang]["example"]
-	_plate_note.visible = it["example"]
-	var fs := _plate_text.get_theme_font_size("font_size")
-	_plate_text.text = _wrap(TEXT[lang]["merit"] % merit, _plate_text.get_theme_font("font"), fs, minf(17.0 * fs, size.x * 0.6))
-	_plate.visible = true
-	_plate.modulate.a = 0.0
-	_plate.create_tween().tween_property(_plate, "modulate:a", 1.0, 0.12)
+# ================================================================ the way in and out
+
+func _set_power(p: float) -> void:
+	_power = clampf(p, 0.0, 1.0)
+	for m: ShaderMaterial in [_row_light, _frame_light]:
+		m.set_shader_parameter("power", _power)
+	for t: Dictionary in _torches:
+		# The flame grows a little ahead of its light and flares as it catches.
+		t["flame"].material.set_shader_parameter("ignite", minf(1.0, _power * 1.25) + 0.12 * sin(clampf(_power, 0.0, 1.0) * PI) * (1.0 if _out < 0.0 else 0.0))
+		t["pic"].modulate = Color.WHITE * Color(_power, _power, _power, 1.0)
+		t["sparks"].emitting = _power > 0.6
 
 
-## The text in lines no wider than `most`. Not the label's own wrapping: that one learns its width a few
-## frames late, and the plate jumped to a column as high as the screen.
-static func _wrap(text: String, font: Font, fs: int, most: float) -> String:
-	var out := ""
-	var line := ""
-	for word in text.split(" ", false):
-		var longer := word if line == "" else line + " " + word
-		if line != "" and font.get_string_size(longer, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > most:
-			out += line + "\n"
-			line = word
+func _start_intro() -> void:
+	_intro = 1
+	_t = 0.0
+	_boomed = false
+	_burning = true
+	_strip.modulate.a = 1.0
+	_place_falling()
+
+
+## Every stone falls by itself, the lower rows a little ahead.
+func _place_falling() -> void:
+	var first := floori(scroll / ROW)
+	var last := floori((scroll + _view_h()) / ROW)
+	for r in range(maxi(0, first), mini(_rows.size(), last + 1)):
+		for b: Dictionary in _rows[r]["blocks"]:
+			if b.has("node"):
+				var late: float = 0.03 + 0.23 * float(last - r) / maxf(last - first, 1.0) + 0.05 * (b["lag"] + 1.0)
+				var p := clampf((_t - late) / FALL_TIME, 0.0, 1.0)
+				b["node"].position = b["home"] - Vector2(0, (1.0 - p * p) * (_view_h() + ROW) * u)
+
+
+func _run_intro(delta: float) -> void:
+	_t += delta
+	_set_power(smoothstep(0.0, 1.0, _t / 0.95))
+	if _t < LAND:
+		_place_falling()
+	if not _boomed and _t >= LAND - BOOM_LEAD:
+		_boomed = true
+		_boom.play()
+	if _t >= LAND and _shaking < 0.0:
+		_shaking = 0.0
+		_shake = 1.0
+		_still = false
+		_place_falling()
+		# The dust: a haze over all of the wall and clouds out of its joints.
+		_haze.visible = true
+		var c := Rect2(_clip.position, _clip.size)
+		var few := Phone.active
+		_puff(c.get_center(), c.size * 0.5, 16 if few else 26, 3.4)
+		_puff(Vector2(c.get_center().x, c.end.y), Vector2(c.size.x * 0.5, 20.0 * u), 12 if few else 20, 3.0)
+	if _shaking >= 0.0:
+		_shaking += delta
+		var fade := maxf(0.0, 1.0 - _shaking / 0.5)
+		position = Vector2(sin(_shaking * 71.0) * 5.0, sin(_shaking * 93.0 + 1.0) * 11.0) * fade * fade * u
+		_haze.color = Color(0.52, 0.42, 0.34, 0.8 * pow(maxf(0.0, 1.0 - _shaking / 1.15), 1.6))
+	if _t >= NICKS_FULL:
+		_finish_intro()
+
+
+## The end of the way in, on its own or because the player would not wait.
+func _finish_intro() -> void:
+	if _intro != 1:
+		return
+	_intro = 2
+	_boomed = true
+	_haze.visible = false
+	position = Vector2.ZERO
+	_set_power(1.0)
+	for row: Dictionary in _rows:
+		for b: Dictionary in row["blocks"]:
+			if b.has("node"):
+				b["node"].position = b["home"]
+	_still = false
+	_burning = true
+	_show_under(false)
+
+
+## After the way in: the nicks are drawn into the stones' pictures, a row a frame, while the gold covers them.
+func _cut_nicks() -> void:
+	if _intro != 2 or not _burning:
+		return
+	var now := Engine.get_frames_drawn()
+	var left := false
+	var one := false
+	for row: Dictionary in _rows:
+		if not row["bare"]:
+			continue
+		if row["state"] == 0:
+			row["bare"] = false
+		elif row["state"] < 3:
+			left = true
+		elif not row.has("cut_at"):
+			left = true
+			if not one:
+				one = true
+				for c: CanvasItem in row["content"].get_children():
+					c.visible = true
+				row["view"].render_target_update_mode = SubViewport.UPDATE_ONCE
+				row["cut_at"] = now
+		elif now < row["cut_at"] + 2:
+			left = true
 		else:
-			line = longer
-	return out + line
+			row["bare"] = false
+			for c in row["view"].get_children():
+				c.queue_free()
+	_burning = left
 
 
-## Over the nick, or under it when there is no room; never off the screen.
-func _place_plate(m: Dictionary) -> void:
-	_plate.size = _plate.get_combined_minimum_size()
-	var room := FitCenter.safe_rect(self, 16.0)
-	var mid: Vector2 = m["at"] * u + _strip.position + _clip.position
-	var half: float = (m["size"].y * 0.5 + absf(sin(m["angle"])) * m["size"].x * 0.5 + 12.0) * u
-	var y := mid.y - half - _plate.size.y
-	if y < room.position.y:
-		y = mid.y + half
-	_plate.position = Vector2(clampf(mid.x - _plate.size.x * 0.5, room.position.x, maxf(room.position.x, room.end.x - _plate.size.x)),
-		clampf(y, room.position.y, maxf(room.position.y, room.end.y - _plate.size.y))).round()
+## A burst of dust, drawn over everything; big: the size of its clouds.
+func _puff(at: Vector2, half: Vector2, amount: int, big: float) -> void:
+	var p := CPUParticles2D.new()
+	p.position = at
+	p.one_shot = true
+	p.explosiveness = 0.95
+	p.amount = amount
+	p.lifetime = 1.0 if big < 2.0 else 1.6
+	p.lifetime_randomness = 0.4
+	p.texture = _dust[0].texture
+	p.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	p.emission_rect_extents = half
+	p.direction = Vector2(0, -1)
+	p.spread = 85.0
+	p.gravity = Vector2(0, -14.0 * u)
+	p.initial_velocity_min = 20.0 * u * big
+	p.initial_velocity_max = 75.0 * u * big
+	p.damping_min = 40.0 * u
+	p.damping_max = 90.0 * u
+	p.scale_amount_min = 1.5 * u * big
+	p.scale_amount_max = 3.2 * u * big
+	p.scale_amount_curve = _dust[0].scale_amount_curve
+	var ramp := Gradient.new()
+	ramp.colors = PackedColorArray([Color(0.72, 0.58, 0.46, 0.0), Color(0.72, 0.58, 0.46, 0.55), Color(0.5, 0.42, 0.37, 0.0)])
+	ramp.offsets = PackedFloat32Array([0.0, 0.08, 1.0])
+	p.color_ramp = ramp
+	add_child(p)
+	move_child(p, _haze.get_index() + 1)
+	p.emitting = true
+	p.finished.connect(p.queue_free)

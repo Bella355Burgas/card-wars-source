@@ -22,7 +22,7 @@ func _initialize() -> void:
 	main = load("res://scenes/main.tscn").instantiate()
 	main.phone_layout = kind == "phone"
 	root.add_child(main)
-	create_timer(50.0).timeout.connect(func(): print("FAIL the test hung"); quit(1))
+	create_timer(56.0).timeout.connect(func(): print("FAIL the test hung"); quit(1))
 	_run(args.has("live"))
 
 
@@ -83,7 +83,36 @@ func _open(items: Array = []) -> void:
 		await _wait(0.1)
 	if not items.is_empty():
 		wall.set_items(items)
-	await _wait(0.8)
+	await _ready_wall()
+	await _wait(0.7)
+
+
+## The way in is over: the test does not wait for it to play.
+func _ready_wall() -> void:
+	while wall._intro == 0:
+		await process_frame
+	wall._finish_intro()
+	while wall._burning:
+		await process_frame
+
+
+var covered := 0
+var up_by_board := true
+
+
+## Clicks a nick and waits till its board hangs.
+func _click(k: int) -> void:
+	if wall.hang.rect().has_point(_pos(k)):
+		# The board of the last nick covers this one: a click on it has it pulled up.
+		covered += 1
+		await _point(_pos(k), true)
+		while not wall.hang.up():
+			await process_frame
+		up_by_board = up_by_board and wall.opened == -1
+	await _point(_pos(k), true)
+	var t0 := Time.get_ticks_msec()
+	while not (wall.opened == k and wall.hang.state == 3) and Time.get_ticks_msec() - t0 < 3000:
+		await process_frame
 
 
 func _run(live: bool) -> void:
@@ -91,6 +120,7 @@ func _run(live: bool) -> void:
 	await _shot("1_menu")
 	await _open()
 	if live:
+		await _wait(1.0)
 		await _shot("live")
 		print("nicks: ", wall.items.size())
 		quit()
@@ -101,17 +131,22 @@ func _run(live: bool) -> void:
 	var inside := true
 	var shown := true
 	var seen := 0
+	var lit := true
+	Engine.time_scale = 2.5
 	var ends := {"left": -1, "right": -1, "low": -1}
 	for k in wall.marks.size():
 		if wall.marks[k]["i"] < 0 or not wall._clip.get_rect().grow(-20).has_point(_pos(k)):
 			continue
-		await _point(_pos(k), kind == "phone")
-		await _wait(0.12)
+		if kind == "pc":
+			await _point(_pos(k))
+			await _wait(0.05)
+			lit = lit and wall.active == k and wall.opened != k
+		await _click(k)
 		seen += 1
-		shown = shown and wall.active == k and wall._plate.visible
-		var held: bool = screen.encloses(wall._plate.get_rect())
+		shown = shown and wall.opened == k and wall.hang.state == 3
+		var held: bool = screen.encloses(wall.hang.rect()) and not wall.hang.rect().has_point(_pos(k))
 		if not held:
-			print("  out: ", wall.items[wall.marks[k]["i"]]["nick"], " ", wall._plate.get_rect(), " of ", screen, " fps ", Engine.get_frames_per_second())
+			print("  out: ", wall.items[wall.marks[k]["i"]]["nick"], " ", wall.hang.rect(), " of ", screen, " fps ", Engine.get_frames_per_second())
 		inside = inside and held
 		if ends["left"] < 0 or _pos(k).x < _pos(ends["left"]).x:
 			ends["left"] = k
@@ -120,15 +155,17 @@ func _run(live: bool) -> void:
 		if ends["low"] < 0 or _pos(k).y > _pos(ends["low"]).y:
 			ends["low"] = k
 	_ok("nicks on the first screen: %d" % seen, seen >= 5)
+	Engine.time_scale = 1.0
+	_ok("the mouse only lights a nick", lit)
+	_ok("a click on the board pulls it up (%d times)" % covered, up_by_board)
 	_ok("every nick shows its plate", shown)
 	_ok("the plates stay on the screen", inside)
 	for e: String in ends:
-		if kind == "phone":
-			await _point(Vector2(wall._clip.position.x + 4, wall._clip.position.y + 4), true)
-			await _wait(0.1)
-			_ok("a tap past the nicks closes the plate", wall.active == -1)
-		await _point(_pos(ends[e]), kind == "phone")
-		await _wait(0.5)
+		await _point(Vector2(wall._clip.position.x + 4, wall._clip.position.y + 4), true)
+		await _wait(0.7)
+		_ok("a click past the nicks pulls the board up", wall.opened == -1 and wall.hang.up())
+		await _click(ends[e])
+		await _wait(0.7)
 		await _shot("3_plate_" + e)
 	# No two nicks touch.
 	var apart := true
@@ -140,7 +177,12 @@ func _run(live: bool) -> void:
 				apart = false
 	_ok("the nicks do not overlap", apart)
 	await _key(KEY_ESCAPE)
-	await _wait(0.5)
+	await _wait(0.7)
+	_ok("Esc pulls the board up first", wall.hang.up() and wall._out < 0.0)
+	_ok("the menu is not drawn under the wall", not main.menu_layer.visible)
+	await _key(KEY_ESCAPE)
+	await _wait(1.0)
+	_ok("the menu is back", main.menu_layer.visible and main.backdrop.get_parent().visible)
 	_ok("Esc closes the wall", main.overlay.find_children("*", "Control", true, false).filter(func(x): return x.get_script() == load("res://scripts/ui/legends_wall.gd")).is_empty())
 	# Many names: the wall scrolls.
 	var many: Array = []
@@ -157,7 +199,7 @@ func _run(live: bool) -> void:
 	await _shot("4_scrolled_to_end")
 	_ok("the last name is on the screen", wall._clip.get_rect().has_point(_pos(wall.marks.size() - 1)) or wall.scroll >= wall._max_scroll() - 1.0)
 	await _key(KEY_ESCAPE)
-	await _wait(0.5)
+	await _wait(1.0)
 	await _server_and_english()
 	print("LEGENDS fails=%d" % fails)
 	quit(1 if fails else 0)
@@ -179,14 +221,16 @@ func _server_and_english() -> void:
 	_ok("nicks of the server, each once", wall.items.map(func(x): return x["nick"]) == ["Bella355Burgas", "Top_1", "Онлайн_2"])
 	main.account.token = ""
 	await _key(KEY_ESCAPE)
-	await _wait(0.4)
+	await _wait(1.0)
 	wall = load("res://scripts/ui/legends_wall.gd").new()
 	wall.lang = "en"
 	main.overlay.add_child(wall)
-	await _wait(0.8)
+	await _ready_wall()
 	wall._step(1)
-	await _wait(0.5)
-	_ok("English plate", wall._plate_text.text.begins_with("Merit: "))
+	await _wait(0.1)
+	await _key(KEY_ENTER)
+	await _wait(1.6)
+	_ok("English plate", wall.hang.text_l.text.begins_with("Merit: "))
 	await _shot("5_english")
 	# The list of the developer.
 	var L = load("res://scripts/ui/legends_wall.gd")

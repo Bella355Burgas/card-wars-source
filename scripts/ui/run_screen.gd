@@ -1626,7 +1626,7 @@ func items_page(on_close: Callable) -> Control:
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t)
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(1700, 860)
+	scroll.custom_minimum_size = Vector2(1700, 780 if Phone.active else 860)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	v.add_child(scroll)
 	var content := VBoxContainer.new()
@@ -1691,7 +1691,7 @@ func _open_deck(mode: String) -> void:
 	var title: String = {"remove": "Какую карту выкинуть?", "upgrade": "Какую карту улучшить?"}.get(mode, "Колода · %d" % run.deck_size())
 	var v := _popup_page(title)
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(1700, 860)
+	scroll.custom_minimum_size = Vector2(1700, 780 if Phone.active else 860)     # a phone's button is higher
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	v.add_child(scroll)
 	var grid := GridContainer.new()

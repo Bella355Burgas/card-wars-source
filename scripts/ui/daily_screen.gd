@@ -6,6 +6,8 @@ extends Control
 ## the table too, with a button to log in (only an account has a place in it).
 
 const UI = preload("res://scripts/ui/ui_kit.gd")
+const Phone = preload("res://scripts/ui/phone.gd")
+const FitCenter = preload("res://scripts/ui/fit_center.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 const CardDB = preload("res://scripts/core/card_db.gd")
 const DailyBoard = preload("res://scripts/net/daily_board.gd")
@@ -30,6 +32,8 @@ var before_load: Callable = Callable()       # a coroutine, runs before the tabl
 var _list: VBoxContainer
 var _status: Label
 var _busy := false
+var _wide := 1200.0                              # the width of the table
+var _cols := [60.0, 64.0, 480.0, 120.0, 300.0]   # its columns: place, avatar, nick, wagons, hero
 
 
 func setup(p_url: String, p_date: String, p_account: Account, p_before := Callable()) -> void:
@@ -40,46 +44,64 @@ func setup(p_url: String, p_date: String, p_account: Account, p_before := Callab
 
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(1200, 1000)
+	if Phone.active:
+		# A phone: as wide as the screen, the list as high as the header and the notes leave.
+		var room := FitCenter.safe_rect(self).size
+		_wide = minf(1200.0, room.x)
+		_cols = [40.0, 46.0, maxf(200.0, _wide - 40.0 - 46.0 - 96.0 - 170.0 - 4.0 * 12.0 - 56.0), 96.0, 170.0]
+		custom_minimum_size = Vector2(_wide, room.y)
+	else:
+		custom_minimum_size = Vector2(1200, 1000)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 12)
+	v.add_theme_constant_override("separation", 6 if Phone.active else 12)
 	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(v)
-	var title := WoodUI.label("Поезд дня · %s" % date_text(date), 56, GOLD, 12)
+	var title := WoodUI.label("Поезд дня · %s" % date_text(date), 30 if Phone.active else 56, GOLD, 12)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(title)
+	var top := HBoxContainer.new()           # a phone: the buttons at the sides of the title
+	top.add_theme_constant_override("separation", 10)
+	if Phone.active:
+		v.add_child(top)
+	else:
+		v.add_child(title)
 	var hero: String = CardDB.hero(TrainRun.daily_deck(date))["name"]
-	var sub := WoodUI.label("Герой дня: %s" % hero, 30, UI.CREAM, 7)
+	var sub := WoodUI.label("Герой дня: %s" % hero, 20 if Phone.active else 30, UI.CREAM, 7)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(sub)
-	_status = WoodUI.label("Загрузка", 30, UI.CREAM, 7)
+	_status = WoodUI.label("Загрузка", 20 if Phone.active else 30, UI.CREAM, 7)
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	WoodUI.fit_text(_status)
 	v.add_child(_status)
 	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 20)
-	head.custom_minimum_size = Vector2(1180, 0)
-	for col in [["", 60, HORIZONTAL_ALIGNMENT_LEFT], ["", 64, HORIZONTAL_ALIGNMENT_LEFT], ["Ник", 480, HORIZONTAL_ALIGNMENT_LEFT],
-			["Вагонов", 120, HORIZONTAL_ALIGNMENT_RIGHT], ["Герой", 300, HORIZONTAL_ALIGNMENT_RIGHT]]:
-		var l := WoodUI.label(col[0], 24, Color(1, 1, 1, 0.55), 5)
-		l.custom_minimum_size = Vector2(col[1], 0)
+	head.add_theme_constant_override("separation", 12 if Phone.active else 20)
+	head.custom_minimum_size = Vector2(_wide - 20.0, 0)
+	for col in [["", 0, HORIZONTAL_ALIGNMENT_LEFT], ["", 1, HORIZONTAL_ALIGNMENT_LEFT], ["Ник", 2, HORIZONTAL_ALIGNMENT_LEFT],
+			["Вагонов", 3, HORIZONTAL_ALIGNMENT_RIGHT], ["Герой", 4, HORIZONTAL_ALIGNMENT_RIGHT]]:
+		var l := WoodUI.label(col[0], 18 if Phone.active else 24, Color(1, 1, 1, 0.55), 5)
+		l.custom_minimum_size = Vector2(_cols[col[1]], 0)
 		l.horizontal_alignment = col[2]
+		WoodUI.fit_text(l)
 		head.add_child(l)
 	var pad := MarginContainer.new()
 	pad.add_theme_constant_override("margin_left", 18)
 	pad.add_child(head)
 	v.add_child(pad)
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(1200, 640)
+	if Phone.active:
+		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	else:
+		scroll.custom_minimum_size = Vector2(1200, 640)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	v.add_child(scroll)
 	_list = VBoxContainer.new()
 	_list.add_theme_constant_override("separation", 6)
-	_list.custom_minimum_size = Vector2(1180, 0)
+	_list.custom_minimum_size = Vector2(_wide - 20.0, 0)
 	scroll.add_child(_list)
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
 	buttons.add_theme_constant_override("separation", 20)
-	v.add_child(buttons)
+	if not Phone.active:
+		v.add_child(buttons)
 	var again := WoodUI.button("Обновить", UI.GREEN, 28, Vector2(240, 62))
 	again.pressed.connect(load_table)
 	buttons.add_child(again)
@@ -90,6 +112,18 @@ func _ready() -> void:
 	var close := WoodUI.button("Закрыть", UI.PURPLE, 28, Vector2(240, 62))
 	close.pressed.connect(func(): closed.emit())
 	buttons.add_child(close)
+	if Phone.active:
+		for b: Button in buttons.find_children("*", "Button", false, false):
+			b.custom_minimum_size.x = 140.0
+			WoodUI.fit_text(b)
+		buttons.remove_child(close)
+		top.add_child(close)
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		WoodUI.fit_text(title)
+		top.add_child(title)
+		buttons.add_theme_constant_override("separation", 10)
+		top.add_child(buttons)
 	load_table()
 
 
@@ -160,41 +194,43 @@ func _row(place: int, row: Dictionary, mine: bool) -> Control:
 	sb.content_margin_bottom = 4
 	panel.add_theme_stylebox_override("panel", sb)
 	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 20)
+	h.add_theme_constant_override("separation", 12 if Phone.active else 20)
 	panel.add_child(h)
+	var big := 24 if Phone.active else 32
 	var color := GOLD if place <= 3 or mine else Color.WHITE
-	var no := WoodUI.label(str(place), 32, color, 7)
-	no.custom_minimum_size = Vector2(60, 0)
+	var no := WoodUI.label(str(place), big, color, 7)
+	no.custom_minimum_size = Vector2(_cols[0], 0)
+	WoodUI.fit_text(no)
 	h.add_child(no)
 	var nick := String(row["nick"])
-	var face := AvatarView.make(nick, Avatar.cached(nick, String(row.get("av", ""))), 52, color)
+	var face := AvatarView.make(nick, Avatar.cached(nick, String(row.get("av", ""))), 40 if Phone.active else 52, color)
 	face.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	h.add_child(face)
-	var name_l := WoodUI.label(nick, 32, color, 7)
+	var name_l := WoodUI.label(nick, big, color, 7)
+	WoodUI.fit_text(name_l)
 	NickStyle.apply(name_l, bool(row.get("rb", false)), String(row.get("col", "")))
-	var tag := NickStyle.tag(String(row.get("tag", "")), 20)
+	var tag := NickStyle.tag(String(row.get("tag", "")), 15 if Phone.active else 20)
 	if tag == null:
-		name_l.custom_minimum_size = Vector2(480, 0)
-		name_l.clip_text = true
+		name_l.custom_minimum_size = Vector2(_cols[2], 0)
 		h.add_child(name_l)
 	else:
 		var who := HBoxContainer.new()
 		who.add_theme_constant_override("separation", 14)
-		who.custom_minimum_size = Vector2(480, 0)
-		name_l.clip_text = true
+		who.custom_minimum_size = Vector2(_cols[2], 0)
 		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		who.add_child(name_l)
 		tag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		who.add_child(tag)
 		h.add_child(who)
-	var wagons := WoodUI.label("%d" % int(row["score"]), 32, color, 7)
-	wagons.custom_minimum_size = Vector2(120, 0)
+	var wagons := WoodUI.label("%d" % int(row["score"]), big, color, 7)
+	wagons.custom_minimum_size = Vector2(_cols[3], 0)
 	wagons.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	h.add_child(wagons)
 	var hero_id := String(row["hero"])
 	var hero_name := String(CardDB.hero(hero_id)["name"]) if CardDB.has_hero(hero_id) else hero_id
-	var hero_l := WoodUI.label(hero_name, 26, UI.CREAM, 6)
-	hero_l.custom_minimum_size = Vector2(300, 0)
+	var hero_l := WoodUI.label(hero_name, 20 if Phone.active else 26, UI.CREAM, 6)
+	hero_l.custom_minimum_size = Vector2(_cols[4], 0)
+	WoodUI.fit_text(hero_l)
 	hero_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	h.add_child(hero_l)
 	return panel

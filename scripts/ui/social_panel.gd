@@ -78,6 +78,7 @@ func _ready() -> void:
 	_toasts.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_toasts)
 	_build_panel()
+	move_child(_toasts, -1)          # on a phone they lie over the open panel
 	social.changed.connect(_on_changed)
 	social.unread_changed.connect(_refresh_pill)
 	social.message.connect(_on_message)
@@ -124,6 +125,8 @@ func _place() -> void:
 	_panel.size = Vector2(w, size.y)
 	_panel.position = Vector2(size.x - w if _shown else size.x + 12.0, 0.0)
 	var right := (size.x - w - 12.0) if _shown else room.end.x
+	if right - room.position.x < 420.0:
+		right = room.end.x       # a phone: no room beside the open panel, the notes lie over its top
 	# Beside the open panel only the room left of it: the note stays inside the safe part (a phone's cutout).
 	_toasts.custom_minimum_size = Vector2(maxf(0.0, minf(520.0 * k, right - room.position.x)), 0)
 	_toasts.size = Vector2(_toasts.custom_minimum_size.x, 0)
@@ -156,7 +159,7 @@ func _badge() -> Control:
 	b.anchor_right = 1.0
 	b.offset_left = -18.0
 	b.offset_right = -18.0
-	b.offset_top = -14.0
+	b.offset_top = -8.0      # inside the screen
 	b.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	return b
 
@@ -863,7 +866,8 @@ func _append_deck(deck: Dictionary) -> void:
 	var title := WoodUI.label(String(deck["name"]), 22, GOLD, 4)
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(title)
-	var facts := "%d карт" % DeckShare.total(cards)
+	var n: int = DeckShare.total(cards)
+	var facts := "%d %s" % [n, _plural(n, "карта", "карты", "карт")]
 	if deck.has("hero"):
 		facts = String(CardDB.hero_card(deck["hero"]).get("name", "")) + " · " + facts
 	var lands := []
@@ -1061,8 +1065,10 @@ func toast(text: String, buttons: Array, sec: float, key := "") -> Control:
 				press.call()))
 	_toasts.add_child(panel)
 	_place()
-	while _toasts.get_child_count() > 4:
-		_toasts.get_child(0).queue_free()
+	# A phone is low: two notes at most, the menu under them stays in reach.
+	var old := _toasts.get_children().filter(func(t): return not t.is_queued_for_deletion())
+	for i in maxi(0, old.size() - (2 if Phone.active else 4)):
+		old[i].queue_free()
 	panel.modulate.a = 0.0
 	panel.create_tween().tween_property(panel, "modulate:a", 1.0, 0.2)
 	get_tree().create_timer(sec).timeout.connect(func():

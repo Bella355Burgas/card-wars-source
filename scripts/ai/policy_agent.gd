@@ -20,6 +20,7 @@ const CardDB = preload("res://scripts/core/card_db.gd")
 
 const MODEL_PATH := "res://data/ai_policy.json"
 const FORMAT := 1
+const PACKED := "CWNN"                 # the first bytes of a file made by tools/pack_ai.gd
 const VALUE_HIDDEN := 128
 
 # Must match rl_training/cw_data.py.
@@ -551,7 +552,7 @@ static func _read(path: String) -> void:
 static func _parse(path: String) -> Model:
 	if not FileAccess.file_exists(path):
 		return null
-	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var data = read_file(path)
 	if not data is Dictionary or int(data.get("format", 0)) != FORMAT:
 		push_error("PolicyAgent: %s is not a model of format %d" % [path, FORMAT])
 		return null
@@ -676,6 +677,23 @@ static func _find_borrowed(m: Model) -> Dictionary:
 		if best != "":
 			rows[id] = m.index[best]
 	return rows
+
+
+## A network's file: JSON as rl_training/export_model.py writes it, or the lighter kind that
+## tools/pack_ai.gd makes of it: PACKED, the length of the JSON, the JSON without the numbers
+## (a matrix has "at" and "count"), then the numbers as 32-bit floats.
+static func read_file(path: String):
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if bytes.size() < 8 or bytes.slice(0, 4).get_string_from_ascii() != PACKED:
+		return JSON.parse_string(bytes.get_string_from_utf8())
+	var start := 8 + bytes.decode_u32(4)
+	var data = JSON.parse_string(bytes.slice(8, start).get_string_from_utf8())
+	if data is Dictionary:
+		for key: String in data:
+			if data[key] is Dictionary and data[key].has("at"):
+				var from := start + int(data[key]["at"])
+				data[key]["data"] = bytes.slice(from, from + 4 * int(data[key]["count"])).to_float32_array()
+	return data
 
 
 static func _arr(d: Dictionary) -> PackedFloat32Array:

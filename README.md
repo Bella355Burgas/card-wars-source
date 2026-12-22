@@ -41,7 +41,8 @@ godot --headless --path . -s res://tests/sim.gd -- 300 1
 - `scripts/train`: Бесконечный поезд.
 - `scripts/ui`: экраны, стол, конструктор колод, раскладка для телефонов.
 - `scripts/net`: игра по сети, аккаунты, обновления.
-- `data/cards.json`: все карты. `data/ai_policy*.json`: веса ИИ.
+- `data/cards.json`: все карты. `data/ai_policy*.json`: веса ИИ (сжаты `tools/pack_ai.gd`).
+- `tools/make_pictures.gd`: готовит картинки карт из сканов, качество задано в `tools/webp_pack.gd`.
 - `rl_training`: обучение ИИ на Python.
 - `tests`: тесты.
 

@@ -84,11 +84,15 @@ func _run() -> void:
 	g = _hall()
 	while g._intro == null:
 		await process_frame
-	await _wait(0.5)
+	if g.frames.any(func(f): return f["state"] != g.AWAY):
+		print("FAIL a picture is there before its time")
+	await _wait(1.12)
 	await _shot("gallery_2_intro_a.png")
 	await _wait(0.6)
 	await _shot("gallery_3_intro_b.png")
-	await _wait(1.6)
+	await _wait(2.2)
+	if g.frames.any(func(f): return f["state"] != g.HANGING or absf(f["y"]) > 2.0):
+		print("FAIL not all the pictures hang")
 	await _shot("gallery_4_hall.png")
 	g.step(1)
 	g.step(1)

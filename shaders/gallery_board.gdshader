@@ -92,10 +92,6 @@ void fragment() {
 	float up = (p.y - i * h) / h;
 	c = mix(c, c * 1.55 + 0.02, smoothstep(0.13, 0.09, up) * 0.8);
 	c = mix(c, c * 0.5, smoothstep(0.86, 0.92, up));
-	float ms = noise(p * 0.07 + 13.0 + seed * 40.0) * 0.6 + noise(p * 0.3) * 0.4 + 0.30 * smoothstep(size.x * 0.75, size.x, p.x) * smoothstep(size.y * 0.55, size.y, p.y);
-	vec3 moss = mix(vec3(0.22, 0.30, 0.12), vec3(0.35, 0.43, 0.17), step(0.5, noise(p * 0.35)));
-	c = mix(c, c * 0.5, smoothstep(0.70, 0.72, ms));
-	c = mix(c, moss, smoothstep(0.73, 0.75, ms));
 	lay(o, d, c, 2.2);
 
 	if (arrow != 0.0) {

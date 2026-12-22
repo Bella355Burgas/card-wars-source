@@ -55,7 +55,10 @@ const BOARD_H := 92.0
 const EDGE := 30.0                   # round a board: the ropes above, the shadow below
 const SIGN := Vector2(430, 100)      # the board with the name of the hall
 const HANG := 100.0                  # the beam the ropes are thrown over: things swing round it
-const ROPE_L := 250.0
+const ROPE_L := 290.0
+const AWAY_Y := -900.0               # a picture pulled up out of sight
+const FALL := 5200.0                 # units a second squared
+const PULL := 5600.0
 const TORCH_Y := 520.0               # the top of the torch, where the flame starts
 const TORCH_AREA := Rect2(-70, -40, 140, 230)     # what its picture holds round its top
 const MAX_LIGHTS := 8                # gallery_light.gdshader: lights[8]
@@ -63,6 +66,8 @@ const HALL_STRIPS := 12
 const INK := Color(0.05, 0.035, 0.035)
 
 var main                             # the menu, hidden while the hall covers it
+enum {AWAY, FALLING, HANGING, RISING}    # a picture on its ropes
+
 var items: Array = []                # {file, title, author}
 var u := 1.0                         # screen pixels in a stage unit
 var scroll := 0.0                    # the left edge of the screen on the wall, stage units
@@ -87,7 +92,7 @@ var _spark: ColorRect                # the fire that flies from torch to torch o
 var _spark_mat: ShaderMaterial
 var _spark_light := 0.0
 var _intro: Tween
-var _intro_on := false
+var _intro_on := true                 # from the start: the pictures wait above
 var _press_at := Vector2.INF
 var _press_scroll := 0.0
 var _dragged := false
@@ -402,7 +407,10 @@ func _add_frame(i: int) -> void:
 		Color(0.98, 0.92, 0.8), WoodUI.REGULAR)
 	node.add_child(by)
 	frames.append({"node": node, "frame": frame, "back": mat_back, "pic": pic, "border": border, "board": board,
-		"ropes": ropes, "name": name_l, "by": by, "hover": 0.0, "turn": 0.0, "turn_v": 0.0, "dressed": false})
+		"ropes": ropes, "name": name_l, "by": by, "hover": 0.0, "turn": 0.0, "turn_v": 0.0, "dressed": false,
+		"state": AWAY if _intro_on else HANGING, "y": AWAY_Y, "v": 0.0})
+	if frames.back()["state"] == HANGING:
+		frames.back()["y"] = 0.0
 	_load_picture(i)
 
 
@@ -887,6 +895,9 @@ func _swing(dt: float, push: float) -> void:
 			node.visible = false
 			f["turn"] = 0.0
 			f["turn_v"] = 0.0
+			if f["state"] == FALLING:
+				f["state"] = HANGING
+				f["y"] = 0.0
 			continue
 		node.visible = true
 		if not f["dressed"]:
@@ -894,7 +905,35 @@ func _swing(dt: float, push: float) -> void:
 		f["turn_v"] += (-42.0 * f["turn"] - 3.2 * f["turn_v"]) * dt + push * 0.000032
 		f["turn_v"] = clampf(f["turn_v"], -0.16, 0.16)
 		f["turn"] += f["turn_v"] * dt
+		_hang(f, dt)
+		node.position.y = (HANG + f["y"]) * u
 		node.rotation = f["turn"] + 0.0012 * sin(t * 0.9 + i * 1.7)
+
+
+## A picture falls on its ropes, jerks when they go tight and settles; or somebody pulls it up again.
+func _hang(f: Dictionary, dt: float) -> void:
+	match f["state"]:
+		FALLING:
+			f["v"] += FALL * dt
+			f["y"] += f["v"] * dt
+			if f["y"] >= 0.0:
+				f["state"] = HANGING
+				f["y"] = 0.0
+				f["v"] = 330.0
+				f["turn_v"] = 0.11 if randf() < 0.5 else -0.11
+				UI.sfx("place")
+		HANGING:
+			f["v"] += (-520.0 * f["y"] - 13.0 * f["v"]) * dt
+			f["y"] += f["v"] * dt
+		RISING:
+			f["v"] -= PULL * dt
+			f["y"] = maxf(f["y"] + f["v"] * dt, AWAY_Y)
+
+
+func _drop(i: int) -> void:
+	if i >= 0 and i < frames.size() and frames[i]["state"] == AWAY:
+		frames[i]["state"] = FALLING
+		frames[i]["v"] = 200.0
 
 
 ## The torches on the screen light the wall and the things on it (gallery_light.gdshader).
@@ -955,7 +994,7 @@ func _update_lights(delta: float) -> void:
 # ---------------------------------------------------------------- the way in
 
 ## The hall is dark while its pictures are painted; then the first torch lights, and the fire flies along
-## the row from torch to torch. Only the torches on the screen take part; those past it light at the end.
+## the row from torch to torch; by each one it lights a picture comes down on its ropes. Only the torches on the screen take part; those past it light at the end.
 func _play_intro() -> void:
 	_intro_on = true
 	ui.modulate.a = 0.0
@@ -980,6 +1019,7 @@ func _play_intro() -> void:
 		_intro.tween_callback(_fly_spark.bind(i - 1, i))
 		_intro.tween_interval(0.42)
 		_intro.tween_callback(_flare.bind(i))
+		_intro.tween_callback(_drop.bind(i - 1))
 		_intro.tween_interval(0.12)
 	_intro.tween_callback(_finish_intro)
 
@@ -1034,6 +1074,8 @@ func _finish_intro() -> void:
 	for tr in torches:
 		if tr["ignite"] <= 0.0:
 			tr["ignite"] = 1.0
+	for i in frames.size():
+		_drop(i)                         # those past the screen are simply there
 	# The board with the name comes down on its ropes, the rest shows.
 	var sign_pic: Control = ui.get_node("Sign")
 	var y := sign_pic.position.y
@@ -1145,7 +1187,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## The picture flies out of its frame to the middle of the screen.
 func open_picture(i: int) -> void:
-	if i < 0 or i >= frames.size():
+	if i < 0 or i >= frames.size() or frames[i]["state"] != HANGING:
 		return
 	close_picture(true)
 	_zoom_i = i
@@ -1320,7 +1362,7 @@ func close_picture(now := false) -> void:
 # ---------------------------------------------------------------- the way out
 
 ## A gust runs through the hall from left to right: each torch bends and goes out with a wisp of
-## smoke, the pictures sink into the dark, and only then the menu comes back.
+## smoke, the pictures are pulled up on their ropes, and only then the menu comes back.
 func close() -> void:
 	if _closing:
 		return
@@ -1337,7 +1379,10 @@ func close() -> void:
 	target = scroll
 	for b in ui.find_children("*", "BaseButton", true, false):
 		(b as BaseButton).disabled = true
-	create_tween().tween_property(ui, "modulate:a", 0.0, 0.25)
+	create_tween().tween_property(ui, "modulate:a", 0.0, 0.35)
+	var sign_pic: Control = ui.get_node("Sign")
+	create_tween().tween_property(sign_pic, "position:y", sign_pic.position.y - 220.0 * u, 0.4) \
+		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
 	var gust := ColorRect.new()
 	gust.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	gust.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1355,7 +1400,14 @@ func close() -> void:
 		for i in torches.size():
 			if not blown.has(i) and (i * _slot() - scroll) * u < at:
 				blown[i] = true
-				_blow(i), 0.0, 1.0, 1.2)
+				_blow(i)
+		# The pictures go up a little ahead of the dark.
+		for i in frames.size():
+			if frames[i]["state"] in [FALLING, HANGING] and (_center_of(i) - scroll - 650.0) * u < at:
+				frames[i]["state"] = RISING
+				frames[i]["v"] = 260.0
+				if frames[i]["node"].visible:
+					UI.sfx("hover"), 0.0, 1.0, 1.5)
 	tw.tween_callback(func():
 		for tr in torches:
 			tr["ignite"] = 0.0)

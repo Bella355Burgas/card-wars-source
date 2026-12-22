@@ -137,7 +137,7 @@ void fragment() {
 	vec3 col;
 	if (p.y < FLOOR) {
 		float r = floor((p.y - 100.0) / 130.0);
-		col = course(p, 100.0 + r * 130.0, 230.0 + r * 130.0, 9.0 + mod(r, 2.0), r + 5.0, vec3(0.47, 0.445, 0.455), -0.02);
+		col = course(p, 100.0 + r * 130.0, 230.0 + r * 130.0, 9.0 + mod(r, 2.0), r + 5.0, vec3(0.47, 0.445, 0.455), r < 1.0 ? -1.0 : -0.02);     // no moss in the shadow of the beam: it is only blots there
 		// Shadows of the beam and of the pillars; it is damp and dark by the floor.
 		col *= 0.42 + 0.58 * smoothstep(BEAM + 4.0, BEAM + 95.0, p.y);
 		col *= 0.55 + 0.45 * smoothstep(74.0, 128.0, abs(dx) + (noise(p * 0.03) - 0.5) * 10.0);
@@ -189,7 +189,7 @@ void fragment() {
 	else if (p.y < BEAM + 54.0) { hw = 102.0; y0 = BEAM - 8.0; y1 = BEAM + 54.0; id = 31.0; }
 	else { float r = floor((p.y - BEAM - 54.0) / 168.5); y0 = BEAM + 54.0 + r * 168.5; y1 = y0 + 168.5; id = 32.0 + r; }
 	if (p.y < 916.0 && abs(dx) < hw + 6.0) {
-		vec4 s = stone(vec2(dx, p.y), vec2(-hw, y0), vec2(hw, y1), vec2(bay + 70.0, id), vec3(0.60, 0.545, 0.52), -0.08);
+		vec4 s = stone(vec2(dx, p.y), vec2(-hw, y0), vec2(hw, y1), vec2(bay + 70.0, id), vec3(0.60, 0.545, 0.52), id == 31.0 ? -1.0 : -0.08);
 		float in_it = smoothstep(hw + 3.0, hw - 3.0, abs(dx)) * smoothstep(916.0, 908.0, p.y);
 		vec3 c = mix(INK * 0.9, s.rgb, s.a);
 		c *= 1.0 - 0.32 * smoothstep(hw * 0.35, hw, dx);
@@ -209,7 +209,6 @@ void fragment() {
 		c *= 1.0 - 0.5 * smoothstep(0.75, 0.78, half_y);
 		c = mix(c, INK, smoothstep(2.6, 1.6, abs(p.y - 40.0 - (noise(vec2(g.x * 0.02, 5.0)) - 0.5) * 9.0)) * smoothstep(0.0, 60.0, abs(dx)));
 		c = mix(c, INK, smoothstep(low - 4.0, low - 2.4, p.y));
-		c = mix(c, vec3(0.30, 0.40, 0.17), smoothstep(0.66, 0.68, noise(g * 0.02 + 3.0) * 0.6 + noise(g * 0.1) * 0.4 + 0.1 * half_y));
 		float d = box(vec2(dx, p.y) + (noise(p * 0.1) - 0.5) * 2.0, vec2(0.0, 40.0), vec2(37.0, 84.0), 5.0);
 		vec2 ip = vec2(dx + bay * 200.0, p.y);
 		vec3 ir = iron(ip, d);

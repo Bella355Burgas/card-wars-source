@@ -60,7 +60,7 @@ func show_watch() -> void:
 	edit.max_length = 8
 	edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	edit.custom_minimum_size = Vector2(440, 64)
-	edit.add_theme_font_size_override("font_size", 34)
+	WoodUI.edit(edit, 34)
 	v.add_child(edit)
 	var go := WoodUI.button("Смотреть", UI.GREEN, 28, Vector2(440, 66))
 	go.pressed.connect(func(): _start(edit.text))
@@ -68,7 +68,7 @@ func show_watch() -> void:
 	v.add_child(go)
 	_status = WoodUI.label("", 24, Color.WHITE, 6, UI.UI_FONT)
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_status.custom_minimum_size = Vector2(0, 70)
+	_status.custom_minimum_size = Vector2(0, WoodUI.lines_height(_status, 2))
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(_status)
 	var back := WoodUI.button("Назад", UI.PURPLE, 26, Vector2(220, 58))

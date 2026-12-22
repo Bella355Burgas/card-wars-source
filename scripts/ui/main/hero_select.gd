@@ -62,10 +62,10 @@ func show_hero_select(mode: String) -> void:
 
 	# Left: the title and the seats; right: the steps, the cards and the text of the card.
 	var left := VBoxContainer.new()
-	left.custom_minimum_size = Vector2((430 if Phone.active else Main.SEAT_W) * WoodUI.font_scale, 0)
+	left.custom_minimum_size = Vector2((400.0 if seated else 370.0) if Phone.active else Main.SEAT_W * WoodUI.font_scale, 0)
 	left.add_theme_constant_override("separation", 12)
 	v.add_child(left)
-	var t := WoodUI.title_tag(titles[mode], 34)
+	var t := WoodUI.title_tag(titles[mode], _phone_px(26) if Phone.active else 34)
 	t.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	left.add_child(t)
 	var seats_box := VBoxContainer.new()
@@ -141,7 +141,7 @@ func show_hero_select(mode: String) -> void:
 	# Steps: 1 hero card, 2 deck; the seat that picks is named in its colour.
 	var steps := HBoxContainer.new()
 	steps.alignment = BoxContainer.ALIGNMENT_CENTER
-	steps.add_theme_constant_override("separation", 14)
+	steps.add_theme_constant_override("separation", 8 if Phone.active else 14)
 	# The «Онлайн» button of the corner lies over the top right: the steps go left of it, and where
 	# they do not fit there, under it.
 	var steps_room := MarginContainer.new()
@@ -154,12 +154,15 @@ func show_hero_select(mode: String) -> void:
 		steps_room.add_theme_constant_override("margin_top", 0 if beside else roundi(corner.y))
 	right.resized.connect(func(): fit_steps.call_deferred())
 	steps.minimum_size_changed.connect(func(): fit_steps.call_deferred())
-	var who := WoodUI.text("", 28, Color.WHITE, true, 7)
+	var who := WoodUI.text("", _phone_px(20) if Phone.active else 28, Color.WHITE, true, 7)
 	who.visible = slot_ui.size() > 1
+	# «Ты:» and «Соперник 1:» take the same room: the steps at the right stay under the finger.
+	WoodUI.steady(who, slot_names.map(func(s): return s + ":"))
+	who.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	steps.add_child(who)
 	var who_gap := Control.new()
 	who_gap.custom_minimum_size = Vector2(8, 0)
-	who_gap.visible = who.visible
+	who_gap.visible = who.visible and not Phone.active
 	steps.add_child(who_gap)
 	var step_hero := WoodUI.tab("1  Герой", 26, Vector2(210, 52))
 	steps.add_child(step_hero)
@@ -167,12 +170,20 @@ func show_hero_select(mode: String) -> void:
 	steps.add_child(arrow)
 	var step_deck := WoodUI.tab("2  Колода", 26, Vector2(210, 52))
 	steps.add_child(step_deck)
+	if Phone.active:
+		for b: Button in [step_hero, step_deck]:
+			b.custom_minimum_size.x = 145.0
+			WoodUI.fit_text(b)
 
 	# Both steps take the same place, so the screen does not jump between them.
 	var pages_panel := PanelContainer.new()
 	pages_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	pages_panel.custom_minimum_size = Vector2(560, 150) if Phone.active else Vector2(560, 240)
-	pages_panel.add_theme_stylebox_override("panel", WoodUI.mat())
+	# A phone: the columns together are no wider than a short screen (the window would be scaled down).
+	pages_panel.custom_minimum_size = Vector2(450, 150) if Phone.active else Vector2(560, 240)
+	var mat := WoodUI.mat()
+	if Phone.active:
+		mat.set_content_margin_all(9)
+	pages_panel.add_theme_stylebox_override("panel", mat)
 	right.add_child(pages_panel)
 	var pages := Control.new()
 	pages.clip_contents = true
@@ -182,7 +193,7 @@ func show_hero_select(mode: String) -> void:
 	var grid := GridContainer.new()
 	grid.name = "HeroGrid"
 	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("h_separation", 6 if Phone.active else 10)
 	grid.add_theme_constant_override("v_separation", 10)
 	hero_page.get_child(0).add_child(grid)
 	var tiles := {}
@@ -191,7 +202,7 @@ func show_hero_select(mode: String) -> void:
 	var deck_grid := GridContainer.new()
 	deck_grid.name = "DeckGrid"
 	deck_grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	deck_grid.add_theme_constant_override("h_separation", 12)
+	deck_grid.add_theme_constant_override("h_separation", 6 if Phone.active else 12)
 	deck_grid.add_theme_constant_override("v_separation", 12)
 	deck_page.get_child(0).add_child(deck_grid)
 	var deck_tiles := {}
@@ -205,7 +216,7 @@ func show_hero_select(mode: String) -> void:
 	root.tree_exiting.connect(faces.drain)
 	# As many columns as the page's width takes.
 	var fit_columns := func():
-		var room: float = pages.size.x - 2.0 * Main.PAGE_MARGIN - 20.0     # and the scroll bar
+		var room: float = pages.size.x - 2.0 * _page_margin() - (12.0 if Phone.active else 20.0)     # and the scroll bar
 		for g: GridContainer in [grid, deck_grid]:
 			if g.get_child_count() == 0:
 				continue
@@ -424,7 +435,8 @@ func show_hero_select(mode: String) -> void:
 			refresh.call())
 		if seated and i > 0:
 			# 2 на 2 and на троих: a seat is played by the AI or by a person at this PC.
-			var who_btn := WoodUI.button("", WoodUI.BLUE, 17, Vector2(112, 34))
+			var who_btn := WoodUI.button("", WoodUI.BLUE, _phone_px(17), Vector2(0 if Phone.active else 112, 34))
+			WoodUI.steady(who_btn, ["ИИ", "Человек"])
 			slot_ui[i]["ctrl"].add_child(who_btn)
 			slot_ui[i]["ctrl"].move_child(who_btn, 0)
 			slot_ui[i]["ctrl"].visible = true
@@ -435,7 +447,8 @@ func show_hero_select(mode: String) -> void:
 				UI.sfx("select")
 				refresh.call())
 		if hero_switch:
-			var hero_btn := WoodUI.button("С героем", WoodUI.ORANGE, 17, Vector2(0, 34))
+			var hero_btn := WoodUI.button("С героем", WoodUI.ORANGE, _phone_px(17), Vector2(0, 34))
+			WoodUI.steady(hero_btn, ["С героем", "Без героя"])
 			var head: Control = slot_ui[i]["random"].get_parent()
 			head.add_child(hero_btn)
 			head.move_child(hero_btn, slot_ui[i]["random"].get_index())
@@ -477,8 +490,12 @@ func show_hero_select(mode: String) -> void:
 			m._back_to_play())
 	buttons.add_child(back)
 	var go := WoodUI.button({"net": "Готово", "run": "В путь!", "sandbox": "Начать", "sandbox_teams": "Начать",
-		"sandbox_three": "Начать"}.get(mode, "В бой!"), WoodUI.GO, 32, Vector2(280, 60))
+		"sandbox_three": "Начать"}.get(mode, "В бой!"), WoodUI.GO, 32, Vector2(190 if Phone.active else 280, 60))
 	buttons.add_child(go)
+	if Phone.active:
+		for b: Button in [back, go]:
+			b.custom_minimum_size = Vector2(180, Phone.TOUCH)
+			WoodUI.fit_text(b)
 	go.set_meta("kn_primary", true)     # E presses it (key_nav.gd)
 	go.pressed.connect(func():
 		m._close_overlay(root)
@@ -491,6 +508,10 @@ func show_hero_select(mode: String) -> void:
 
 
 ## A page of the hero selection: a scroll over the whole place; its grid goes in get_child(0).
+func _page_margin() -> int:
+	return 3 if Phone.active else Main.PAGE_MARGIN
+
+
 func _picker_page(pages: Control) -> ScrollContainer:
 	var page := ScrollContainer.new()
 	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -502,7 +523,7 @@ func _picker_page(pages: Control) -> ScrollContainer:
 	m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	m.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for side in ["left", "right", "top", "bottom"]:
-		m.add_theme_constant_override("margin_" + side, Main.PAGE_MARGIN)
+		m.add_theme_constant_override("margin_" + side, _page_margin())
 	page.add_child(m)
 	return page
 
@@ -529,7 +550,8 @@ func _info_panel() -> Dictionary:
 	name_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(name_box)
 	var name_l := WoodUI.text("", 24 if Phone.active else 30, WoodUI.INK, true)
-	name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	WoodUI.fit_text(name_l)
+	name_l.custom_minimum_size.y = WoodUI.lines_height(name_l, 1)
 	name_box.add_child(name_l)
 	var line := WoodUI.squiggle(Color.WHITE)
 	name_box.add_child(line)
@@ -537,6 +559,7 @@ func _info_panel() -> Dictionary:
 	lands.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	head.add_child(lands)
 	var tag_box := PanelContainer.new()
+	tag_box.name = "Tag"
 	tag_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var tb := WoodUI.paper(WoodUI.PAPER_DARK, 0.0, 4, 2.0)
 	tb.radius = 10.0
@@ -547,6 +570,7 @@ func _info_panel() -> Dictionary:
 	tag_box.add_theme_stylebox_override("panel", tb)
 	head.add_child(tag_box)
 	var tag_l := WoodUI.text("", 18)
+	WoodUI.fit_text(tag_l)
 	tag_box.add_child(tag_l)
 	# The text keeps the room it has: a long one takes a smaller font (_fit_info_text).
 	var room := Control.new()
@@ -566,6 +590,7 @@ func _info_panel() -> Dictionary:
 	var info := {"panel": panel, "head": head, "name": name_l, "line": line, "lands": lands, "tag": tag_l,
 		"tag_box": tag_box, "text": text_l, "room": room, "probe": probe}
 	room.resized.connect(func():
+		_fit_info_head(info)
 		_size_note(info)
 		_fit_info_text(text_l, room))
 	return info
@@ -593,15 +618,33 @@ func _size_note(info: Dictionary) -> void:
 
 func _set_info(info: Dictionary, title: String, color: Color, tag: String, text: String) -> void:
 	info["name"].text = title
-	# The marker line runs under the name only.
-	var w: float = WoodUI.BOLD.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, info["name"].label_settings.font_size).x
-	info["line"].custom_minimum_size.x = clampf(w, 40.0, 360.0)
 	info["line"].set_meta("color", color)
-	info["line"].queue_redraw()
 	info["tag"].text = tag
-	info["tag_box"].visible = tag != ""
+	_fit_info_head(info)
 	info["text"].text = text
 	_fit_info_text(info["text"], info["room"])
+
+
+## The line above the text in the width the note has: a long name or tag never makes the note, and
+## the whole screen with it, wider.
+func _fit_info_head(info: Dictionary) -> void:
+	var wide: float = info["panel"].size.x
+	var room := wide - 96.0        # the margins of the note and of the tag, the gaps
+	var font: Font = info["name"].label_settings.font
+	var width := func(px: int) -> float:
+		return font.get_string_size(info["name"].text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x + 2.0
+	var tag: Label = info["tag"]
+	var tag_font: Font = tag.label_settings.font
+	var need := tag_font.get_string_size(tag.text, HORIZONTAL_ALIGNMENT_LEFT, -1, tag.get_meta("fit_font")).x + 3.0
+	# The name first: it may take its least font for the tag, a tag without room for its text is not shown.
+	var left: float = room - minf(width.call(Phone.FONT_MIN), room)
+	var least := tag_font.get_string_size(tag.text, HORIZONTAL_ALIGNMENT_LEFT, -1, Phone.FONT_MIN).x + 3.0
+	info["tag_box"].visible = tag.text != "" and least <= left
+	tag.custom_minimum_size.x = clampf(room - width.call(info["name"].get_meta("fit_font")), least, need) if info["tag_box"].visible else 0.0
+	# The marker line runs under the name only.
+	info["line"].custom_minimum_size.x = clampf(width.call(info["name"].get_meta("fit_font")), 30.0,
+		clampf(room - tag.custom_minimum_size.x, 30.0, 360.0))
+	info["line"].queue_redraw()
 
 
 ## The largest font of the text that fits its room.
@@ -610,9 +653,9 @@ func _fit_info_text(l: Label, room: Control) -> void:
 		return
 	# Measured by the label itself, with a few pixels to spare: the letters of Balsamiq Sans
 	# reach a little past their lines, and nothing clips them.
-	for fs in ([24, 22, 20, 18, 16, 15] if Phone.active else [26, 24, 22, 20, 18, 16, 14]):
-		l.label_settings.font_size = WoodUI.fs(fs)
-		l.label_settings.font = WoodUI.letters(false, WoodUI.fs(fs), Phone.active)     # room for the tails at this size
+	for fs in ([24, 22, 20, 18, 16, 15, 13, 12] if Phone.active else [26, 24, 22, 20, 18, 16, 14]):
+		l.label_settings.font_size = maxi(WoodUI.fs(fs), Phone.FONT_MIN if Phone.active else 0)
+		l.label_settings.font = WoodUI.letters(false, l.label_settings.font_size, Phone.active)     # room for the tails at this size
 		l.size = Vector2(room.size.x, 0)
 		if l.get_minimum_size().y <= room.size.y - 4.0:
 			break
@@ -728,6 +771,7 @@ func show_deck_builder(start_code: String, on_pick := Callable(), note := "", he
 
 
 func _hero_tile(id: String) -> PanelContainer:
+	var tile_size := Vector2(84, 115) if Phone.active else Main.HERO_TILE     # a phone: four in a row on the shortest screen
 	var hc := CardDB.hero_card(id)
 	var tile := PanelContainer.new()
 	tile.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -736,12 +780,15 @@ func _hero_tile(id: String) -> PanelContainer:
 	col.add_theme_constant_override("separation", 2)
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tile.add_child(col)
-	var pic := m._hero_card_rect(id, Main.HERO_TILE)
+	var pic := m._hero_card_rect(id, tile_size)
 	col.add_child(pic)
 	var name_l := WoodUI.text(hc["name"], 17)
+	# «Принцесса …» twice in a row says nothing: a name too long goes without the title.
+	if WoodUI.text_width(name_l, name_l.text) > tile_size.x:
+		name_l.text = name_l.text.trim_prefix("Принцесса ")
+	WoodUI.fit_text(name_l)
 	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	name_l.custom_minimum_size = Vector2(Main.HERO_TILE.x, 0)
+	name_l.custom_minimum_size = Vector2(tile_size.x, 0)
 	col.add_child(name_l)
 	tile.mouse_entered.connect(func():
 		tile.scale = Vector2.ONE * 1.05
@@ -782,6 +829,12 @@ func _land_row(id: String, size: int) -> HBoxContainer:
 	return row
 
 
+## The letters of a seat's small buttons: on a phone the same at any size of letters (all four seats'
+## buttons stand in 400 px), else the size itself.
+func _phone_px(px: int) -> int:
+	return roundi(px / WoodUI.font_scale) if Phone.active else px
+
+
 ## A seat of the hero selection: its hero card, name and deck. compact: smaller (2 на 2 shows four).
 func _hero_slot(parent: Control, title: String, color: Color, compact := false) -> Dictionary:
 	var panel := PanelContainer.new()
@@ -793,6 +846,8 @@ func _hero_slot(parent: Control, title: String, color: Color, compact := false) 
 	panel.add_child(row)
 	var card := TextureRect.new()
 	card.custom_minimum_size = Vector2(84, 116) if compact or Phone.active else Vector2(120, 165)
+	if compact and Phone.active:
+		card.custom_minimum_size = Vector2(62, 86)
 	card.rotation_degrees = -2.0         # laid on the paper by hand
 	card.resized.connect(func(): card.pivot_offset = card.size * 0.5)
 	card.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -804,7 +859,7 @@ func _hero_slot(parent: Control, title: String, color: Color, compact := false) 
 	var col := VBoxContainer.new()
 	col.alignment = BoxContainer.ALIGNMENT_CENTER
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col.add_theme_constant_override("separation", 2 if compact else 6)
+	col.add_theme_constant_override("separation", 2 if compact or Phone.active else 6)
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(col)
 	var head := HBoxContainer.new()
@@ -814,7 +869,8 @@ func _hero_slot(parent: Control, title: String, color: Color, compact := false) 
 	title_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	head.add_child(title_l)
-	var random := WoodUI.button("Случайно", WoodUI.VIOLET, 17, Vector2(0, 34))
+	var random := WoodUI.button("Случайно", WoodUI.VIOLET, _phone_px(17), Vector2(0, 34))
+	WoodUI.steady(random, ["Случайно", "Вручную"])
 	var name_l := WoodUI.text("", 26 if compact or Phone.active else 32, WoodUI.INK, true)
 	name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var buttons := head
@@ -829,6 +885,7 @@ func _hero_slot(parent: Control, title: String, color: Color, compact := false) 
 		buttons = HBoxContainer.new()
 		buttons.add_theme_constant_override("separation", 8)
 	else:
+		WoodUI.fit_text(title_l)      # «Соперник 1» beside the buttons: smaller letters, not a cut name
 		col.add_child(name_l)
 	buttons.add_child(random)
 	# The deck: a click opens the deck step for this seat.
@@ -852,7 +909,7 @@ func _hero_slot(parent: Control, title: String, color: Color, compact := false) 
 	deck_row.add_child(deck_line)
 	var deck_l := WoodUI.text("", 18, WoodUI.INK, true)
 	deck_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	deck_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	WoodUI.fit_text(deck_l)
 	deck_line.add_child(deck_l)
 	var lands_box := HBoxContainer.new()
 	lands_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -870,8 +927,8 @@ func _hero_slot(parent: Control, title: String, color: Color, compact := false) 
 	ctrl.add_child(level_box)
 	var level_prev := WoodUI.button("◀", WoodUI.BLUE, 16, Vector2(38, 34))
 	level_box.add_child(level_prev)
-	var level_l := WoodUI.text("", 18, Color.WHITE, true, 6)
-	level_l.custom_minimum_size = Vector2((96 if Phone.active else 130) * WoodUI.font_scale, 0)
+	var level_l := WoodUI.text("", _phone_px(18), Color.WHITE, true, 6)
+	level_l.custom_minimum_size = Vector2(76.0 if Phone.active else 130.0 * WoodUI.font_scale, 0)
 	level_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	level_box.add_child(level_l)
 	var level_next := WoodUI.button("▶", WoodUI.BLUE, 16, Vector2(38, 34))
@@ -889,8 +946,8 @@ func _fill_hero_slot(ui: Dictionary, pick: String, random: bool, active: bool) -
 		sb.line_width = 5.0
 	sb.content_margin_left = 10
 	sb.content_margin_right = 12
-	sb.content_margin_top = 8
-	sb.content_margin_bottom = 8
+	sb.content_margin_top = 5 if Phone.active else 8
+	sb.content_margin_bottom = 5 if Phone.active else 8
 	ui["panel"].add_theme_stylebox_override("panel", sb)
 	for ch in ui["lands"].get_children():
 		ch.queue_free()

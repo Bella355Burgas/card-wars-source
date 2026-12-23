@@ -534,7 +534,7 @@ func _picture(id: String, sz: Vector2) -> TextureRect:
 	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	r.material = CardView.SHARP
-	r.texture = CardView.texture_for(id)
+	r.texture = CardView.quick_texture(id, r.set_texture)
 	r.mouse_filter = Control.MOUSE_FILTER_STOP
 	r.gui_input.connect(func(e):
 		if e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:

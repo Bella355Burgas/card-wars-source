@@ -318,6 +318,9 @@ func _do_train() -> void:
 	main.run = run
 	await _measure("train map, open", 1.0, func(): main.show_run())
 	await _measure("train map, idle")
+	main.run_screen.rebuild()
+	await _measure("train, deck of the run opened", 1.0, func(): main.run_screen._open_deck(""))
+	main.run_screen._close_popup()
 	for i in run.doors.size():
 		if run.doors[i]["kind"] == "fight":
 			run.enter(i)

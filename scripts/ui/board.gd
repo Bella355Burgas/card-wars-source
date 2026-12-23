@@ -4628,7 +4628,7 @@ func _show_cards(title: String, ids: Array) -> void:
 		item = Vector2(150, 210) if ids.size() <= 14 else Vector2(112, 157)
 	for id in ids:
 		var r := TextureRect.new()
-		r.texture = CardView.texture_for(id)
+		r.texture = CardView.quick_texture(id, r.set_texture)
 		r.material = CardView.SHARP
 		r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -4688,7 +4688,7 @@ func _open_hand() -> void:
 	var mine: bool = game.turn_player == viewer and game.phase == "main"
 	for c in hand:
 		var b := TextureButton.new()
-		b.texture_normal = CardView.texture_for(c.id)
+		b.texture_normal = CardView.quick_texture(c.id, b.set_texture_normal)
 		b.material = CardView.SHARP
 		b.ignore_texture_size = true
 		b.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
@@ -4787,7 +4787,7 @@ func _open_picker(req: Dictionary) -> void:
 	for uid in req["options"]:
 		var c = game.card(uid)
 		var b := TextureButton.new()
-		b.texture_normal = CardView.texture_for(c.id)
+		b.texture_normal = CardView.quick_texture(c.id, b.set_texture_normal)
 		b.material = CardView.SHARP
 		b.ignore_texture_size = true
 		b.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED

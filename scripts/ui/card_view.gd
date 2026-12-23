@@ -15,6 +15,7 @@ static var _tex_cache: Dictionary = {}
 static var _upright_cache: Dictionary = {}
 static var _loading: Dictionary = {}   # card id -> its picture's path, read by ResourceLoader threads (prefetch)
 static var _queue: Array = []          # card ids prefetch still has to ask for
+static var _waiting: Dictionary = {}   # card id -> who shows its small copy until the picture is read (quick_texture)
 const READING := 3                     # pictures read at a time: the window's own loads must not queue behind them
 static var foil_on := true     # the shine on cards (the light band, the foil on Rainbow cards), a menu setting
 
@@ -79,7 +80,39 @@ static func texture_for(id: String) -> Texture2D:
 		else:
 			_queue.erase(id)
 			_tex_cache[id] = upright(id, load(CardDB.image_path(id)))
+			_deliver(id)
 	return _tex_cache[id]
+
+
+## The card's picture without waiting for it: when it is not read yet, its small copy, and
+## `ready` (a method of the node that shows it) is called with the picture itself a moment later.
+static func quick_texture(id: String, ready: Callable) -> Texture2D:
+	var path := CardDB.card_thumb(id)
+	if _tex_cache.has(id) or path == CardDB.image_path(id):
+		return texture_for(id)
+	var small: Texture2D = load(path)
+	if small == null or upright(id, small) != small:
+		_upright_cache.erase(id)
+		return texture_for(id)
+	if not _waiting.has(id):
+		_waiting[id] = []
+	_waiting[id].append(ready)
+	if not _loading.has(id):
+		_queue.erase(id)
+		_queue.push_front(id)
+	_ask()
+	return small
+
+
+## The picture of the card is here: whoever shows the small copy gets it.
+static func _deliver(id: String) -> void:
+	if not _waiting.has(id):
+		return
+	var all: Array = _waiting[id]
+	_waiting.erase(id)
+	for ready: Callable in all:
+		if ready.is_valid():
+			ready.call(_tex_cache[id])
 
 
 ## Starts reading the pictures of these cards in background threads (a game's decks as it
@@ -87,7 +120,7 @@ static func texture_for(id: String) -> Texture2D:
 ## them at once. With `keep_only` the pictures of other cards are let go.
 static func prefetch(ids: Array, keep_only := false) -> void:
 	if keep_only:
-		_queue.clear()
+		_queue.assign(_waiting.keys().filter(func(id): return not _loading.has(id)))
 		for id: String in _tex_cache.keys():
 			if not ids.has(id):
 				_tex_cache.erase(id)
@@ -125,6 +158,7 @@ static func _take(id: String) -> void:
 	_loading.erase(id)
 	var tex: Texture2D = ResourceLoader.load_threaded_get(path)
 	_tex_cache[id] = upright(id, tex if tex != null else load(path))
+	_deliver(id)
 
 
 ## The picture to read a card by: командные карты are scanned sideways, so they are turned
@@ -179,7 +213,7 @@ func _build() -> void:
 
 
 func _apply_texture() -> void:
-	var tex: Texture2D = texture_for(card_id) if face_up and card_id != "" else CardBacks.texture()
+	var tex: Texture2D = quick_texture(card_id, _on_picture) if face_up and card_id != "" else CardBacks.texture()
 	_face.texture = tex
 	_shadow.texture = tex
 	# The faces are high resolution pictures; a card is drawn SIZE big whatever the picture's size
@@ -194,6 +228,12 @@ func _apply_texture() -> void:
 	_mat.set_shader_parameter("sheen", 1.0 if foil_on else 0.0)
 	if _overlay != null:
 		_overlay.queue_redraw()
+
+
+## The picture of the card was read (the small copy was on the card).
+func _on_picture(_tex: Texture2D) -> void:
+	if face_up and card_id != "":
+		_apply_texture()
 
 
 func _enter_tree() -> void:

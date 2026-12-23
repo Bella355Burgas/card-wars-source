@@ -98,7 +98,9 @@ var _speed := 1.0                   # of the wheels and the sleepers
 var _rail_shift := 0.0
 var _wheel_angle := 0.0
 var _leaving := false               # a door was taken: no more clicks
-var _art := {}                      # hero card id -> its picture: kept, the train draws them every frame
+var _art := {}                      # hero card id -> its picture
+var _art_small := {}                # hero card id -> its small copy: kept, the train draws them every frame
+var _art_waits := {}                # hero card id -> the pictures (WeakRef) that show the small copy until it is read
 
 
 func setup(p_run, p_records: Dictionary, p_prev: Dictionary) -> void:
@@ -176,7 +178,7 @@ func _ready() -> void:
 		else:
 			give_up_requested.emit())
 	_leave_row.add_child(_give_up)
-	_hero_tex = _hero_art(run.hero_card)
+	_hero_tex = _hero_small(run.hero_card)
 	rebuild()
 
 
@@ -185,6 +187,9 @@ func _process(delta: float) -> void:
 	_rail_shift = fmod(_rail_shift + delta * 46.0 * _speed, SLEEPER_GAP)
 	_wheel_angle += delta * 4.0 * _speed
 	_train.queue_redraw()
+	CardView.poll_prefetch()
+	if not _art_waits.is_empty():
+		_take_art()
 
 
 ## Builds the screen for the run's current step.
@@ -232,7 +237,7 @@ func rebuild() -> void:
 func _fill_status() -> void:
 	for ch in _status.get_children():
 		ch.queue_free()
-	var card := _card_pic(_hero_art(run.hero_card), Vector2(56, 77))
+	var card := _card_pic(_hero_small(run.hero_card), Vector2(56, 77))
 	card.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_status.add_child(card)
 	_status.add_child(_stat(CardDB.hero_card(run.hero_card)["name"], CardDB.hero_color(run.deck_id), 34))
@@ -368,7 +373,7 @@ func _boss_plate(x: float, top: float, door: Vector2) -> void:
 	var shown: Dictionary = run.current if not run.current.is_empty() else (run.doors[0] if not run.doors.is_empty() else {})
 	var boss := String(shown.get("enemy", ""))
 	if boss != "":
-		_medallion(Vector2(x + 122, door.y - 4), 16.0, _hero_art(boss), HERO_ART, Color(1.0, 0.5, 0.45), 3.0)
+		_medallion(Vector2(x + 122, door.y - 4), 16.0, _hero_small(boss), HERO_ART, Color(1.0, 0.5, 0.45), 3.0)
 
 
 func _wheel(c: Vector2, r: float, alpha := 1.0) -> void:
@@ -386,19 +391,59 @@ func _met_medallion(i: int, c: Vector2, r: float) -> void:
 	var enemy := String(run.met[i]) if i < run.met.size() else ""
 	var ring := Color(KINDS[kind]["color"]).lightened(0.3)
 	if enemy != "":
-		_medallion(c, r, _hero_art(enemy), HERO_ART, ring)
+		_medallion(c, r, _hero_small(enemy), HERO_ART, ring)
 	elif kind == "rest":
 		_medallion(c, r, REST_PICTURE, REST_ART, ring)
 	else:
 		_medallion(c, r, CARD_BACK, BACK_ART, ring)
 
 
-## The picture of a hero card. A drawing only refers to a texture: one loaded just for
-## it would be freed before the frame shows it (and come out white), so they are kept.
+## The picture of a hero card for _card_pic: the small copy while the picture itself is read
+## in the background (~30 ms each), then _take_art puts it in.
 func _hero_art(id: String) -> Texture2D:
-	if not _art.has(id):
-		_art[id] = load(CardDB.hero_image(id))
-	return _art[id]
+	if _art.has(id):
+		return _art[id]
+	var path := CardDB.hero_image(id)
+	if ResourceLoader.has_cached(path) or path == CardDB.hero_thumb(id) \
+			or (not _art_waits.has(id) and ResourceLoader.load_threaded_request(path) != OK):
+		_art[id] = load(path)
+		return _art[id]
+	if not _art_waits.has(id):
+		_art_waits[id] = []
+	return _hero_small(id)
+
+
+## The small copy of a hero card's picture. A drawing only refers to a texture: one loaded just
+## for it would be freed before the frame shows it (and come out white), so they are kept.
+func _hero_small(id: String) -> Texture2D:
+	if not _art_small.has(id):
+		_art_small[id] = load(CardDB.hero_thumb(id))
+	return _art_small[id]
+
+
+## Puts the hero pictures read so far where their small copies are shown.
+func _take_art() -> void:
+	for id: String in _art_waits.keys():
+		var path := CardDB.hero_image(id)
+		if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			continue
+		_art[id] = ResourceLoader.load_threaded_get(path)
+		var pics: Array = _art_waits[id]
+		_art_waits.erase(id)
+		for ref: WeakRef in pics:
+			var r = ref.get_ref()
+			if r != null and _art[id] != null:
+				r.texture = _trimmed(_art[id])
+		return      # one a frame: each goes to the video memory when it is first drawn
+
+
+## A scanned card without its rough edge.
+func _trimmed(tex: Texture2D) -> AtlasTexture:
+	var trim := tex.get_size() * 0.02
+	var at := AtlasTexture.new()
+	at.atlas = tex
+	at.region = Rect2(trim, tex.get_size() - trim * 2.0)
+	return at
 
 
 ## A round crop of a picture (uv: the part of it, in 0..1) with a ring.
@@ -638,11 +683,10 @@ func _card_pic(tex: Texture2D, sz: Vector2, cover := false) -> Control:
 		r.texture = tex
 		r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	else:
-		var trim := tex.get_size() * 0.02
-		var at := AtlasTexture.new()
-		at.atlas = tex
-		at.region = Rect2(trim, tex.get_size() - trim * 2.0)
-		r.texture = at
+		r.texture = _trimmed(tex)
+		for id: String in _art_waits:
+			if tex == _art_small[id] and sz.x > 60.0:      # shown big: the picture itself comes
+				_art_waits[id].append(weakref(r))
 		r.stretch_mode = TextureRect.STRETCH_SCALE
 	r.material = CardView.SHARP
 	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1336,7 +1380,7 @@ func _road_tile(e: Dictionary, index: int, end: bool) -> Control:
 			tile.draw_arc(c, 30.0, 0.0, TAU, 32, ring, 3.0, true)
 			return
 		if enemy != "":
-			_medallion(c, 30.0, _hero_art(enemy), HERO_ART, ring, 5.0 if kind == "boss" else 3.0, tile)
+			_medallion(c, 30.0, _hero_small(enemy), HERO_ART, ring, 5.0 if kind == "boss" else 3.0, tile)
 		elif kind == "rest":
 			_medallion(c, 30.0, REST_PICTURE, REST_ART, ring, 3.0, tile)
 		else:
@@ -1432,7 +1476,10 @@ func _chips(ids: Array, curse: bool) -> Control:
 
 ## A card picture that grows a little under the mouse and is clicked as a whole.
 func _card_button(id: String, sz: Vector2, on_press: Callable) -> TextureRect:
-	return _tile_button(CardView.texture_for(id), sz, on_press)
+	var r := _tile_button(null, sz, on_press)
+	r.set_meta("card", id)
+	r.texture = CardView.quick_texture(id, r.set_texture)
+	return r
 
 
 ## A picture that grows a little under the mouse and is clicked as a whole. The right button
@@ -1467,7 +1514,7 @@ func _tile_button(tex: Texture2D, sz: Vector2, on_press: Callable) -> TextureRec
 ## The tile's card big (an improved one with its mark). `side`: a question beside it.
 func _open_zoom(tile: TextureRect, side: Control = null) -> void:
 	_close_zoom()
-	_zoom = CardZoom.open(self, tile.texture, side)
+	_zoom = CardZoom.open(self, CardView.texture_for(tile.get_meta("card")) if tile.has_meta("card") else tile.texture, side)
 	if tile.get_meta("improved", false):
 		var pic: Control = _zoom.find_child("Card", true, false)
 		var mark := Control.new()

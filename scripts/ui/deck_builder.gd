@@ -64,8 +64,10 @@ var _name := DEFAULT_NAME
 var _lands: Array = []
 var _deck: Dictionary = {}              # card id -> copies
 var _order: Array = []                  # land types, rainbow last (sort order)
-var _tiles: Dictionary = {}             # card id -> {"box", "art", "badge", "count"}
+var _tiles: Dictionary = {}             # card id -> {"box", "art", "badge", "count"} (the last two null until it is in the deck)
 var _pool_order: Array = []             # card ids in the grid's own order
+var _shown: Array = []                  # those of them the filters let through, as they lie in the grid
+static var _pool_sorted: Array = []     # _pool_order of the last builder: the order never changes
 var _grid_order: Array = []             # the order the grid shows now
 var _haystack: Dictionary = {}          # card id -> [name, the whole text], lowered for the search
 var _lanes: Array = []                  # per lane {"art", "icon", "box"}
@@ -147,7 +149,7 @@ func setup(start_code: String, pickable: bool, note := "", hero := "") -> void:
 			hero = _saved_hero(start_code)
 		_load_state(String(d["name"]), d["lands"], d["deck"], hero)
 	_refresh()
-	_hover(_sorted(_deck.keys() if not _deck.is_empty() else CardDB.pool_ids())[0])
+	_hover(_sorted(_deck.keys())[0] if not _deck.is_empty() else _pool_order[0])
 	if note != "":
 		_say(note)
 
@@ -191,15 +193,24 @@ func _process(_delta: float) -> void:
 			_show_hero_tex()
 	if _pool_scroll == null or not _pool_scroll.is_visible_in_tree():
 		return
-	var view := _pool_scroll.get_global_rect()
-	for id: String in _tiles:
-		var box: Control = _tiles[id]["box"]
-		if box.visible and box.get_global_rect().intersects(view):
-			var tex := _card_tex(id)
-			var art: TextureRect = _tiles[id]["art"]
-			if tex != null and art.texture != tex:
-				art.texture = tex
+	for id: String in _in_view():
+		var tex := _card_tex(id)
+		var art: TextureRect = _tiles[id]["art"]
+		if tex != null and art.texture != tex:
+			art.texture = tex
 	_trim_textures()
+
+
+## The tiles on the screen. They are all of one size, so their rows are counted, not looked for
+## among all the tiles in every frame.
+func _in_view() -> Array:
+	if _shown.is_empty() or _tiles[_shown[0]]["box"].size.y < 1.0:
+		return []      # nothing passes the filters, or the grid is not laid out yet
+	var step: float = _tiles[_shown[0]]["box"].size.y + _grid.get_theme_constant("v_separation")
+	var top := float(_pool_scroll.scroll_vertical)
+	var first := maxi(0, floori(top / step)) * _grid.columns
+	var last := (floori((top + _pool_scroll.size.y) / step) + 1) * _grid.columns
+	return _shown.slice(first, last)
 
 
 # ================================================================ layout
@@ -388,7 +399,11 @@ func _pool_column() -> Control:
 	_grid.add_theme_constant_override("v_separation", 12)
 	_grid.set_drag_forwarding(Callable(), _can_drop_pool, _drop_pool)
 	_pool_scroll.add_child(_grid)
-	_pool_order = _sorted(CardDB.pool_ids())
+	var ids: Array = CardDB.pool_ids()
+	if _pool_sorted.size() != ids.size():
+		_pool_sorted = _sorted(ids)
+	_pool_order = _pool_sorted
+	_shown = _pool_order
 	_grid_order = _pool_order
 	for id in _pool_order:
 		_grid.add_child(_pool_tile(id))
@@ -663,6 +678,18 @@ func _pool_tile(id: String) -> Control:
 	art.texture = CardBacks.texture()
 	art.material = CardView.SHARP
 	box.add_child(art)
+	box.mouse_entered.connect(_hover.bind(id))
+	box.gui_input.connect(_on_card_input.bind(id))
+	box.set_meta("kn_remove", _add.bind(id, -1))     # Delete takes a copy out (key_nav.gd)
+	box.set_drag_forwarding(func(_at: Vector2): return _drag_card(box, id, "pool"), _can_drop_pool, _drop_pool)
+	_tiles[id] = {"box": box, "art": art, "badge": null, "count": null}
+	return box
+
+
+## The «×2» of a card in the deck. Made when the card first gets into it: of the hundreds of
+## tiles a few dozen need one, and making them all was most of the wait when the builder opened.
+func _make_badge(id: String) -> void:
+	var box: Control = _tiles[id]["box"]
 	var badge := PanelContainer.new()
 	var sb := WoodUI.paper(LIT, 0.0, hash(id) % 59, 3.0)
 	sb.radius = 16.0
@@ -685,12 +712,8 @@ func _pool_tile(id: String) -> Control:
 	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	badge.add_child(count)
-	box.mouse_entered.connect(_hover.bind(id))
-	box.gui_input.connect(_on_card_input.bind(id))
-	box.set_meta("kn_remove", _add.bind(id, -1))     # Delete takes a copy out (key_nav.gd)
-	box.set_drag_forwarding(func(_at: Vector2): return _drag_card(box, id, "pool"), _can_drop_pool, _drop_pool)
-	_tiles[id] = {"box": box, "art": art, "badge": badge, "count": count}
-	return box
+	_tiles[id]["badge"] = badge
+	_tiles[id]["count"] = count
 
 
 ## A line of the deck: cost, land, name, «−» copies «+».
@@ -1129,9 +1152,11 @@ func _refresh() -> void:
 	_total = total
 	for id: String in _tiles:
 		var n := int(_deck.get(id, 0))
-		var badge: Control = _tiles[id]["badge"]
-		badge.visible = n > 0
-		_tiles[id]["count"].text = "×%d" % n
+		if n > 0 and _tiles[id]["badge"] == null:
+			_make_badge(id)
+		if _tiles[id]["badge"] != null:
+			_tiles[id]["badge"].visible = n > 0
+			_tiles[id]["count"].text = "×%d" % n
 		_tiles[id]["art"].modulate = Color.WHITE if _payable(id) else Color(0.5, 0.5, 0.55)
 
 	var scroll := _deck_list.get_parent() as ScrollContainer
@@ -1241,6 +1266,7 @@ func _apply_filter() -> void:
 				by_name.append(id)
 		_tiles[id]["box"].visible = ok
 	_order_pool(by_name)
+	_shown = _grid_order.filter(func(id: String): return _tiles[id]["box"].visible)
 	for key: String in _land_buttons:
 		var b: Button = _land_buttons[key]
 		b.set_pressed_no_signal(_only_payable if key == "payable" else key == _land_filter)

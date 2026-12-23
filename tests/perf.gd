@@ -28,6 +28,10 @@ var _on := false
 
 
 func _initialize() -> void:
+	if FileAccess.file_exists("user://account.cfg"):
+		print("This is a player's own profile: run it with another one (APPDATA), nothing was started")
+		quit(1)
+		return
 	load("res://scripts/dev_assets.gd").load_packs()
 	var what := ALL
 	var snow := true

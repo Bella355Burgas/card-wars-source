@@ -5,6 +5,7 @@ extends Node
 ## as before), and a second undo in the same turn is not offered.
 
 const MainScene := preload("res://scenes/main.tscn")
+const CardDB = preload("res://scripts/core/card_db.gd")
 
 var main: Node
 var shots_dir := ""
@@ -32,6 +33,8 @@ func _ready() -> void:
 		if board != null and main.game.turn_player == 0 and main.game.phase == "main" and not board._busy \
 				and main.game.turn_number >= 2:
 			break
+		if board != null and main.game.turn_player == 0 and main.game.phase == "main" and not board._busy:
+			await board._issue({"cmd": "end_turn"})      # it moves first: the test wants its second turn
 	Engine.time_scale = 1.0
 	var game = main.game
 	print("STATE phase=%s turn=%d player=%d busy=%s" % [game.phase, game.turn_number, game.turn_player, board._busy if board else null])
@@ -40,7 +43,7 @@ func _ready() -> void:
 	ok(board.undo_button.visible and board.undo_button.disabled, "the undo button is there, nothing to undo yet")
 	ok(board.draw_button.position.x + board.draw_button.size.x + 8.0 <= board.undo_button.position.x,
 		"a gap between the draw and the undo buttons")
-	var plays: Array = game.legal_commands(0).filter(func(c): return c["cmd"] == "play")
+	var plays: Array = game.legal_commands(0).filter(func(c): return c["cmd"] == "play" and _is_creature(game, c))
 	ok(not plays.is_empty(), "a card can be played")
 	if plays.is_empty():
 		_finish()
@@ -48,21 +51,36 @@ func _ready() -> void:
 	var before: int = game.state_hash()
 	var hand_n: int = game.players[0].hand.size()
 	await board._issue(plays[0])
-	await _real_wait(1.0)
+	await _settled(board)
 	ok(game.state_hash() != before, "the card was played")
 	ok(not board.undo_button.disabled, "undo is offered after the move")
 	await _shot("after_play")
 	board._on_undo_button()
-	await _real_wait(1.0)
+	await _settled(board)
 	ok(game.state_hash() == before and game.players[0].hand.size() == hand_n, "undo puts the state back")
 	await _shot("after_undo")
-	plays = game.legal_commands(0).filter(func(c): return c["cmd"] == "play")
+	plays = game.legal_commands(0).filter(func(c): return c["cmd"] == "play" and _is_creature(game, c))
 	await board._issue(plays[0])
-	await _real_wait(1.0)
+	await _settled(board)
 	ok(board.undo_button.disabled, "only one undo per turn")
 	board.ai_agent = board.ai_agent    # the AI takes no part in the undo
 	ok(not board._undo_seat(1), "the AI seat has no undo")
 	_finish()
+
+
+## A creature: what a spell draws or shows cannot be taken back.
+func _is_creature(game, c: Dictionary) -> bool:
+	return CardDB.get_def(game.card(c["uid"]).id)["kind"] == "creature"
+
+
+## The command has been played out on the table (a long animation takes more than a second).
+func _settled(board) -> void:
+	await _real_wait(0.3)
+	for i in 100:
+		if not board._busy:
+			break
+		await _real_wait(0.1)
+	await _real_wait(0.3)
 
 
 func _finish() -> void:

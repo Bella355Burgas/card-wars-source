@@ -81,9 +81,9 @@ func _run() -> void:
 	_ok("a second break", r.art.window.playing() and r.window_hits == 0)
 	r.art.window.started = r.clock - 5.9
 	await _wait(0.3)
-	r.stand()
+	r.pick()
 	var free := 35
-	while r.seats[free].nick != "":
+	while r.seats[free].nick != "" or free == r.me_seat:
 		free += 1
 	await _click(_spot(r.seat_point(free)))
 	_ok("a seat click in the middle of the scene", r.me_seat == free, r.me_seat)

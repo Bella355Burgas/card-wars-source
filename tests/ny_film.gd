@@ -33,7 +33,7 @@ func _run() -> void:
 	await _wait(1.2)
 	r.open_popup(r.seats[36])
 	await _wait(0.8)
-	r.stand()
+	r.pick()
 	await _wait(1.0)
 	print("FILM ok")
 	quit(0)

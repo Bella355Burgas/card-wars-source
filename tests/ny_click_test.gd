@@ -1,6 +1,6 @@
 extends "res://tests/zoom_test.gd"
 ## «Новогодняя ёлка»: a real click (through the input of the window) on another player, shots while the
-## snowball flies; then «Встать»: what shows it and what hides it, by mouse and by touch:
+## snowball flies; then «Пересесть»: what shows it and what hides it, by mouse and by touch:
 ##   godot --path . --resolution 1920x1080 -s res://tests/ny_click_test.gd -- <output_dir> 1 --relay ws://127.0.0.1:9
 
 
@@ -36,7 +36,7 @@ func _shown(r) -> bool:
 	return r._popup != null and is_instance_valid(r._popup) and not r._popup.is_queued_for_deletion()
 
 
-## «Встать» with one way to press: `press` is called with a point of the screen.
+## «Пересесть» with one way to press: `press` is called with a point of the screen.
 func _popup_checks(r, how: String, press: Callable) -> void:
 	var me: Vector2 = r.seats[r.me_seat].get_global_rect().get_center()
 	var empty: Vector2 = r.room.position + Vector2(1300, 1230) * r.room.scale      # the rug
@@ -98,25 +98,44 @@ func _run() -> void:
 	_ok("a held finger hides it", not _shown(r))
 	await _touch(mine.get_global_rect().get_center())
 	await _shot("click_popup")
-	if _shown(r):
-		await _touch(r._popup.get_global_rect().get_center())
-	_ok("«Встать» by touch stands up", r.me_seat == -1 and not _shown(r))
-	await _touch(mine.get_global_rect().get_center(), 0.8)
-	_ok("a held finger on a free place only sits down", r.me_seat == 36 and not _shown(r))
-	r._close_popup()
-	await _click(mine.get_global_rect().get_center())
-	if _shown(r):
-		await _click(r._popup.get_global_rect().get_center())
-	_ok("«Встать» by mouse stands up", r.me_seat == -1)
-	await _wait(0.3)
-	await _click(r.seats[31].get_global_rect().get_center())
-	await _wait(0.3)
-	print("sitting at ", r.me_seat, " outfit ", r.seats[31].outfit)
-	await _shot("click_resit")
+	# ---- «Пересесть»: by touch, by mouse, onto a high place, into the fire
+	await _touch(r._popup.get_global_rect().get_center())
+	_ok("«Пересесть» shows the free places, we keep ours", r.picking and r.me_seat == 36 and r.seats[31].visible and mine.nick != "")
+	await _shot("click_pick")
+	await _touch(mine.get_global_rect().get_center())
+	_ok("our own avatar takes it back", not r.picking and not r.seats[31].visible and r.me_seat == 36)
+	r.pick()
+	await _click(r.room.position + Vector2(1300, 1230) * r.room.scale)
+	_ok("an empty place takes it back", not r.picking and r.me_seat == 36)
+	r.pick()
+	var look: Vector2i = mine.outfit
+	await _touch(r.seats[31].get_global_rect().get_center(), 0.8)
+	var s: Control = r.seats[31]
+	_ok("rolls to the new place, the finger held", r.me_seat == 31 and s.moving(r.clock) and mine.nick == "" and not r.picking)
+	_ok("the nick is hidden, the things stay", not s._name.visible and s.outfit == look)
+	await _wait(2.6)
+	r.sit(3)
+	s = r.seats[3]
+	await _wait(0.2)
+	await _click(r.room.position + s.middle(r.clock) * r.room.scale)
+	_ok("nothing to press on the way", not _shown(r))
+	await _wait(2.6)
+	_ok("there, with the nick", not s.moving(r.clock) and s._name.visible and s._body.rotation < 0.1 and s.trip == null)
+	r.pick()
+	await _click(r._blaze.get_global_rect().get_center())
+	_ok("a click on the fire: on the way there", s.burn != null and s.moving(r.clock) and r.me_seat == 3)
+	r.close()
+	await _wait(0.4)
+	r.open(true)
+	r.fakes = false
+	await _wait(4.5)
+	r.sit(31)
+	await _wait(0.4)
 	await _click(r.seats[31].get_global_rect().get_center())
 	_ok("shown before leaving", _shown(r))
 	await _click(r.root.get_node("Back").get_global_rect().get_center())
 	await _wait(0.4)
 	_ok("«Назад» works while it is shown", r.root == null)
+	_ok("the menu is back", main.menu_layer.visible and main.backdrop.get_parent().visible)
 	print("CLICK fails=%d" % fails)
 	quit(1 if fails > 0 else 0)

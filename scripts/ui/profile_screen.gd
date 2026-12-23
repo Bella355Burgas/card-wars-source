@@ -37,6 +37,7 @@ var account: Account
 var social: Social              # the description and the facts come through it (null: not shown)
 var _big: Control
 var _facts: Control
+var _facts_wait: Label          # in the room of the facts till they come, or why they did not
 var _bio: TextEdit
 var _chooser: Control
 var _status: Label
@@ -158,7 +159,15 @@ func _about(v: VBoxContainer) -> void:
 	_facts.add_theme_constant_override("separation", 10)
 	_fill_facts({})
 	_facts.modulate.a = 0.0         # its room is kept till the server answers
-	v.add_child(_facts)
+	var facts_room := MarginContainer.new()
+	facts_room.add_child(_facts)
+	_facts_wait = WoodUI.label("Загружаю…", 28, UI.CREAM, 7)
+	_facts_wait.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_facts_wait.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_facts_wait.size_flags_vertical = Control.SIZE_FILL
+	_facts_wait.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	facts_room.add_child(_facts_wait)
+	v.add_child(facts_room)
 	v.add_child(WoodUI.label("Описание", 26, GOLD, 6))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
@@ -189,11 +198,12 @@ func _load_about() -> void:
 	if not is_instance_valid(self):
 		return
 	if answer.get("op") != "s_profile" or not answer.get("p") is Dictionary:
-		_status.text = Social.reason(String(answer.get("r", "")))
+		_facts_wait.text = Social.reason(String(answer.get("r", "")))
 		return
 	var p: Dictionary = answer["p"]
 	_fill_facts(p)
 	_facts.modulate.a = 1.0
+	_facts_wait.visible = false
 	_bio.text = String(p.get("bio", ""))
 	_bio.editable = true
 	_full = Vector2.ZERO

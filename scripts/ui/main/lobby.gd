@@ -152,7 +152,7 @@ func _room_columns(cols: Control) -> void:
 	watch_row.add_child(_watch_label)
 	_watch_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	WoodUI.fit_text(_watch_label)
-	_watch_copy = _copy_button(func() -> String: return m.net.watch_code, 48)
+	_watch_copy = _copy_button(func() -> String: return m.net.watch_code, 64 if Phone.active else 48)
 	_watch_copy.visible = false
 	watch_row.add_child(_watch_copy)
 	watch_row.custom_minimum_size.y = _watch_copy.custom_minimum_size.y     # its line is there before the code comes
@@ -446,7 +446,7 @@ func _on_room_ready(code: String) -> void:
 		if m._lobby_code != null:
 			m._lobby_code.text = code
 		if _watch_label != null and m.net.watch_code != "":
-			_watch_label.text = "Наблюдатель: " + m.net.watch_code
+			_watch_label.text = ("Зрителям: " if Phone.active else "Наблюдатель: ") + m.net.watch_code
 			if _watch_copy != null:
 				_watch_copy.visible = true
 		_set_lobby_status("Комната создана", Color(0.6, 1.0, 0.65))

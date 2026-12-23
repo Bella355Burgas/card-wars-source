@@ -291,7 +291,7 @@ func _p_lobby() -> void:
 	var over: Control = main._lobby_root
 	await _still("lobby_code", over, func():
 		main._lobby_code.text = "WMWM"
-		main.lobby._watch_label.text = "Наблюдатель: WMWMWM"
+		main.lobby._watch_label.text = ("Зрителям: " if Phone.active else "Наблюдатель: ") + "WMWMWM"
 		main.lobby._watch_copy.visible = true
 		main.lobby._set_lobby_status("Комната создана"))
 	await _check("lobby_code")

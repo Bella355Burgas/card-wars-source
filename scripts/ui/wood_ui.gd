@@ -366,7 +366,26 @@ static func button(s: String, color: Color, size := 26, min_size := Vector2(0, 5
 	b.add_theme_constant_override("outline_size", 6)
 	_paper_states(b, color, hash(s) % 97)
 	Winter.cap(b, hash(s) % 97)
+	if s == "◀" or s == "▶":
+		_draw_arrow(b, -1.0 if s == "◀" else 1.0, px)
 	return b
+
+
+## The arrows are drawn: the font has only the right one, the left came from another font, smaller.
+static func _draw_arrow(b: Button, dir: float, px: int) -> void:
+	b.text = ""
+	var mark := Control.new()
+	mark.set_anchors_preset(Control.PRESET_FULL_RECT)
+	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mark.draw.connect(func():
+		var r := px * 0.42
+		var c := mark.size * 0.5
+		var pts := PackedVector2Array([c + Vector2(r * dir, 0), c + Vector2(-r * 0.8 * dir, -r), c + Vector2(-r * 0.8 * dir, r)])
+		var fade := 0.5 if b.disabled else 1.0
+		mark.draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[0], pts[1]]), Color(INK, fade), 6.0, true)
+		mark.draw_colored_polygon(pts, Color(1, 1, 1, fade)))
+	b.draw.connect(mark.queue_redraw)
+	b.add_child(mark)
 
 
 ## The standard "copy" button: no text, two sheets of paper one behind the other.

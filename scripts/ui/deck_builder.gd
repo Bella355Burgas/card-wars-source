@@ -209,7 +209,7 @@ func _build() -> void:
 	var margin := MarginContainer.new()
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
 	for side in ["margin_left", "margin_top", "margin_right", "margin_bottom"]:
-		margin.add_theme_constant_override(side, 18)
+		margin.add_theme_constant_override(side, 8 if Phone.active else 18)
 	add_child(margin)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 12)
@@ -229,9 +229,12 @@ func _build() -> void:
 
 
 func _header() -> Control:
+	# A phone: smaller words and narrower buttons, so the builder is not scaled down (_fill_screen).
+	var fs := 22 if Phone.active else 26
+	var kw := 0.72 if Phone.active else 1.0
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 12)
-	var back := WoodUI.button("Назад", WoodUI.VIOLET, 26, Vector2(150, 58))
+	var back := WoodUI.button("Назад", WoodUI.VIOLET, fs, Vector2(150 * kw, 58))
 	back.pressed.connect(func(): closed.emit())
 	top.add_child(back)
 	_title_tag = WoodUI.title_tag("Конструктор колоды", 30)
@@ -241,21 +244,21 @@ func _header() -> Control:
 	WoodUI.edit(_name_edit, 26)
 	_name_edit.placeholder_text = "Название колоды"
 	_name_edit.max_length = CardDB.CUSTOM_NAME_MAX
-	_name_edit.custom_minimum_size = Vector2(240, 58) * WoodUI.font_scale
+	_name_edit.custom_minimum_size = Vector2(240 * kw * kw, 58) * WoodUI.font_scale
 	_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_name_edit.text_changed.connect(func(t: String): _name = t)
 	top.add_child(_name_edit)
-	var decks := WoodUI.button("Колоды", WoodUI.BLUE, 26, Vector2(160, 58))
+	var decks := WoodUI.button("Колоды", WoodUI.BLUE, fs, Vector2(160 * kw, 58))
 	decks.pressed.connect(_show_decks)
 	top.add_child(decks)
-	var save := WoodUI.button("Сохранить", WoodUI.GO, 26, Vector2(180, 58))
+	var save := WoodUI.button("Сохранить", WoodUI.GO, fs, Vector2(180 * kw, 58))
 	save.pressed.connect(_on_save)
 	top.add_child(save)
-	var try := WoodUI.button("Песочница", WoodUI.VIOLET, 26, Vector2(180, 58))
+	var try := WoodUI.button("Песочница", WoodUI.VIOLET, fs, Vector2(180 * kw, 58))
 	try.pressed.connect(func(): sandbox_wanted.emit(_current_name(), _lands.duplicate(), _deck.duplicate(), _hero))
 	top.add_child(try)
 	if _pickable:
-		_use_btn = WoodUI.button("В колоду", WoodUI.ORANGE, 26, Vector2(180, 58))
+		_use_btn = WoodUI.button("В колоду", WoodUI.ORANGE, fs, Vector2(180 * kw, 58))
 		_use_btn.pressed.connect(_on_use)
 		top.add_child(_use_btn)
 	return top
@@ -363,7 +366,7 @@ func _pool_column() -> Control:
 	_search.clear_button_enabled = true
 	_search.custom_minimum_size = Vector2(220, 50) * WoodUI.font_scale
 	if Phone.active:
-		_search.custom_minimum_size = Vector2(280, Phone.TOUCH)
+		_search.custom_minimum_size = Vector2(150, Phone.TOUCH)     # the filters after it stay in sight
 	_search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_search.text_changed.connect(func(_t: String): _apply_filter())
 	lands_bar.add_child(_search)

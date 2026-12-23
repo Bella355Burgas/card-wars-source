@@ -17,7 +17,10 @@ const TILE := 256.0
 enum {BALL = 12, LUMP = 13, FREE = 14, RING = 15, RING_MINE = 16, FLAKE = 17, STAR = 18, GLOW = 19}
 const FACE_R := 75.0                 # the radius of an avatar the things to wear are drawn for
 
-const LIGHT_UP := 1.7                # seconds the room lights up when it opens
+const DARK := 1.0                    # seconds the room is black when it opens
+const EMBER := 1.1                   # ... then the fire is lit
+const LAMPS_AT := 1.7                # ... then the lamps and the whole room, from here
+const LIGHT_UP := 2.6                # for so long
 const WINDOW := Rect2(655, 300, 140, 216)
 const CLOCK := Vector2(2478, 415)
 const STAR_AT := Vector2(1290, 239)
@@ -80,16 +83,34 @@ func _init() -> void:
 
 ## The clock of the room, in seconds since it opened.
 func tick(now: float) -> void:
-	var power := smoothstep(0.0, 1.0, clampf((now - 0.15) / LIGHT_UP, 0.0, 1.0))
+	var ember := smoothstep(0.0, 1.0, clampf((now - DARK) / EMBER, 0.0, 1.0))
+	var power := power_at(now)
 	for m in _mats:
 		m.set_shader_parameter("now", now)
 		m.set_shader_parameter("power", power)
+		m.set_shader_parameter("ember", ember)
+	# what is not in the shaders comes out of the dark with the walls
+	_hands.modulate = Color(Color.WHITE, 1.0) * lit_at(CLOCK, power)
+	_hands.modulate.a = 1.0
 	for i in _toys.size():
+		var k := lit_at(_toys[i].position, power)
+		_toys[i].modulate = Color(k, k, k)
 		_toys[i].rotation = sin(now * (0.8 + 0.13 * (i % 3)) + i * 1.7) * 0.09
 	var second: int = Time.get_time_dict_from_system()["second"]
 	if second != _second:
 		_second = second
 		_hands.queue_redraw()
+
+
+## How far the lights of the room are, 0 dark .. 1 all.
+static func power_at(now: float) -> float:
+	return smoothstep(0.0, 1.0, clampf((now - LAMPS_AT) / LIGHT_UP, 0.0, 1.0))
+
+
+## How much light is at this place of the picture (the same as in ny_room.gdshader).
+static func lit_at(at: Vector2, power: float) -> float:
+	var far := minf(at.distance_to(Vector2(2005, 700)), at.distance_to(Vector2(1290, 560)) + 250.0) / 2100.0
+	return smoothstep(far * 0.55, far * 0.55 + 0.45, power)
 
 
 func _mat(shader: Shader) -> ShaderMaterial:

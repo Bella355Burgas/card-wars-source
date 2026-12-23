@@ -9,7 +9,7 @@ func _run() -> void:
 	var r = main.ny_room
 	r.open(true)
 	r._fake_next = INF
-	await _wait(4.2)
+	await _wait(6.5)
 	r.sit(36)
 	await _wait(1.6)
 	r.throw_at(r._seat_of("Финн"))

@@ -149,6 +149,7 @@ func open(with_fakes := false, play_demo := false) -> void:
 		s.d = diameter(p.y)
 		s.size = Vector2(s.d, s.d)
 		s.position = p - s.size * 0.5
+		s.modulate.a = 0.0
 		room.add_child(s)
 		seats.append(s)
 	# The nearer places are drawn over the farther ones.
@@ -178,11 +179,20 @@ func close() -> void:
 		return
 	if me_seat >= 0:
 		stand()
+	show_bar(1.0)
 	m._close_overlay(root)
 	root = null
 	room = null
 	art = null
 	seats.clear()
+
+
+## Everything over the picture, «Игроки онлайн» too: 0 hidden (it can still be clicked) .. 1.
+func show_bar(a: float) -> void:
+	for c: Control in [root.get_node("Back"), _sign, _count, _cool]:
+		c.modulate.a = a
+	if m.social_ui != null and m.social_ui.pill != null:
+		m.social_ui.pill.modulate.a = a
 
 
 func _build_bar() -> void:
@@ -202,6 +212,7 @@ func _build_bar() -> void:
 	root.add_child(_cool)
 	for c: Control in [back, _sign, _count, _cool]:
 		c.z_index = TOP_Z
+	show_bar(0.0)                        # it comes with the light
 
 
 ## The picture covers the screen; when the screen is wider than the picture its top and bottom are
@@ -461,7 +472,7 @@ func _fake_tick() -> void:
 func _play_demo() -> void:
 	var tree := m.get_tree()
 	_fake_next = 1.0
-	await tree.create_timer(1.2).timeout
+	await tree.create_timer(5.0).timeout
 	if room == null:
 		return
 	var spot := 36           # on the rug, in the middle
@@ -506,8 +517,15 @@ class Ticker extends Node:
 		room.clock += delta
 		if room.art != null:
 			room.art.tick(room.clock)
+		var power := Art.power_at(room.clock)
 		for s in room.seats:
 			s.sway(room.clock)
+			if s.lit < 1.0:
+				# the players and the places come out of the dark with the room
+				s.lit = Art.lit_at(s.position + s.size * 0.5, power)
+				s.modulate.a = s.lit
+		if room._sign != null and room._sign.modulate.a < 1.0:
+			room.show_bar(clampf(power * 1.4, 0.0, 1.0))
 		if room._sign != null:
 			room._sign.rotation = sin(room.clock * 0.9) * 0.008
 		room._fake_tick()
@@ -524,6 +542,7 @@ class Seat extends Control:
 	var tex: Texture2D = null
 	var mine := false
 	var outfit := Vector2i.ZERO      # what the player wears this time (new_look)
+	var lit := 0.0                   # the light on this place while the room lights up
 	var _hover := false
 	var _snow: Array = []            # {"at": Vector2 (in the place), "t": clock when it hit}
 	var _bits: Array = []            # the splash: {"p", "v", "r"}
@@ -614,8 +633,8 @@ class Seat extends Control:
 		_name.queue_redraw()
 
 	func _gui_input(e: InputEvent) -> void:
-		if not (e is InputEventMouseButton and e.pressed):
-			return
+		if not (e is InputEventMouseButton and e.pressed) or lit < 0.4:
+			return                       # nothing to click while it is dark
 		var mb := e as InputEventMouseButton
 		if mb.button_index != MOUSE_BUTTON_LEFT and mb.button_index != MOUSE_BUTTON_RIGHT:
 			return

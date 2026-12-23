@@ -12,7 +12,7 @@ func _run() -> void:
 		_set_zoom(z)
 		var r = main.ny_room
 		r.open(true)
-		await _wait(0.8)
+		await _wait(4.5)
 		await _check("ny_standing")
 		r.sit(36)
 		r.throw_at(r._seat_of("Финн") if r._seat_of("Финн") >= 0 else 30)

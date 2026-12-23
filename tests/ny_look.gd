@@ -14,7 +14,7 @@ func _run() -> void:
 	var r = main.ny_room
 	r.open(true)
 	r._fake_next = INF
-	for k in 3:
+	for k in 9:
 		await _wait(0.45)
 		await _snap("open_%d" % k)
 	await _wait(1.6)

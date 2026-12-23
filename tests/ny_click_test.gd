@@ -27,7 +27,7 @@ func _run() -> void:
 	var r = main.ny_room
 	r.open(true)
 	r.fakes = false                     # only our snowball in the air
-	await _wait(0.8)
+	await _wait(4.5)                    # the room lights up
 	var mine: Control = r.seats[36]
 	await _click(mine.get_global_rect().get_center())
 	await _wait(0.3)

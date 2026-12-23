@@ -5,6 +5,7 @@ render_mode blend_add;
 // how far it moves (a lamp: when it lights up at the opening), speed.
 uniform float now = 0.0;
 uniform float power = 1.0;
+uniform float ember = 1.0;
 varying flat float kind;
 varying flat float bright;
 
@@ -25,17 +26,17 @@ void vertex() {
 		grow = 0.8 + 0.25 * wave + 0.5 * flare;
 	} else if (kind < 1.5) {
 		// a candle
-		bright = 0.75 + 0.15 * sin(now * 9.0) + 0.1 * sin(now * 17.0 + 1.0);
+		bright = (0.8 + 0.12 * sin(now * 3.1) + 0.08 * sin(now * 5.3 + 1.0)) * smoothstep(0.25, 0.4, power);
 	} else if (kind < 2.5) {
 		// a spark of the fire
 		float l = fract(now * speed + ph);
 		move = vec2(sin(l * 7.0 + ph * 40.0) * 26.0 * l, -l * go);
-		bright = (1.0 - l) * smoothstep(0.0, 0.08, l) * 1.3;
+		bright = (1.0 - l) * smoothstep(0.0, 0.08, l) * 1.3 * smoothstep(0.5, 1.0, ember);
 		grow = 1.0 - 0.6 * l;
 	} else if (kind < 3.5) {
 		// dust in the light
 		move = vec2(sin(now * speed + ph * 40.0), cos(now * speed * 0.8 + ph * 23.0)) * go;
-		bright = pow(0.5 + 0.5 * sin(now * speed * 2.3 + ph * 60.0), 2.0);
+		bright = pow(0.5 + 0.5 * sin(now * speed * 2.3 + ph * 60.0), 2.0) * power;
 	} else if (kind < 4.5) {
 		// the star on the tree: the last to light up
 		float on = smoothstep(0.86, 1.0, power);
@@ -46,7 +47,7 @@ void vertex() {
 		// steam
 		float l = fract(now * speed + ph);
 		move = vec2(sin(l * 5.0 + ph * 12.0) * 9.0, -l * go);
-		bright = sin(l * 3.1416);
+		bright = sin(l * 3.1416) * power;
 		grow = 0.5 + 0.9 * l;
 	}
 	VERTEX = VERTEX * grow;

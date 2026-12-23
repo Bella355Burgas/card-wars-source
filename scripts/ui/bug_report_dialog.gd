@@ -112,12 +112,9 @@ func _replay_row(v: VBoxContainer) -> void:
 	v.add_child(row)
 	_replay_label = WoodUI.label("", 24, UI.CREAM, 6, UI.UI_FONT)
 	_replay_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_replay_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	# Two lines whatever the replay is called: the buttons under it stay where they are.
 	_replay_label.custom_minimum_size = Vector2(1, WoodUI.lines_height(_replay_label, 2))
-	_replay_label.max_lines_visible = 2
-	_replay_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_replay_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	WoodUI.fit_text(_replay_label, Phone.FONT_MIN, 2, 20)
 	row.add_child(_replay_label)
 	var pick := WoodUI.button("Выбрать", UI.BLUE, 24, Vector2(170, 54))
 	pick.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -134,7 +131,7 @@ func _replay_row(v: VBoxContainer) -> void:
 	var files := replay_files()
 	for path: String in files.slice(0, LIST_MAX):
 		var b := WoodUI.button(replay_title(path), UI.PURPLE, 22, Vector2(0, 50))
-		b.clip_text = true
+		WoodUI.fit_text(b)
 		b.pressed.connect(func(): _attach(path))
 		_list.add_child(b)
 	var from_file := WoodUI.button("Открыть файл", UI.BLUE, 22, Vector2(260, 50))

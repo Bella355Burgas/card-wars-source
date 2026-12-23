@@ -81,6 +81,8 @@ const BUILDING_SLOT := Vector2(82, 106)
 const MAT_VISIBLE := Rect2(27, 31, 1746, 1201)   # the playmat inside its transparent margin
 const HUD_X := 1574.0              # right of the playmat: hero panels, turn, buttons, log
 const HUD_W := 320.0
+const NAME_AT := Rect2(160, 2, 152, 54)  # the name on a hero panel of a game for two
+const P_NAME_MIN := 20               # a phone: of a nick of 16 letters over the hit points
 ## The part of the table the field zoom (pinch, mouse wheel) shows: left of the right column.
 const FIELD_VIEW := Rect2(0, 0, HUD_X - 12.0, 1080)
 const ZOOM_MAX := 2.5
@@ -764,7 +766,7 @@ func spectators() -> Array:
 func set_chat_unread(n: int) -> void:
 	_chat_unread = n
 	if chat_button != null:
-		chat_button.get_child(0).queue_redraw()
+		chat_button.get_child(-1).queue_redraw()
 
 
 ## A chat message of the match in the log: the nick in gold, no BBCode of the other PC.
@@ -1112,9 +1114,10 @@ func _layout_column(ph: bool) -> void:
 		c.size = _desk[c][1]
 		c.scale = Vector2.ONE
 		c.set_meta("base_x", c.position.x)
-	var undo_arrow: Control = undo_button.get_child(0)
+	var undo_arrow: Control = undo_button.get_child(-1)      # the last child: the first is the snow on the button
 	undo_arrow.position = Vector2(UNDO_W * 0.5, 25)
 	undo_arrow.scale = Vector2.ONE
+	_fit_place(turn_label, Rect2(HUD_X, 246, HUD_W - 62.0, 50), 32, 14, 18, -5.0)
 	if not ph:
 		return
 	var rows := P_PANEL_H + 18.0          # the first row under the top hero panel
@@ -1135,15 +1138,16 @@ func _layout_column(ph: bool) -> void:
 			_phone_team_panel(hero_ui[key])
 	# Row 1: whose turn and the actions; the menu at the right. Then the stage of the turn.
 	var info_w := P_W - P_ROW - P_GAP
-	place.call(turn_label, P_X, rows + 4.0, info_w, 48.0)
+	place.call(turn_label, P_X, rows, info_w, 60.0)
+	_fit_place(turn_label, Rect2(P_X, rows, info_w, 60), 36, P_NAME_MIN, P_FONT, -7.0)
 	place.call(actions_widget, P_X, rows + 62.0, info_w, 46.0)
 	place.call(phase_label, P_X + 2.0, rows + P_ROW + 4.0, P_W - 4.0, 36.0)
 	place.call(_menu_btn, P_X + P_W - P_ROW, rows, P_ROW, P_ROW)
 	_menu_btn.set_meta("phone", true)
 	_menu_btn.add_theme_font_size_override("font_size", 44)
 	place.call(chat_button, P_X + P_W - 2.0 * P_ROW - P_GAP, rows, P_ROW, P_ROW)
-	chat_button.get_child(0).scale = Vector2.ONE * 2.0
-	chat_button.get_child(0).position = Vector2(6, 6)
+	chat_button.get_child(-1).scale = Vector2.ONE * 2.0
+	chat_button.get_child(-1).position = Vector2(6, 6)
 	rows += 40.0                          # the line of the turn's stage
 	# Row 2: the main button; row 3: the draw button and undo (or the turns of a replay).
 	var y2 := rows + P_ROW + P_GAP
@@ -1186,10 +1190,8 @@ func _layout_column(ph: bool) -> void:
 func _phone_panel(ui: Dictionary) -> void:
 	ui["portrait"].position = Vector2(8, 8)
 	ui["portrait"].size = Vector2(112, 157)
-	ui["name"].position = Vector2(128, 2)
-	ui["name"].size = Vector2(186, 44)
-	ui["name"].clip_text = true
-	ui["name"].text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	# A long name: smaller letters, then two lines, always over the heart (WoodUI.fit_text).
+	_fit_place(ui["name"], Rect2(128, 1, 186, 52), 34, P_NAME_MIN, P_FONT, -9.0)
 	var heart := _heart(ui["panel"])
 	heart.position = Vector2(128, 44)
 	heart.label_settings.font_size = 38
@@ -1585,8 +1587,8 @@ func _make_hero_panel(top: bool) -> Dictionary:
 	portrait.material = CardView.SHARP
 	panel.add_child(portrait)
 	var name_l := WoodUI.label_fixed("", 30)
-	name_l.position = Vector2(160, 8)
 	panel.add_child(name_l)
+	_fit_place(name_l, NAME_AT, 30, 13, 18, -5.0)
 	var hp := WoodUI.label_fixed("25", 68, Color.WHITE, 12)
 	hp.position = Vector2(204, 44)
 	hp.size = Vector2(110, 86)
@@ -2169,15 +2171,10 @@ func _update_hud() -> void:
 			elif (net != null or ai_agent != null) and side == local_player:
 				tag = " (ты)"
 			ui["name"].text = ps.name + tag
-			var room := HUD_W - 170.0
 			if key == "top" and _foe_nick != "":
 				ui["name"].text = _foe_nick
 			if side < watch_nicks.size() and String(watch_nicks[side]) != "":
 				ui["name"].text = String(watch_nicks[side])     # watched live: who plays, not the hero
-			if _ph:
-				_fit_font(ui["name"], 186.0, 34, P_FONT)
-			else:
-				_fit_font(ui["name"], room, 30, 14)
 			ui["name"].label_settings.font_color = col
 			ui["shown_hp"] = float(ps.hp)
 		ui["hp"].text = str(maxi(ps.hp, 0))
@@ -2191,10 +2188,8 @@ func _update_hud() -> void:
 		ui["turn"].visible = side == game.turn_player and game.phase != "over"
 	var tp = game.players[game.turn_player]
 	turn_label.text = "Ход %d · %s" % [maxi(game.turn_number, 1), tp.name]
-	if _ph:
-		_fit_font(turn_label, P_W - P_ROW - P_GAP, 36, P_FONT)
-	else:
-		_fit_font(turn_label, HUD_W - (122.0 if chat_button.visible else 62.0), 32, 18)
+	if not _ph:
+		turn_label.size.x = HUD_W - (122.0 if chat_button.visible else 62.0)
 	turn_label.label_settings.font_color = UI.hero_color(tp.hero)
 	match game.phase:
 		"setup":
@@ -2202,7 +2197,7 @@ func _update_hud() -> void:
 		"main":
 			phase_label.text = "Первый ход: без флюпов и атак" if game.is_first_turn() else "Розыгрыш карт и флюпы"
 		"attack":
-			phase_label.text = "Атака: кликай по своим существам"
+			phase_label.text = "Атака: жми на своих существ" if _ph else "Атака: кликай по своим существам"
 		"handoff":
 			phase_label.text = "Передача хода…"
 		"over":
@@ -2238,7 +2233,7 @@ func _update_hud() -> void:
 	draw_button.disabled = not my_turn or not game.can_draw_for_action(viewer)
 	undo_button.visible = not _watching()
 	undo_button.disabled = not _can_undo()
-	undo_button.get_child(0).queue_redraw()
+	undo_button.get_child(-1).queue_redraw()
 	# The text first: a button never gets narrower than its text.
 	draw_button.text = "Взять карту  −1 д." if undo_button.visible else "Взять карту  −1 действие"
 	draw_button.custom_minimum_size.x = HUD_W - UNDO_W - UNDO_GAP if undo_button.visible else HUD_W
@@ -2355,7 +2350,6 @@ func _update_team_panel(key: String) -> void:
 			ui["portrait" if k == 0 else "portrait2"].texture = _hero_card_texture(ps.hero_card, false, seats[k])
 			var name_l: Label = ui["name" if k == 0 else "name2"]
 			name_l.text = ps.name + _seat_tag(seats[k])
-			_fit_font(name_l, 98.0, 18, 11)
 			name_l.label_settings.font_color = UI.hero_color(ps.hero)
 		ui["shown_hp"] = float(game.players[side].hp)
 	var hp: int = game.players[side].hp
@@ -2484,10 +2478,8 @@ func _setup_teams_table() -> void:
 		ui["portrait"].size = Vector2(98, 136)
 		ui["portrait2"].position = Vector2(110, 8)
 		ui["portrait2"].size = Vector2(98, 136)
-		ui["name"].position = Vector2(8, 150)
-		ui["name"].size = Vector2(98, 30)
-		ui["name2"].position = Vector2(110, 150)
-		ui["name2"].size = Vector2(98, 30)
+		_fit_place(ui["name"], Rect2(8, 146, 98, 42), 18, 12, 15, -3.0)
+		_fit_place(ui["name2"], Rect2(110, 146, 98, 42), 18, 12, 15, -3.0)
 		ui["hp"].position = Vector2(212, 40)
 		ui["hp"].size = Vector2(102, 86)
 		ui["info"].position = Vector2(222, 138)
@@ -2512,6 +2504,16 @@ func _setup_teams_table() -> void:
 		pass
 
 
+## A name in a place of its own: its usual font, smaller when it is long, then in two lines.
+func _fit_place(l: Label, r: Rect2, px: int, least: int, wrap_at: int, spacing: float) -> void:
+	l.label_settings.font_size = px
+	l.label_settings.line_spacing = spacing
+	WoodUI.fit_text(l, least, 2, wrap_at)
+	l.custom_minimum_size = Vector2.ZERO
+	l.position = r.position
+	l.size = r.size
+
+
 func _heart(panel: Panel) -> Label:
 	for ch in panel.get_children():
 		if ch is Label and ch.text == "♥":
@@ -2530,6 +2532,7 @@ func _duel_panel(ui: Dictionary) -> void:
 	for k in ["portrait2", "name2", "turn2", "hpb", "hpb2"]:
 		ui[k].visible = false
 	ui["name"].visible = true
+	_fit_place(ui["name"], NAME_AT, 30, 13, 18, -5.0)
 	ui["side"] = -1
 	if _ph:
 		_phone_panel(ui)
@@ -2586,8 +2589,16 @@ func _draw_table_bg() -> void:
 			at = T_HAND[2]
 			y = T_HAND[2].y - 86.0
 		var col: Color = UI.hero_color(ps.hero)
-		_table_bg.draw_string_outline(font, Vector2(at.x - 140, y), ps.name, HORIZONTAL_ALIGNMENT_CENTER, 280, 24, 6, Color(0, 0, 0, 0.8))
-		_table_bg.draw_string(font, Vector2(at.x - 140, y), ps.name, HORIZONTAL_ALIGNMENT_CENTER, 280, 24, col)
+		_draw_seat_name(font, Vector2(at.x, y), ps.name, col)
+
+
+## The name of a seat over its hand, its middle at `at`: a long one moves off the right column.
+func _draw_seat_name(font: Font, at: Vector2, s: String, col: Color) -> void:
+	var px := WoodUI.fit_px(font, s, 280.0, 24, 18)
+	var w := font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+	var x := clampf(at.x - w * 0.5, 8.0, maxf(8.0, (P_X if _ph else HUD_X) - 22.0 - w))
+	_table_bg.draw_string_outline(font, Vector2(x, at.y), s, HORIZONTAL_ALIGNMENT_LEFT, -1, px, 6, Color(0, 0, 0, 0.8))
+	_table_bg.draw_string(font, Vector2(x, at.y), s, HORIZONTAL_ALIGNMENT_LEFT, -1, px, col)
 
 
 ## На троих: the hexagon cut from the middle to the three corners the lanes run across, the
@@ -2617,8 +2628,7 @@ func _draw_tri_bg() -> void:
 		var at: Vector2 = (deck_pos(side) + discard_pos(side)) * 0.5
 		var y: float = T3_HAND[rel].y - 62.0
 		var col: Color = UI.hero_color(ps.hero)
-		_table_bg.draw_string_outline(font, Vector2(at.x - 140, y), ps.name, HORIZONTAL_ALIGNMENT_CENTER, 280, 24, 6, Color(0, 0, 0, 0.8))
-		_table_bg.draw_string(font, Vector2(at.x - 140, y), ps.name, HORIZONTAL_ALIGNMENT_CENTER, 280, 24, col)
+		_draw_seat_name(font, Vector2(at.x, y), ps.name, col)
 
 
 ## The wagon's rule under the log. Where the wagon hides cards the log would tell
@@ -2667,11 +2677,7 @@ func _fits(b: Button, width: float, fs: int) -> bool:
 
 
 func _fit_font(l: Label, width: float, max_size: int, min_size: int) -> void:
-	var ls: LabelSettings = l.label_settings
-	var fs := max_size
-	while fs > min_size and ls.font.get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > width:
-		fs -= 2
-	ls.font_size = fs
+	l.label_settings.font_size = WoodUI.fit_px(l.label_settings.font, l.text, width, max_size, min_size)
 
 
 ## The hero panel's card: the small copy is sharp at that size (main.gd reads them at the title).

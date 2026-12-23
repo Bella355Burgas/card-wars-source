@@ -49,7 +49,7 @@ func show_net_lobby(mode := "room") -> void:
 	panel.add_theme_stylebox_override("panel", m._panel_box())
 	center.add_child(panel)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10 if Phone.active else 16)
+	v.add_theme_constant_override("separation", (10 if WoodUI.font_scale < 1.15 else 6) if Phone.active else 16)
 	panel.add_child(v)
 	var head_title := "Рейтинговый матч" if mode == "rank" else "Игра по сети"
 	var head_at := v.get_child_count()
@@ -57,6 +57,7 @@ func show_net_lobby(mode := "room") -> void:
 		v.add_child(m._title(head_title))
 
 	var cols := HBoxContainer.new()
+	cols.set_meta("heads", {})      # the titles of the columns: one font (_lobby_column)
 	cols.add_theme_constant_override("separation", 14 if Phone.active else 30)
 	cols.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_child(cols)
@@ -71,7 +72,7 @@ func show_net_lobby(mode := "room") -> void:
 
 	m._lobby_status = WoodUI.label("", 24, Color.WHITE, 6, UI.UI_FONT)
 	if Phone.active:
-		m._lobby_status.label_settings.font_size = 18      # two lines of it fit under the columns
+		m._lobby_status.label_settings.font_size = 18 if WoodUI.font_scale < 1.15 else 16      # two lines of it fit under the columns
 	m._lobby_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	m._lobby_status.custom_minimum_size = Vector2(0, WoodUI.lines_height(m._lobby_status, 2))
 	m._lobby_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -116,9 +117,10 @@ func _room_columns(cols: Control) -> void:
 	# A phone: three columns as wide as the screen has room for, the settings take what they need.
 	var bw := 440.0
 	var join_w := 440.0
+	var set_w := 0.0
 	if Phone.active:
 		var wide := m.room_w(1100.0) - 28.0 - 6.0 * COL_SIDE
-		var set_w := 376.0 + 190.0 * (WoodUI.font_scale - 1.0)
+		set_w = 376.0 + 50.0 * (WoodUI.font_scale - 1.0)
 		bw = clampf((wide - set_w) * 0.62, 200.0, 290.0)
 		join_w = clampf(wide - set_w - bw, 130.0, 260.0)
 	var host_btn := WoodUI.button("Создать комнату", UI.GREEN, 28, Vector2(bw, 66))
@@ -135,12 +137,25 @@ func _room_columns(cols: Control) -> void:
 		WoodUI.fit_text(b)
 	# A phone: the room's settings in a column of their own, between the other two.
 	var set_col := _lobby_column(cols, "Комната") if Phone.active else host_col
-	set_col.add_child(_timer_row())
-	set_col.add_child(_undo_check())
-	set_col.add_child(_privacy_checks())
-	host_col.add_child(WoodUI.label("Код комнаты:", 22, UI.CREAM, 5, UI.UI_FONT))
+	var checks: Array = [_timer_row(), _undo_check(), _privacy_checks()]
+	for c: Control in checks:
+		set_col.add_child(c)
+	if Phone.active:
+		# Big letters: the ticks take one smaller font, the window keeps its width and the buttons their size.
+		set_col.custom_minimum_size.x = set_w
+		var names := {}
+		for c: Control in checks:
+			for b: Button in ([c] if c is Button else c.find_children("*", "Button", true, false)):
+				if b.toggle_mode:
+					WoodUI.fit_text(b, Phone.FONT_MIN, 1, 0, names)
+	var code_t := WoodUI.label("Код комнаты:", roundi(22 / WoodUI.font_scale) if Phone.active else 22, UI.CREAM, 5, UI.UI_FONT)
+	host_col.add_child(code_t)
 	m._lobby_code = WoodUI.label("—", 38 if Phone.active else 64, Color(0.6, 1.0, 0.65), 10)
-	WoodUI.steady(m._lobby_code, ["WWWW"])      # the copy button waits at its place
+	if Phone.active:
+		m._lobby_code.custom_minimum_size.x = bw - Phone.TOUCH - 8.0
+		WoodUI.fit_text(m._lobby_code)
+	else:
+		WoodUI.steady(m._lobby_code, ["WWWW"])      # the copy button waits at its place
 	var code_row := HBoxContainer.new()
 	code_row.add_theme_constant_override("separation", 8 if Phone.active else 16)
 	code_row.add_child(m._lobby_code)
@@ -159,13 +174,20 @@ func _room_columns(cols: Control) -> void:
 	host_col.add_child(watch_row)
 
 	var join_col := _lobby_column(cols, "Войти по коду")
-	join_col.add_child(WoodUI.label("Код от друга:", 22, UI.CREAM, 5, UI.UI_FONT))
+	var friend_t := WoodUI.label("Код от друга:", roundi(22 / WoodUI.font_scale) if Phone.active else 22, UI.CREAM, 5, UI.UI_FONT)
+	join_col.add_child(friend_t)
+	if Phone.active:
+		var group := {}
+		for l: Label in [code_t, friend_t]:
+			WoodUI.fit_text(l, Phone.FONT_MIN, 1, 0, group)
 	var code_edit := _lobby_edit("ABCD", "")
 	code_edit.max_length = 8
 	join_col.add_child(code_edit)
 	var join_btn := WoodUI.button("Войти", UI.BLUE, 28, Vector2(join_w, 66))
 	if Phone.active:
 		code_edit.custom_minimum_size.x = join_w
+		code_edit.add_theme_constant_override("minimum_character_width", 0)      # as wide as its column, whatever the letters
+		code_edit.add_theme_font_size_override("font_size", 28)
 		join_btn.custom_minimum_size.x = join_w
 	join_btn.pressed.connect(func(): _net_join_room(code_edit.text))
 	code_edit.text_submitted.connect(func(txt): _net_join_room(txt))
@@ -175,6 +197,8 @@ func _room_columns(cols: Control) -> void:
 ## A text-less «copy» button: puts the text `source` returns on the clipboard.
 func _copy_button(source: Callable, side := 64) -> Button:
 	var b := WoodUI.copy_button(UI.BLUE, side)
+	if Phone.active:
+		b.custom_minimum_size = Vector2(Phone.TOUCH, Phone.TOUCH)      # whatever the letters
 	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	b.pressed.connect(func():
 		var code: String = source.call()
@@ -362,14 +386,17 @@ func _refresh_lobby_hero() -> void:
 
 func _lobby_column(parent: Control, title: String) -> VBoxContainer:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", WoodUI.inset(title.hash() % 50, COL_SIDE if Phone.active else 22.0, 10 if Phone.active else 18))
+	panel.add_theme_stylebox_override("panel", WoodUI.inset(title.hash() % 50, COL_SIDE if Phone.active else 22.0, (10 if WoodUI.font_scale < 1.15 else 5) if Phone.active else 18))
 	panel.custom_minimum_size = (Vector2(0, 0) if Phone.active else Vector2(500, 280)) * WoodUI.font_scale
 	parent.add_child(panel)
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 6 if Phone.active else 12)
+	col.add_theme_constant_override("separation", (6 if WoodUI.font_scale < 1.15 else 2) if Phone.active else 12)
 	panel.add_child(col)
 	if title != "":
-		col.add_child(WoodUI.label(title, 26 if Phone.active else 34, Color.WHITE, 8))
+		var head := WoodUI.label(title, 26 if Phone.active else 34, Color.WHITE, 8)
+		if Phone.active:
+			WoodUI.fit_text(head, Phone.FONT_MIN, 1, 0, parent.get_meta("heads", {}))
+		col.add_child(head)
 	return col
 
 

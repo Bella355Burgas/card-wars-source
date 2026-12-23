@@ -236,8 +236,7 @@ func _row(r: Dictionary, mine: bool) -> Control:
 	panel.set_meta("face", face)
 	h.add_child(face)
 	var name_l := WoodUI.label(r["nick"], 26, Color.WHITE, 6)
-	name_l.clip_text = true
-	name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	WoodUI.fit_text(name_l)
 	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	NickStyle.apply(name_l, r["rb"], r["col"])

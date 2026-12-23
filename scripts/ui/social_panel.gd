@@ -463,7 +463,7 @@ func _row(r: Dictionary, request := false) -> Control:
 	names.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	h.add_child(names)
 	var name_label := WoodUI.label(nick, 24, Color.WHITE, 5)
-	name_label.clip_text = true
+	WoodUI.fit_text(name_label)
 	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	NickStyle.apply(name_label, r.get("rb") == true, String(r.get("col", "")))
 	names.add_child(name_label)
@@ -475,6 +475,7 @@ func _row(r: Dictionary, request := false) -> Control:
 		under = Social.stage_name(r["rk"]) + " · " + under
 	var st_label := WoodUI.label(under, 18, GREEN if st != "off" and st != "game" else UI.CREAM, 4, UI.UI_FONT)
 	st_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	WoodUI.fit_text(st_label, Phone.CAPTION_MIN)
 	names.add_child(st_label)
 	if request:
 		h.add_child(_small("Принять", UI.GREEN, func(): _friend_act(nick, "accept")))
@@ -982,7 +983,7 @@ func _deck_picker() -> void:
 		var b := WoodUI.tab(deck_name + (" · черновик" if draft else ""), 22, Vector2(0, 56))
 		WoodUI.set_tab(b, true)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		WoodUI.fit_text(b)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(func(): _share_deck(e))
 		list.add_child(b)

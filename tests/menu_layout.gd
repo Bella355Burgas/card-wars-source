@@ -3,7 +3,7 @@ extends "res://tests/phone_ui.gd"
 ## a text of a window changes (a status, a clock, a hint, a hover) and no button, field, list or
 ## window may move or change its size. No server and no account are needed: made-up rows stand in.
 ##   godot --path . --resolution 2400x1080 -s res://tests/menu_layout.gd -- <output_dir> [phone|pc] [parts] [font]
-## `parts`: comma separated: play, lists, settings, rank, lobby, social, select, train.
+## `parts`: comma separated: play, lists, settings, rank, lobby, social, select, train, decks, table.
 ## `font`: «Шрифт» of the settings (0.85, 1.0, 1.15, 1.3).
 ## The rest (the screenshots, the checks of a phone) is as in phone_ui.gd. Exit code 1 on a problem.
 
@@ -30,7 +30,7 @@ func _run() -> void:
 	await _wait(1.0)
 	main.show_title()
 	await _wait(0.4)
-	for p in ["play", "lists", "settings", "rank", "lobby", "social", "select", "train"]:
+	for p in ["play", "lists", "settings", "rank", "lobby", "social", "select", "train", "decks", "table"]:
 		if _part(p):
 			await call("_p_" + p)
 	print("MENU %s font=%s shots=%d fails=%d" % ["phone" if phone else "pc", font, shots, fails])
@@ -170,7 +170,7 @@ func _p_lists() -> void:
 	var dlg: Control = main.find_children("*", "PanelContainer", true, false).filter(func(c): return c.get_script() == Bug)[0]
 	await _still("bug_status", dlg, func(): dlg._status.text = "Не получилось отправить. Нет связи с сервером")
 	await _still("bug_replay", dlg, func():
-		dlg._drop.visible = true
+		dlg._show_drop(true)
 		dlg._replay_label.text = "Реплей: Волшебник против Принцессы Бубльгум · 04.11 15:20 · поражение")
 	shots += 1
 	await RenderingServer.frame_post_draw
@@ -207,7 +207,7 @@ func _p_settings() -> void:
 	await _check("gamepad")
 	var pad_over: Control = main.overlay.get_child(main.overlay.get_child_count() - 1)
 	var b1: Button = pad_over.find_children("*", "GridContainer", true, false)[0].get_child(1)
-	await _still("gamepad_wait", pad_over, func(): b1.text = "Нажми кнопку")
+	await _still("gamepad_wait", pad_over, func(): b1.text = "Нажми" if phone else "Нажми кнопку")
 	await _close_overlays()
 	if not phone:
 		main.show_controls()
@@ -241,6 +241,7 @@ func _p_rank() -> void:
 	main.ranked._close_window()
 	await _close_overlays()
 	main.show_title()
+	await _leaders()
 	main.ranked.show_quick()
 	await _wait(0.5)
 	await _check("quick")
@@ -459,3 +460,102 @@ func _p_train() -> void:
 	main.run = null
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://run_menu_layout.json"))
 	await _wait(0.3)
+
+
+## The table of the ranked players with the longest nicks.
+func _leaders() -> void:
+	var board = main.ranked.leaderboard
+	board.show()
+	await _wait(0.4)
+	var over: Control = board._root
+	var rows := []
+	for i in 50:
+		rows.append({"nick": LONG_NICK if i % 2 == 0 else "Очень_длинный_вт", "st": 11 - i % 12, "in": 999, "w": 12345, "l": 12345, "pts": 123456, "av": ""})
+	for i in rows.size():
+		var r: Dictionary = rows[i].duplicate()
+		r.merge({"place": i + 1, "rb": false, "col": ""})
+		board._list.add_child(board._row(r, i == 4))
+	board._note.visible = false
+	await _wait(0.4)
+	await _check("leaders_50")
+	board.close()
+	await _close_overlays()
+	main.show_title()
+
+
+## The builder: a deck with the longest card names, the saved decks, the sets and the heroes.
+func _p_decks() -> void:
+	main.show_deck_builder("")
+	await _wait(1.0)
+	var b = main._open_builder()
+	var ids: Array = b._tiles.keys()
+	ids.sort_custom(func(x, y): return String(CardDB.get_def(x)["name"]).length() > String(CardDB.get_def(y)["name"]).length())
+	var deck := {}
+	for id in ids.slice(0, 13):
+		deck[id] = 3
+	b._load_state(LONG_DECK.left(CardDB.CUSTOM_NAME_MAX), b._lands.duplicate(), deck, "peppermint_butler")
+	await _wait(0.6)
+	await _check("builder_long")
+	var v: VBoxContainer = b._open_popup("Мои колоды")
+	var list := VBoxContainer.new()
+	for i in 6:
+		list.add_child(b._saved_row({"name": LONG_DECK if i % 2 == 0 else "Колода", "lands": [], "deck": {}}))
+	b._popup_list(v, list, minf(760.0 * WoodUI.font_scale, b.size.x - 120.0), 6, 70.0 * WoodUI.font_scale)
+	await _wait(0.4)
+	await _check("builder_saved")
+	b._close_popup()
+	await _wait(0.1)
+	b._show_sets()
+	await _wait(0.4)
+	await _check("builder_sets")
+	b._close_popup()
+	await _wait(0.1)
+	b._show_heroes()
+	await _wait(0.6)
+	await _check("builder_heroes")
+	b._close_popup()
+	await _close_overlays()
+	main.show_title()
+	await _wait(0.3)
+
+
+## The table: the longest nicks and hero names on the panels, every line of the phase.
+func _p_table() -> void:
+	for it in [["one", ["huntress_wizard", "peppermint_butler"]], ["teams", ["peppermint_butler", "magic_man", "huntress_wizard", "marceline"]],
+			["three", ["peppermint_butler", "magic_man", "huntress_wizard"]]]:
+		main.show_title()
+		await _wait(0.3)
+		main.sandbox_start.start(it[1].map(func(h): return h if CardDB.has_hero(h) else "peppermint_butler"))
+		await _wait(1.6)
+		await _idle()
+		var b = main.board
+		b.sb_panel.visible = false
+		for p in main.game.players.size():
+			main.game.players[p].name = ["Мятный Дворецкий", "Огненная Принцесса", "Джейк (Парный турнир)", "Охотница-колдунья"][p]
+		for key in b.hero_ui:
+			b.hero_ui[key]["side"] = -1
+		b._update_hud()
+		await _wait(0.3)
+		await _check("table_%s_heroes" % it[0])
+		_snow_ok("table_%s" % it[0])
+		if it[0] == "one":
+			b.watch_nicks = [LONG_NICK, "Очень_длинный_вт"]
+			for key in b.hero_ui:
+				b.hero_ui[key]["side"] = -1
+			b._update_hud()
+			await _wait(0.3)
+			await _check("table_nicks")
+			for t in ["Первый ход: без флюпов и атак", "Атака: жми на своих существ" if phone else "Атака: кликай по своим существам", "Ход соперника — смотри и жди"]:
+				b.phase_label.text = t
+				b._fit_font(b.phase_label, b.phase_label.size.x, 30 if phone else 18, b.P_FONT if phone else 13)
+				await _check("table_phase")
+	main.show_title()
+	await _wait(0.4)
+
+
+## The snow of a button lies on it (it once was moved and doubled over the next button's text).
+func _snow_ok(name: String) -> void:
+	for n in main.board.find_children("*", "Control", true, false):
+		if n.is_in_group("winter") and n.get_parent() is Button and n.scale != Vector2.ONE:
+			print("FAIL %s: the snow of «%s» is not on it" % [name, n.get_parent().text])
+			fails += 1

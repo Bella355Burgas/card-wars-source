@@ -964,6 +964,8 @@ func show_gamepad() -> void:
 		pad.capture = Callable()
 		_close_overlay(root)
 		show_settings())
+	# A phone: three pairs side by side, so all of it is on the screen at once.
+	var pair_w := floorf((room_w(1000.0) - 5.0 * 10.0) / 3.0)
 	if phone_layout:
 		v.add_child(_phone_header("Геймпад", close))
 	else:
@@ -972,14 +974,16 @@ func show_gamepad() -> void:
 	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(name_l)
 	var grid := GridContainer.new()
-	grid.columns = 4
-	grid.add_theme_constant_override("h_separation", 16)
+	grid.columns = 6 if phone_layout else 4
+	grid.add_theme_constant_override("h_separation", 10 if phone_layout else 16)
 	grid.add_theme_constant_override("v_separation", 6 if phone_layout else 8)
 	v.add_child(grid)
 	var buttons := {}
 	var refresh := func():
 		for id in buttons:
 			buttons[id].text = pad.binds_text(id)
+	var names := {}
+	var keys := {}
 	for a in pad.ACTIONS:
 		var id: String = a[0]
 		var name_t := WoodUI.label(a[1], 22, UI.CREAM, 5, UI.UI_FONT)
@@ -989,12 +993,13 @@ func show_gamepad() -> void:
 		grid.add_child(name_t)
 		var b := WoodUI.button(pad.binds_text(id), UI.BLUE, 20, Vector2(190, 46))
 		if phone_layout:
-			WoodUI.fit_text(name_t)
-			b.custom_minimum_size.x = floorf((room_w(1000.0) - 48.0) * 0.5) - 230.0
-		WoodUI.fit_text(b)
+			name_t.custom_minimum_size.x = floorf(pair_w * 0.5)
+			b.custom_minimum_size = Vector2(ceilf(pair_w * 0.5), Phone.TOUCH)
+			WoodUI.fit_text(name_t, Phone.FONT_MIN, 2, 19, names)
+		WoodUI.fit_text(b, Phone.FONT_MIN, 1, 0, keys)
 		buttons[id] = b
 		b.pressed.connect(func():
-			b.text = "Нажми кнопку"
+			b.text = "Нажми" if phone_layout else "Нажми кнопку"
 			pad.capture = func(bind: String):
 				if bind != "":
 					pad.set_bind(id, bind)
@@ -1046,13 +1051,14 @@ func show_controls() -> void:
 	var refresh := func():
 		for id in buttons:
 			buttons[id].text = kn.keys_text(id)
+	var keys := {}      # the texts of the keys: one font
 	for a in kn.ACTIONS:
 		var id: String = a[0]
 		var name_l := WoodUI.label(a[1], 24, UI.CREAM, 5, UI.UI_FONT)
 		name_l.custom_minimum_size.x = 250
 		grid.add_child(name_l)
-		var b := WoodUI.button(kn.keys_text(id), UI.BLUE, 20, Vector2(250, 48))
-		WoodUI.fit_text(b)
+		var b := WoodUI.button(kn.keys_text(id), UI.BLUE, 20, Vector2(350, 48))
+		WoodUI.fit_text(b, 13, 1, 0, keys)
 		buttons[id] = b
 		b.pressed.connect(func():
 			b.text = "Нажми клавишу"
@@ -1324,10 +1330,11 @@ func show_rules() -> void:
 		text.scroll_to_line(0)
 		for j in buttons.size():
 			WoodUI.set_tab(buttons[j], j == i)
+	var tab_names := {}
 	for i in sections.size():
 		var b := WoodUI.tab(sections[i][0], 22, Vector2(tab_w - 12.0, 54))
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		WoodUI.fit_text(b, Phone.FONT_MIN, 1, 0, tab_names)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(pick.bind(i))
 		tabs.add_child(b)
@@ -2348,14 +2355,14 @@ func _replay_row(list_root: Control, d: Dictionary) -> Control:
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(col)
 	var title := WoodUI.label(Replay.title(d), 28, Color.WHITE, 6)
-	WoodUI.fit_text(title)
+	WoodUI.fit_text(title, Phone.FONT_MIN, 2 if phone_layout else 1, 20)
 	col.add_child(title)
 	var mode_name: String = MODE_NAMES.get(d.get("mode", ""), "")
 	if AILevels.ids().has(d.get("level")):
 		mode_name += " · " + AILevels.level(d["level"])["name"].to_lower()
 	var sub := "%s · %s · %s · ходов: %d" % [_replay_date(d), mode_name, Replay.result(d), int(d.get("turns", 0))]
 	var sub_l := WoodUI.label(sub, 20, UI.CREAM, 4, UI.UI_FONT)
-	WoodUI.fit_text(sub_l)
+	WoodUI.fit_text(sub_l, Phone.CAPTION_MIN)
 	col.add_child(sub_l)
 	var watch := WoodUI.button("Смотреть", UI.GREEN, 24, Vector2(170, 56))
 	watch.size_flags_vertical = Control.SIZE_SHRINK_CENTER

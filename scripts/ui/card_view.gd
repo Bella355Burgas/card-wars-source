@@ -99,8 +99,7 @@ static func quick_texture(id: String, ready: Callable) -> Texture2D:
 	_waiting[id].append(ready)
 	if not _loading.has(id):
 		_queue.erase(id)
-		_queue.push_front(id)
-	_ask()
+		_queue.push_front(id)      # poll_prefetch asks for it next frame: the small copies of a whole list go first
 	return small
 
 

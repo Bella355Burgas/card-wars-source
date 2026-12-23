@@ -18,6 +18,7 @@ var keys := 0
 var by_number := 0       # cards put on a zone by the keys 1-4
 var looked := false      # the discard pile was looked through by the keys
 var hover_ok := false    # the card under the table frame was lifted as under the mouse
+var stray := 0           # a card shown big that nobody asked for
 
 
 func _initialize() -> void:
@@ -169,6 +170,9 @@ func _run() -> void:
 			# A window: the start hand, a list of cards to pick from, a menu, a curtain.
 			if board.mulligan_panel.visible:
 				await _nav_press(func(c): return c is Button and c.text == "Оставить", "«Оставить»")
+			elif board.inspect_layer.visible:
+				stray += 1
+				await _key(KEY_ENTER)
 			elif not kn.targets().is_empty():
 				if kn.keyboard and kn.current != null and is_instance_valid(kn.current) and kn.targets().has(kn.current):
 					await _key(KEY_ENTER)
@@ -222,6 +226,7 @@ func _run() -> void:
 		await _key(KEY_E)
 	board = main.board
 	_check(board != null and board.game != null and board.game.phase == "over", "the game reached its end")
+	_check(stray == 0, "no card opened big by itself: %d" % stray)
 	_check(played >= 2, "cards played by the keys: %d" % played)
 	_check(by_number >= 1, "cards put on a zone by its number: %d" % by_number)
 	_check(looked, "the discard pile was opened by the keys")

@@ -311,6 +311,8 @@ var _kb_draw: Control           # draws that frame over the table
 var _kb_lit = null               # the card that shows the frame (CardView.focused)
 var _kb_covered := false         # a window of the main screen is over the table (_kb_free)
 var _kb_cover_frame := -1
+var _kb_shown_at := -KB_AFTER_CURTAIN      # when the hands were shown, a curtain has just gone (_kb_press)
+const KB_AFTER_CURTAIN := 400    # ms
 var _mulligan_keep: Button
 ## «Песочница» (scripts/core/sandbox.gd): the table is set up by hand, every seat is played from
 ## here unless its AI is on, all hands are open, and «Шаг назад» takes back any step.
@@ -1721,6 +1723,8 @@ func set_viewer(p: int) -> void:
 
 
 func set_hands_hidden(v: bool) -> void:
+	if hide_hands and not v:
+		_kb_shown_at = Time.get_ticks_msec()
 	hide_hands = v
 	sync()
 
@@ -3182,6 +3186,9 @@ func _kb_move(dir: Vector2, edge := false) -> void:
 
 
 func _kb_press() -> void:
+	# The second press on a curtain's button («В бой!») comes when the curtain has gone: not for the table.
+	if Time.get_ticks_msec() - _kb_shown_at < KB_AFTER_CURTAIN:
+		return
 	var t := _kb_current()
 	if not t.is_empty():
 		t["act"].call()

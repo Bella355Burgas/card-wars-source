@@ -20,6 +20,7 @@ var kn
 var pad
 var fails := 0
 var presses := 0
+var stray := 0           # a card shown big that nobody asked for
 var played := 0
 var attacked := 0
 var chosen := 0
@@ -322,6 +323,9 @@ func _game() -> void:
 		if not board._kb_free():
 			if board.mulligan_panel.visible:
 				await _nav_press(func(c): return c is Button and c.text == "Оставить", "«Оставить»")
+			elif board.inspect_layer.visible:
+				stray += 1
+				await _btn(JOY_BUTTON_A)
 			elif board.picker_layer.visible and board._choice != null:
 				if _frame_ok():
 					await _btn(JOY_BUTTON_A)
@@ -446,6 +450,7 @@ func _game() -> void:
 	if board != null and board.game != null and board.game.phase == "over":
 		for l in board._log_lines.slice(-12):
 			print("    ", l.strip_edges())
+	_check(stray == 0, "no card opened big by itself: %d" % stray)
 	_check(played >= 2, "cards played by the pad: %d" % played)
 	_check(attacked >= 1, "attacks by the pad: %d" % attacked)
 	_check(chosen >= 2, "choices made by the pad: %d" % chosen)

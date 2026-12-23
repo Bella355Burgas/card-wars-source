@@ -5,7 +5,8 @@ extends RefCounted
 ## nick over it); while we sit, the free places are not shown. A right click (a long press on a phone)
 ## or a click on our own avatar: «Встать». A click on another player throws a snowball at them: it
 ## flies, splashes and the snow slides down their avatar; one throw in COOLDOWN seconds. Every avatar
-## wears a New Year thing: a hat, a scarf or a sweater, the same one for a nick every time.
+## wears a New Year thing: a hat, a scarf or a sweater. The picture and what lives in it (the fire, the
+## lamps, the snow behind the window, the clock) is ny_room_art.gd.
 ##
 ## The server does not keep the room yet: the client is ready for it, the places are marked
 ## «TODO(server)» (ops ny_room, ny_sit, ny_stand, ny_snow, see _send and on_server). Until then the
@@ -19,10 +20,11 @@ const FitCenter = preload("res://scripts/ui/fit_center.gd")
 const Avatar = preload("res://scripts/net/avatar.gd")
 const AvatarView = preload("res://scripts/ui/avatar_view.gd")
 const CardDB = preload("res://scripts/core/card_db.gd")
+const Art = preload("res://scripts/ui/main/ny_room_art.gd")
 
 const TITLE := "Новогодняя ёлка"
-const PICTURE := "res://assets/bg/new_year_room.jpg"
-const IMG := Vector2(2688, 1512)
+const SIGN := preload("res://assets/ny/sign.png")
+const IMG := Art.IMG
 ## The places were marked on the picture shown 2576 wide: their points are in those pixels.
 const MARK_K := 2688.0 / 2576.0
 ## Where the avatar of each place stands (its middle), on the picture 2576×1449.
@@ -54,6 +56,7 @@ const FAR_Y := 620.0
 const NEAR_Y := 1350.0
 const FAR_D := 74.0
 const NEAR_D := 128.0
+const TOP_Z := 30                    # the buttons and the board: over the nicks and the snowballs
 const COOLDOWN := 10.0               # seconds between two snowballs of ours
 const MIN_BALL := 7.0                # the least radius of a flying snowball, in pixels of the screen
 const FAKE_NICKS := ["Финн", "Джейк", "Марси", "Бубльгум", "Ледяной", "Пепперминт", "Лимонхват", "Пламя",
@@ -71,6 +74,8 @@ var clock := 0.0                     # seconds the room is open (the movie write
 var next_throw := 0.0                # clock when we may throw again
 var _cool: Control = null
 var _count: Label = null
+var _sign: Control = null            # the board with the name of the room
+var art: Art = null                  # the picture and what lives in it
 var _popup: Control = null
 var _fake_next := 2.0
 var _my_look := Vector2i(-1, -1)     # what we wore the last time we sat
@@ -132,12 +137,9 @@ func open(with_fakes := false, play_demo := false) -> void:
 	room.size = IMG
 	room.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(room)
-	var pic := TextureRect.new()
-	pic.texture = load(PICTURE)
-	pic.size = IMG
-	pic.stretch_mode = TextureRect.STRETCH_SCALE
-	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	room.add_child(pic)
+	art = Art.new()
+	room.add_child(art)
+	art.tick(0.0)
 	seats.clear()
 	for i in SEATS.size():
 		var s := Seat.new()
@@ -179,6 +181,7 @@ func close() -> void:
 	m._close_overlay(root)
 	root = null
 	room = null
+	art = null
 	seats.clear()
 
 
@@ -187,11 +190,9 @@ func _build_bar() -> void:
 	back.name = "Back"
 	back.pressed.connect(close)
 	root.add_child(back)
-	var title := WoodUI.label(TITLE, 56, WoodUI.GOLD, 12, null, false)
-	title.name = "Title"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(title)
+	_sign = Sign.new()
+	_sign.name = "Title"
+	root.add_child(_sign)
 	_count = WoodUI.label("", 26, UI.CREAM, 6, UI.UI_FONT)
 	_count.name = "Count"
 	_count.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -199,6 +200,8 @@ func _build_bar() -> void:
 	_cool = Cooldown.new()
 	_cool.room = self
 	root.add_child(_cool)
+	for c: Control in [back, _sign, _count, _cool]:
+		c.z_index = TOP_Z
 
 
 ## The picture covers the screen; when the screen is wider than the picture its top and bottom are
@@ -222,9 +225,15 @@ func _layout() -> void:
 	var safe := FitCenter.safe_rect(root, 12.0)
 	var back: Control = root.get_node("Back")
 	back.position = safe.position
-	var title: Control = root.get_node("Title")
-	title.size = Vector2(safe.size.x, 0)
-	title.position = Vector2(safe.position.x, safe.position.y - 6)
+	_sign.scale = Vector2.ONE * 0.66
+	_sign.position = Vector2(safe.get_center().x - _sign.size.x * 0.5, -4)
+	if m.phone_layout:
+		# The top of the picture is cut: the board hangs between the star of the tree and the fireplace.
+		_sign.scale = Vector2.ONE * (480.0 * k / _sign.size.x)
+		_sign.position = off + Vector2(1605, 0) * k - Vector2(_sign.size.x * 0.5, 0)
+		_sign.position.y = -4.0 - _sign.pivot_offset.y * (1.0 - _sign.scale.y)
+	else:
+		_sign.position.y = -4.0 - _sign.pivot_offset.y * (1.0 - _sign.scale.y)
 	if m.phone_layout:
 		# A phone: the count under «Назад», the snowball at the right under the players online,
 		# where no place is; both smaller.
@@ -258,6 +267,7 @@ func sit(i: int) -> void:
 	me_seat = i
 	_my_look = new_look(_my_look)
 	seats[i].set_player(my_nick(), m.account.texture() if m.account != null else null, true, _my_look)
+	seats[i].land()
 	# TODO(server): the server keeps "look" with the place and sends it to everyone (ny_sit, ny_room).
 	_send({"op": "ny_sit", "seat": i, "look": [_my_look.x, _my_look.y]})
 	_refresh()
@@ -277,6 +287,7 @@ func stand() -> void:
 func open_popup(s: Seat) -> void:
 	_close_popup()
 	var b := WoodUI.button("Встать", WoodUI.RED, 26, Vector2(170, 56))
+	b.z_index = TOP_Z
 	root.add_child(b)
 	var at := room.position + (s.position + Vector2(s.size.x + 6, s.size.y * 0.5)) * room.scale
 	b.position = Vector2(clampf(at.x, 0, root.size.x - 180), clampf(at.y - 28, 0, root.size.y - 60))
@@ -391,6 +402,8 @@ func _put(i: int, nick: String, av: String, look: Variant = null) -> void:
 	if old >= 0:
 		seats[old].clear_player()
 	seats[i].set_player(nick, Avatar.cached(nick, av), false, look_of(look, nick))
+	if clock > 1.0:                      # not those who sat here before we came
+		seats[i].land()
 
 
 func _seat_of(nick: String) -> int:
@@ -491,15 +504,19 @@ class Ticker extends Node:
 
 	func _process(delta: float) -> void:
 		room.clock += delta
+		if room.art != null:
+			room.art.tick(room.clock)
+		for s in room.seats:
+			s.sway(room.clock)
+		if room._sign != null:
+			room._sign.rotation = sin(room.clock * 0.9) * 0.008
 		room._fake_tick()
 
 
 ## A place: free (a light ring, while we stand) or a player's avatar with the nick over it.
 class Seat extends Control:
-	const INK := Color(0.23, 0.16, 0.13)
 	const SNOW := Color(0.97, 0.99, 1.0)
 	const SHADE := Color(0.74, 0.84, 0.95)
-	const COLORS := [Color(0.82, 0.18, 0.2), Color(0.16, 0.55, 0.3), Color(0.2, 0.42, 0.78), Color(0.93, 0.66, 0.16)]
 	var room
 	var idx := 0
 	var d := 80.0
@@ -510,14 +527,64 @@ class Seat extends Control:
 	var _hover := false
 	var _snow: Array = []            # {"at": Vector2 (in the place), "t": clock when it hit}
 	var _bits: Array = []            # the splash: {"p", "v", "r"}
+	var _body: Control = null        # the avatar with its things: sways, jumps, is pushed by a snowball
+	var _name: Control = null        # the nick, over every avatar
+	var _landed := -9.0              # clock when the player sat down
+	var _pushed := -9.0              # clock when a snowball hit, and from which side
+	var _push := 1.0
 
 	func _ready() -> void:
+		_body = _layer(_draw_body)
+		_body.pivot_offset = Vector2(size.x * 0.5, size.y)
+		_body.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		_name = _layer(_draw_nick)
+		_name.z_index = 5
 		mouse_entered.connect(func():
 			_hover = true
-			queue_redraw())
+			_body.queue_redraw())
 		mouse_exited.connect(func():
 			_hover = false
-			queue_redraw())
+			_body.queue_redraw())
+
+	func _layer(draws: Callable) -> Control:
+		var c := Control.new()
+		c.size = size
+		c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		c.draw.connect(draws)
+		add_child(c)
+		return c
+
+	## Sat down just now: drops in with a bounce and a puff of snow.
+	func land() -> void:
+		_landed = room.clock
+		for k in 14:
+			var side := -1.0 if k % 2 == 0 else 1.0
+			_bits.append({"p": Vector2(size.x * (0.5 + side * 0.3), size.y * 0.95),
+				"v": Vector2(side * randf_range(0.5, 1.7), randf_range(-1.3, -0.3)) * d, "r": randf_range(0.05, 0.1) * d, "t": room.clock})
+		set_process(true)
+
+	## Every frame: only the transform of the avatar, nothing is drawn anew.
+	func sway(now: float) -> void:
+		if nick == "":
+			var k := 1.0 + 0.04 * sin(now * 2.2 + idx * 0.9) + (0.12 if _hover else 0.0)
+			_body.scale = Vector2(k, k)
+			_body.rotation = 0.0
+			return
+		var turn := sin(now * 1.3 + idx * 1.9) * 0.035
+		var stretch := sin(now * 2.1 + idx * 2.7) * 0.012
+		var up := 0.0
+		var a := now - _landed
+		if a < 0.75:
+			var fall := clampf(a / 0.16, 0.0, 1.0)
+			up = (1.0 - fall * fall) * 0.9
+			if a > 0.16:
+				stretch -= exp(-(a - 0.16) * 7.0) * cos((a - 0.16) * 22.0) * 0.24
+		var h := now - _pushed
+		if h < 0.8:
+			turn += _push * exp(-h * 6.0) * cos(h * 17.0) * 0.26
+		_body.rotation = turn
+		_body.scale = Vector2(1.0 - stretch, 1.0 + stretch)
+		_body.position.y = -up * d
 
 	func set_player(p_nick: String, p_tex: Texture2D, p_mine: bool, p_outfit := Vector2i.ZERO) -> void:
 		outfit = p_outfit
@@ -525,6 +592,11 @@ class Seat extends Control:
 		tex = p_tex
 		mine = p_mine
 		_snow.clear()
+		_bits.clear()
+		_landed = -9.0
+		_pushed = -9.0
+		_body.position = Vector2.ZERO
+		_body.pivot_offset = Vector2(size.x * 0.5, size.y * (0.5 if nick == "" else 1.0))
 		refresh()
 
 	func clear_player() -> void:
@@ -538,6 +610,8 @@ class Seat extends Control:
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		tooltip_text = ""
 		queue_redraw()
+		_body.queue_redraw()
+		_name.queue_redraw()
 
 	func _gui_input(e: InputEvent) -> void:
 		if not (e is InputEventMouseButton and e.pressed):
@@ -562,10 +636,12 @@ class Seat extends Control:
 		var c := size * 0.5
 		var r := d * 0.5
 		var p := c + (at - c).limit_length(r * 0.7)
-		_snow.append({"at": p, "t": room.clock})
-		for k in 12:
+		_snow.append({"at": p, "t": room.clock, "turn": randf() * TAU})
+		_pushed = room.clock
+		_push = -1.0 if at.x > c.x else 1.0
+		for k in 16:
 			var a := randf() * TAU
-			_bits.append({"p": p, "v": Vector2(cos(a), sin(a) - 0.6) * randf_range(0.6, 1.6) * d, "r": randf_range(0.035, 0.07) * d,
+			_bits.append({"p": p, "v": Vector2(cos(a), sin(a) - 0.6) * randf_range(0.6, 1.6) * d, "r": randf_range(0.04, 0.09) * d,
 				"t": room.clock})
 		set_process(true)
 
@@ -576,35 +652,30 @@ class Seat extends Control:
 			b["p"] += b["v"] * delta
 		_bits = _bits.filter(func(b): return now - b["t"] < 0.6)
 		_snow = _snow.filter(func(s): return now - s["t"] < 4.5)
-		queue_redraw()
+		_body.queue_redraw()
 		if _bits.is_empty() and _snow.is_empty():
 			set_process(false)
 
+	## Under the avatar: its soft shadow on the seat.
 	func _draw() -> void:
+		if nick == "":
+			return
+		draw_set_transform(Vector2(size.x * 0.5, size.y * 0.97), 0.0, Vector2(1.0, 0.3))
+		for k in 4:
+			draw_circle(Vector2.ZERO, d * (0.62 - 0.07 * k), Color(0, 0, 0, 0.13))
+		draw_set_transform(Vector2.ZERO)
+
+	func _draw_body() -> void:
 		var c := size * 0.5
 		var r := d * 0.5
 		if nick == "":
-			_draw_free(c, r)
+			Art.stamp(_body, Art.FREE, c, r, Color(1.0, 0.9, 0.5) if _hover else Color(1, 1, 1, 0.8))
 			return
 		_draw_face(c, r)
 		var o := outfit
-		match o.x:
-			0: _draw_hat(c, r, COLORS[0] if o.y != 0 else Color(0.2, 0.55, 0.32))
-			1: _draw_scarf(c, r, COLORS[o.y])
-			_: _draw_sweater(c, r, COLORS[o.y])
+		# the hat sits on the top of the head, not on the eyes
+		Art.stamp(_body, o.x * 4 + o.y, c - Vector2(0, r * 0.26 if o.x == 0 else 0.0), r)
 		_draw_snow(c, r)
-		_draw_nick(c, r)
-
-	func _draw_free(c: Vector2, r: float) -> void:
-		draw_circle(c, r * 0.8, Color(1, 1, 1, 0.28 if _hover else 0.12))
-		var col := Color(1.0, 0.86, 0.35, 0.95) if _hover else Color(1, 1, 1, 0.7)
-		var n := 16
-		for i in n:
-			var a0 := TAU * i / n
-			draw_arc(c, r * 0.8, a0, a0 + TAU / n * 0.55, 4, col, maxf(2.0, r * 0.07), true)
-		var w := r * 0.28
-		draw_line(c - Vector2(w, 0), c + Vector2(w, 0), col, maxf(2.0, r * 0.09))
-		draw_line(c - Vector2(0, w), c + Vector2(0, w), col, maxf(2.0, r * 0.09))
 
 	func _draw_face(c: Vector2, r: float) -> void:
 		var ring := maxf(2.0, r * 0.1)
@@ -615,91 +686,16 @@ class Seat extends Control:
 			var dir := Vector2(cos(a), sin(a))
 			pts.append(c + dir * (r - ring * 0.5))
 			uvs.append(Vector2(0.5, 0.5) + dir * 0.5)
-		draw_circle(c + Vector2(0, r * 0.08), r * 1.02, Color(0, 0, 0, 0.35))
 		if tex != null:
-			draw_colored_polygon(pts, Color.WHITE, uvs, tex)
+			_body.draw_colored_polygon(pts, Color.WHITE, uvs, tex)
 		else:
-			draw_colored_polygon(pts, AvatarView.nick_color(nick))
+			_body.draw_colored_polygon(pts, AvatarView.nick_color(nick))
 			var letter := nick.left(1).to_upper()
 			var fs := int(r * 1.05)
 			var font := UI.DISPLAY_FONT
 			var ts := font.get_string_size(letter, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
-			draw_string(font, Vector2(c.x - ts.x * 0.5, c.y + font.get_ascent(fs) * 0.42), letter, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
-		var ring_col := Color(1.0, 0.84, 0.3) if mine else (Color(1.0, 0.92, 0.6) if _hover else Color(1, 1, 1, 0.9))
-		draw_arc(c, r - ring * 0.5, 0, TAU, 40, ring_col, ring, true)
-
-	## A Santa hat on the top, a bit to the side.
-	func _draw_hat(c: Vector2, r: float, col: Color) -> void:
-		var p := func(x: float, y: float) -> Vector2: return c + Vector2(x, y) * r
-		var body := PackedVector2Array([p.call(-0.78, -0.55), p.call(-0.45, -1.15), p.call(0.05, -1.55), p.call(0.55, -1.62),
-			p.call(1.02, -1.35), p.call(0.72, -0.86)])
-		draw_colored_polygon(body, col)
-		var line := body.duplicate()
-		line.append(body[0])
-		draw_polyline(line, INK, maxf(1.5, r * 0.06), true)
-		draw_line(p.call(-0.2, -1.2), p.call(0.4, -1.45), col.lightened(0.25), maxf(1.0, r * 0.07))
-		var w := r * 0.26
-		draw_line(p.call(-0.82, -0.52), p.call(0.78, -0.88), INK, w + maxf(2.0, r * 0.1))
-		draw_circle(p.call(-0.82, -0.52), (w + maxf(2.0, r * 0.1)) * 0.5, INK)
-		draw_circle(p.call(0.78, -0.88), (w + maxf(2.0, r * 0.1)) * 0.5, INK)
-		draw_line(p.call(-0.82, -0.52), p.call(0.78, -0.88), SNOW, w)
-		draw_circle(p.call(-0.82, -0.52), w * 0.5, SNOW)
-		draw_circle(p.call(0.78, -0.88), w * 0.5, SNOW)
-		draw_circle(p.call(1.02, -1.35), r * 0.2 + maxf(1.0, r * 0.05), INK)
-		draw_circle(p.call(1.02, -1.35), r * 0.2, SNOW)
-		draw_circle(p.call(0.96, -1.42), r * 0.07, Color.WHITE)
-
-	## A knitted scarf round the bottom, its end hanging.
-	func _draw_scarf(c: Vector2, r: float, col: Color) -> void:
-		var w := r * 0.3
-		var line := maxf(1.5, r * 0.06)
-		var a0 := deg_to_rad(22.0)
-		var a1 := deg_to_rad(158.0)
-		draw_arc(c, r * 0.86, a0, a1, 28, INK, w + line * 2.0, true)
-		draw_arc(c, r * 0.86, a0, a1, 28, col, w, true)
-		for k in 7:
-			var a := lerpf(a0 + 0.12, a1 - 0.12, k / 6.0)
-			var q := c + Vector2(cos(a), sin(a)) * r * 0.86
-			draw_circle(q, w * 0.14, Color(1, 1, 1, 0.85))
-		var tail := PackedVector2Array([c + Vector2(0.18, 0.7) * r, c + Vector2(0.52, 0.66) * r, c + Vector2(0.62, 1.32) * r,
-			c + Vector2(0.3, 1.36) * r])
-		draw_colored_polygon(tail, col.darkened(0.08))
-		var tl := tail.duplicate()
-		tl.append(tail[0])
-		draw_polyline(tl, INK, line, true)
-		draw_line(c + Vector2(0.24, 0.92) * r, c + Vector2(0.55, 0.9) * r, Color(1, 1, 1, 0.85), maxf(1.0, r * 0.07))
-		draw_line(c + Vector2(0.27, 1.12) * r, c + Vector2(0.59, 1.1) * r, Color(1, 1, 1, 0.85), maxf(1.0, r * 0.07))
-		for k in 4:
-			var x := lerpf(0.32, 0.6, k / 3.0)
-			draw_line(c + Vector2(x, 1.34) * r, c + Vector2(x + 0.02, 1.5) * r, col.darkened(0.2), maxf(1.0, r * 0.05))
-
-	## An ugly sweater on the lower part of the avatar.
-	func _draw_sweater(c: Vector2, r: float, col: Color) -> void:
-		var top := 0.38
-		var a0 := asin(top)
-		var pts := PackedVector2Array()
-		for i in 25:
-			var a := lerpf(a0, PI - a0, i / 24.0)
-			pts.append(c + Vector2(cos(a), sin(a)) * r * 0.97)
-		var line := maxf(1.5, r * 0.06)
-		draw_colored_polygon(pts, col)
-		var edge := pts.duplicate()
-		edge.append(pts[0])
-		draw_polyline(edge, INK, line, true)
-		var half := sqrt(1.0 - top * top) * 0.97
-		draw_line(c + Vector2(-half, top) * r, c + Vector2(half, top) * r, col.darkened(0.3), maxf(2.0, r * 0.12))
-		# the collar
-		draw_arc(c + Vector2(0, top * r), r * 0.26, 0.0, PI, 12, col.darkened(0.3), maxf(2.0, r * 0.1), true)
-		# a zigzag of snow and the dots
-		var zig := PackedVector2Array()
-		var y := 0.62
-		var span := sqrt(1.0 - y * y) * 0.9
-		for k in 9:
-			var x := lerpf(-span, span, k / 8.0)
-			zig.append(c + Vector2(x, y + (0.07 if k % 2 == 0 else -0.07)) * r)
-		draw_polyline(zig, Color(1, 1, 1, 0.92), maxf(1.0, r * 0.07), true)
-		for x in [-0.4, 0.0, 0.4]:
-			draw_circle(c + Vector2(x, 0.83) * r, r * 0.055, Color(1, 1, 1, 0.92))
+			_body.draw_string(font, Vector2(c.x - ts.x * 0.5, c.y + font.get_ascent(fs) * 0.42), letter, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+		Art.stamp(_body, Art.RING_MINE if mine else Art.RING, c, r, Color(1.0, 0.9, 0.55) if _hover and not mine else Color.WHITE)
 
 	## The snow of the snowballs that hit: a lump that slides down, a wet trail behind it, and the splash.
 	func _draw_snow(c: Vector2, r: float) -> void:
@@ -714,33 +710,45 @@ class Seat extends Control:
 			var a := clampf((4.5 - age) / 1.0, 0.0, 1.0)
 			var grow := clampf(age / 0.12, 0.3, 1.0)
 			if p.y > start.y + 1.0:
-				draw_line(start, p, Color(SHADE, 0.55 * a), r * 0.26 * (1.0 - slide * 0.4))
-				draw_line(start, p, Color(SNOW, 0.6 * a), r * 0.14)
+				_body.draw_line(start, p, Color(SHADE, 0.55 * a), r * 0.26 * (1.0 - slide * 0.4))
+				_body.draw_line(start, p, Color(SNOW, 0.6 * a), r * 0.14)
 			var k := r * grow * (1.0 - slide * 0.35)
-			draw_circle(p + Vector2(0, k * 0.08), k * 0.34, Color(SHADE, a))
-			draw_circle(p, k * 0.32, Color(SNOW, a))
-			draw_circle(p + Vector2(-k * 0.26, -k * 0.06), k * 0.2, Color(SNOW, a))
-			draw_circle(p + Vector2(k * 0.27, k * 0.02), k * 0.18, Color(SNOW, a))
-			draw_circle(p + Vector2(-k * 0.06, -k * 0.24), k * 0.17, Color(SNOW, a))
-			draw_circle(p + Vector2(-k * 0.1, -k * 0.1), k * 0.08, Color(1, 1, 1, a))
 			# drops left on the way
 			for j in 3:
 				var q := start.lerp(p, (j + 1) / 4.0) + Vector2((j - 1) * k * 0.3, 0)
-				draw_circle(q, k * 0.06, Color(SNOW, 0.8 * a))
+				_body.draw_circle(q, k * 0.06, Color(SNOW, 0.8 * a))
+			_body.draw_set_transform(p, float(s["turn"]) * 0.3, Vector2(1.0 + slide * 0.25, 1.0))
+			Art.stamp(_body, Art.LUMP, Vector2.ZERO, k * 0.95, Color(1, 1, 1, a))
+			_body.draw_set_transform(Vector2.ZERO)
 		for b in _bits:
 			var f: float = 1.0 - (now - b["t"]) / 0.6
-			draw_circle(b["p"], b["r"] * (0.5 + f * 0.5), Color(SNOW, clampf(f * 1.4, 0, 1)))
+			Art.stamp(_body, Art.LUMP, b["p"], b["r"] * (0.6 + f * 0.7), Color(1, 1, 1, clampf(f * 1.6, 0, 1)))
 
-	func _draw_nick(c: Vector2, r: float) -> void:
+	## The nick on a dark plate over the avatar.
+	func _draw_nick() -> void:
+		if nick == "":
+			return
+		var c := size * 0.5
+		var r := d * 0.5
 		var font := UI.UI_FONT if UI.UI_FONT != null else ThemeDB.fallback_font
-		var fs := maxi(18, int(r * 0.5))
+		var fs := maxi(20, int(r * 0.5))
 		var text := nick if nick.length() <= 14 else nick.left(13) + "…"
 		var ts := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
-		var o := outfit
-		var y :=c.y - r - (r * 0.62 if o.x == 0 else r * 0.12)
-		var pos := Vector2(c.x - ts.x * 0.5, y)
-		draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, maxi(3, fs / 4), Color(0.12, 0.07, 0.04, 0.95))
-		draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1.0, 0.86, 0.35) if mine else Color(1, 0.97, 0.9))
+		var y := c.y - r * (1.88 if outfit.x == 0 else 1.2)
+		var h := fs * 1.18
+		var box := Rect2(c.x - ts.x * 0.5 - fs * 0.42, y - h * 0.8, ts.x + fs * 0.84, h)
+		_name.draw_style_box(_plate(h), box)
+		_name.draw_string(font, Vector2(c.x - ts.x * 0.5, y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
+			Color(1.0, 0.86, 0.35) if mine else Color(1, 0.97, 0.9))
+
+	func _plate(h: float) -> StyleBoxFlat:
+		var s := StyleBoxFlat.new()
+		s.bg_color = Color(0.09, 0.045, 0.03, 0.72)
+		s.set_corner_radius_all(int(h * 0.5))
+		if mine:
+			s.border_color = Color(1.0, 0.8, 0.3, 0.9)
+			s.set_border_width_all(maxi(2, int(h * 0.07)))
+		return s
 
 
 ## A snowball on its way: an arc from a to b, then it hits.
@@ -757,6 +765,7 @@ class Ball extends Control:
 
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		z_index = 20                   # over every avatar and nick
 
 	func _process(delta: float) -> void:
@@ -784,16 +793,31 @@ class Ball extends Control:
 		for k in TRAIL:
 			var tt := maxf(0.0, _t - (k + 1) * 0.022)
 			var f := 1.0 - float(k) / TRAIL
-			draw_circle(_at(tt), r * (0.25 + 0.6 * f), Color(0.92, 0.96, 1.0, 0.55 * f))
-		var p := _at(_t)
-		draw_circle(p + Vector2(0, r * 0.12), r * 1.12, Color(0.18, 0.12, 0.1, 0.9))
-		draw_circle(p, r, Color(0.97, 0.99, 1.0))
-		# lumps that turn while it flies
-		var spin := _t * TAU * 1.5
-		for k in 3:
-			var ang := spin + TAU * k / 3.0
-			draw_circle(p + Vector2(cos(ang), sin(ang)) * r * 0.45, r * 0.22, Color(0.8, 0.87, 0.96))
-		draw_circle(p - Vector2(r * 0.32, r * 0.34), r * 0.26, Color.WHITE)
+			draw_circle(_at(tt), r * (0.25 + 0.6 * f), Color(0.92, 0.96, 1.0, 0.4 * f))
+			if k % 3 == 1:
+				Art.stamp(self, Art.FLAKE, _at(tt) + Vector2(sin(k * 9.0 + _t * 8.0), cos(k * 5.0)) * r * 1.2, r * 0.42 * f + 1.0, Color(1, 1, 1, f))
+		# it turns while it flies
+		draw_set_transform(_at(_t), _t * TAU * 1.2)
+		Art.stamp(self, Art.BALL, Vector2.ZERO, r * 0.98)
+		draw_set_transform(Vector2.ZERO)
+
+
+## The board with the name of the room: hangs from the top of the screen, snow on it.
+class Sign extends Control:
+	func _init() -> void:
+		size = SIGN.get_size()
+		pivot_offset = Vector2(size.x * 0.5, -60)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+
+	func _draw() -> void:
+		draw_texture(SIGN, Vector2.ZERO)
+		var font := WoodUI.BOLD
+		var fs := 66
+		var ts := font.get_string_size(TITLE, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+		var at := Vector2((size.x - ts.x) * 0.5, 138)
+		draw_string_outline(font, at + Vector2(0, 4), TITLE, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 18, Color(0.16, 0.07, 0.03))
+		draw_string(font, at, TITLE, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, WoodUI.GOLD)
 
 
 ## The snowball of ours at the bottom of the screen: dark while it cools, the seconds left on it.
@@ -804,6 +828,7 @@ class Cooldown extends Control:
 	func _init() -> void:
 		custom_minimum_size = Vector2(340, 92)
 		size = custom_minimum_size
+		texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func shake() -> void:
@@ -819,10 +844,7 @@ class Cooldown extends Control:
 		var c := Vector2(46 + dx, size.y * 0.5)
 		var r := 38.0
 		draw_style_box(_box(), Rect2(Vector2(dx, 6), size - Vector2(0, 12)))
-		draw_circle(c + Vector2(0, 3), r, Color(0.23, 0.16, 0.13))
-		draw_circle(c, r - 3, Color(0.97, 0.99, 1.0))
-		draw_circle(c + Vector2(9, 10), r * 0.45, Color(0.78, 0.86, 0.95))
-		draw_circle(c - Vector2(11, 11), r * 0.22, Color.WHITE)
+		Art.stamp(self, Art.BALL, c, r * 0.84)
 		var font := UI.UI_FONT if UI.UI_FONT != null else ThemeDB.fallback_font
 		var text := "Снежок готов"
 		if left > 0.0:

@@ -114,8 +114,8 @@ func tile(deck: String, small: bool) -> Dictionary:
 	var name: String = h.get("name", "Новая колода")
 	var name_l := WoodUI.text(name, 16 if small else 22, Color.WHITE if deck == "" else CardDB.hero_color(deck).lightened(0.25), true, 6)
 	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	name_l.custom_minimum_size = Vector2(fan_size.x, 0)
+	WoodUI.fit_text(name_l)
+	name_l.custom_minimum_size.x = fan_size.x
 	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(name_l)
 	var sym := 18 if small else 24

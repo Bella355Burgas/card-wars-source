@@ -39,6 +39,7 @@ var _clock: Label = null
 var _grid: GridContainer = null
 var _ready_btn: Button = null
 var _tiles := {}                    # deck -> PanelContainer
+var _tile_names := {}               # their names: one font (WoodUI.fit_text)
 var _phase := ""
 var _sel: Array = []                # the decks marked now
 var _until := 0                     # msec the phase ends here
@@ -531,13 +532,14 @@ func _deck_tile(deck: String) -> PanelContainer:
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tile.add_child(col)
 	var tile_size := _tile_size()
-	var pic: TextureRect = m._hero_card_rect(deck, tile_size)
+	# A phone is low: both rows of decks stand on the screen with the two lines of their names.
+	var pic: TextureRect = m._hero_card_rect(deck, Vector2(tile_size.x, minf(tile_size.y, 90.0) if Phone.active else tile_size.y))
 	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(pic)
 	var name_l := WoodUI.text(CardDB.hero(deck)["name"], 17 if Phone.active else 15)
 	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	WoodUI.fit_text(name_l)
-	name_l.custom_minimum_size = Vector2(tile_size.x, 0)
+	WoodUI.fit_text(name_l, Phone.CAPTION_MIN, 2, Phone.FONT_MIN, _tile_names)
+	name_l.custom_minimum_size.x = tile_size.x
 	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(name_l)
 	var mark := WoodUI.label("", 22, Color.WHITE, 6, UI.UI_FONT)

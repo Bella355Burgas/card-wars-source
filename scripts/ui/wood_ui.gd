@@ -150,34 +150,142 @@ static func steady(c: Control, texts: Array) -> void:
 	c.custom_minimum_size.x = maxf(c.custom_minimum_size.x, w)
 
 
-## The text never makes this Button or Label (of one line) wider: a long one takes a smaller font,
-## down to the least one, and only then ends with «…». Give it its width (custom_minimum_size or
-## the container's), and set .text as usual.
-static func fit_text(c: Control) -> void:
-	c.set_meta("fit_font", c.label_settings.font_size if c is Label else c.get_theme_font_size("font_size"))
+## The text fits its place, the place never moves: a text that fits has its usual font, a longer one
+## a smaller font, down to `least`; with `lines` 2 it then goes over to a second line (the room for it
+## is kept from the start), and only a text too long even for that ends with «…». A short text brings
+## the usual font back. For a Button or a Label; give it its width (custom_minimum_size or the
+## container's) and set .text as usual: it is measured anew when the text or the place changes, not
+## every frame. `wrap_at`: a font smaller than this is not worth one line, the second line comes first.
+## Buttons or rows side by side take one font for all: the same `group` ({} made by the caller).
+## Not for descriptions and chat messages: those wrap or scroll (meta "long_text" for the tests).
+static func fit_text(c: Control, least := Phone.FONT_MIN, lines := 1, wrap_at := 0, group = null) -> void:
+	var top: int = c.label_settings.font_size if c is Label else c.get_theme_font_size("font_size")
+	least = mini(top, least)
+	c.set_meta("fit_font", top)
+	c.set_meta("fit", {"top": top, "least": least, "lines": lines, "wrap_at": clampi(wrap_at, least, top), "key": ""})
+	c.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	if c is Button:
 		c.clip_text = true
-	c.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	c.draw.connect(func(): _fit_now.call_deferred(c))      # a new text and a new size both draw it anew
+		if lines > 1:      # a button wrapped in two lines is not higher than before
+			c.custom_minimum_size.y = maxf(c.custom_minimum_size.y,
+				ceilf(_tall(c, least, lines)) + c.get_theme_stylebox("normal").get_minimum_size().y + 2.0)
+	else:
+		if lines > 1:
+			c.max_lines_visible = lines
+			c.label_settings.line_spacing = minf(c.label_settings.line_spacing, -roundf(top * 0.12))
+		# Its height is the usual font's whatever the font is now: nothing under it moves.
+		var h := lines_height(c, 1)
+		if lines > 1:
+			var fs := maxi(c.get_meta("fit")["wrap_at"], least)
+			h = maxf(h, ceilf(_tall(c, fs, lines)) + 2.0)
+		c.custom_minimum_size.y = maxf(c.custom_minimum_size.y, h)
+		if c.vertical_alignment == VERTICAL_ALIGNMENT_TOP:
+			c.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	if group != null:
+		c.set_meta("fit_group", group)
+		if not group.has("all"):
+			group["all"] = []
+		group["all"].append(weakref(c))
+	if not c.has_meta("fit_on"):         # called again for a new place: the usual font set before it
+		c.set_meta("fit_on", true)
+		c.draw.connect(func(): _fit_now.call_deferred(c))      # a new text and a new size both draw it anew
+	c.queue_redraw()
+
+
+## The biggest font from `top` down to `least` this text fits `width` with, in one line.
+static func fit_px(font: Font, s: String, width: float, top: int, least: int) -> int:
+	for px in range(top, least, -1):
+		if font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x <= width:
+			return px
+	return mini(top, least)
+
+
+static func _fit_font(c: Control) -> Font:
+	return c.label_settings.font if c is Label else c.get_theme_font("font")
+
+
+static func _tall(c: Control, px: int, lines: int) -> float:
+	var gap: float = c.label_settings.line_spacing if c is Label else float(c.get_theme_constant("line_spacing"))
+	return _fit_font(c).get_height(px) * lines + gap * (lines - 1)
+
+
+static func _fit_room(c: Control) -> Vector2:
+	if c is Label:
+		return Vector2(c.size.x - 1.0, c.size.y)
+	# Two lines take the height the button was given, not the one they stretched it to.
+	var room: Vector2 = Vector2(c.size.x - 1.0, minf(c.size.y, maxf(c.custom_minimum_size.y, 1.0))) \
+		- c.get_theme_stylebox("normal").get_minimum_size()
+	if c.icon != null:
+		var iw := float(c.get_theme_constant("icon_max_width"))
+		room.x -= (iw if iw > 0.0 else float(c.icon.get_width())) + c.get_theme_constant("h_separation")
+	return room
 
 
 static func _fit_now(c) -> void:
-	if not is_instance_valid(c):
+	if not is_instance_valid(c) or not c.is_inside_tree() or c.size.x < 4.0:
 		return
-	var key := "%s %d" % [c.text, roundi(c.size.x)]
-	if c.get_meta("fit_key", "") == key:
+	var f: Dictionary = c.get_meta("fit")
+	var key := "%s %d %d" % [c.atr(c.text), roundi(c.size.x), roundi(c.size.y)]
+	if f["key"] == key:
 		return
-	c.set_meta("fit_key", key)
-	var room: float = c.size.x - (c.get_theme_stylebox("normal").get_minimum_size().x if c is Button else 0.0) - 1.0
-	var top: int = c.get_meta("fit_font")
-	var least := mini(top, Phone.FONT_MIN)
-	for px in range(top, least - 1, -1):
-		if c is Label:
+	f["key"] = key
+	f["px"] = _fit_need(c, f)
+	if not c.has_meta("fit_group"):
+		_fit_set(c, f["px"])
+		return
+	var g: Dictionary = c.get_meta("fit_group")
+	if not g.get("wait", false):
+		g["wait"] = true
+		_fit_all.call_deferred(g)
+
+
+## The font of one text by itself.
+static func _fit_need(c: Control, f: Dictionary) -> int:
+	var s: String = c.atr(c.text)
+	var room := _fit_room(c)
+	var font := _fit_font(c)
+	var one := fit_px(font, s, room.x, f["top"], f["wrap_at"] if f["lines"] > 1 else f["least"])
+	if f["lines"] < 2 or font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, one).x <= room.x:
+		return one
+	for px in range(f["top"], f["least"], -1):
+		if _fits_lines(c, s, room, px, f["lines"]):
+			return px
+	return f["least"]
+
+
+static func _fits_lines(c: Control, s: String, room: Vector2, px: int, lines: int) -> bool:
+	var font := _fit_font(c)
+	room.x -= 3.0            # the control breaks its lines a little sooner than the measure
+	for word in s.replace("-", "- ").split(" "):
+		if font.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x > room.x:
+			return false
+	var n := roundi(font.get_multiline_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, room.x, px).y / font.get_height(px))
+	return n <= lines and _tall(c, px, n) <= room.y
+
+
+static func _fit_set(c: Control, px: int) -> void:
+	var f: Dictionary = c.get_meta("fit")
+	var over := _fit_font(c).get_string_size(c.atr(c.text), HORIZONTAL_ALIGNMENT_LEFT, -1, px).x > _fit_room(c).x
+	var wrap := TextServer.AUTOWRAP_WORD_SMART if f["lines"] > 1 and over else TextServer.AUTOWRAP_OFF
+	if c.autowrap_mode != wrap:
+		c.autowrap_mode = wrap
+	if c is Label:
+		if c.label_settings.font_size != px:
 			c.label_settings.font_size = px
-		else:
-			c.add_theme_font_size_override("font_size", px)
-		if text_width(c, c.text) <= room:
-			break
+	elif c.get_theme_font_size("font_size") != px:
+		c.add_theme_font_size_override("font_size", px)
+
+
+## A group: the font of the one that needs the smallest.
+static func _fit_all(g: Dictionary) -> void:
+	g["wait"] = false
+	g["all"] = g["all"].filter(func(w): return w.get_ref() != null and not w.get_ref().is_queued_for_deletion())
+	var px := 1000
+	for w in g["all"]:
+		px = mini(px, w.get_ref().get_meta("fit").get("px", 1000))
+	for w in g["all"]:
+		if w.get_ref().is_inside_tree() and w.get_ref().get_meta("fit").has("px"):
+			_fit_set(w.get_ref(), px)
 
 
 ## The height of `n` lines of this Label: a status keeps it from the start, so the window does not

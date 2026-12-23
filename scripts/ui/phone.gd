@@ -9,6 +9,7 @@ const SCALE := 2.0            # content scale of a phone at «Масштаб» 1
 const ZOOMS := [0.85, 1.0, 1.15]   # «Масштаб» steps on a phone, times SCALE
 const TOUCH := 58.0           # the least side of what a finger presses, in units (×SCALE px at 1080 high)
 const FONT_MIN := 15          # the least font size of a text, in units
+const CAPTION_MIN := 12       # of a caption by its picture or title that is too long for FONT_MIN (as the table's P_FONT)
 const TOUCH_PART := 0.1       # tests: the least side of a pressed thing, part of the screen height
 
 static var active := OS.has_feature("mobile")

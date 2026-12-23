@@ -770,6 +770,9 @@ func show_deck_builder(start_code: String, on_pick := Callable(), note := "", he
 			on_pick.call(code))
 
 
+var _tile_names := {}             # the names of the tiles: one font (WoodUI.fit_text)
+
+
 func _hero_tile(id: String) -> PanelContainer:
 	var tile_size := Vector2(84, 115) if Phone.active else Main.HERO_TILE     # a phone: four in a row on the shortest screen
 	var hc := CardDB.hero_card(id)
@@ -786,9 +789,9 @@ func _hero_tile(id: String) -> PanelContainer:
 	# «Принцесса …» twice in a row says nothing: a name too long goes without the title.
 	if WoodUI.text_width(name_l, name_l.text) > tile_size.x:
 		name_l.text = name_l.text.trim_prefix("Принцесса ")
-	WoodUI.fit_text(name_l)
+	WoodUI.fit_text(name_l, Phone.CAPTION_MIN, 2, Phone.FONT_MIN, _tile_names)
 	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	name_l.custom_minimum_size = Vector2(tile_size.x, 0)
+	name_l.custom_minimum_size.x = tile_size.x
 	col.add_child(name_l)
 	tile.mouse_entered.connect(func():
 		tile.scale = Vector2.ONE * 1.05
@@ -867,18 +870,16 @@ func _hero_slot(parent: Control, title: String, color: Color, compact := false) 
 	col.add_child(head)
 	var title_l := WoodUI.text(title, 20, color.darkened(0.35), true)
 	title_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	head.add_child(title_l)
 	var random := WoodUI.button("Случайно", WoodUI.VIOLET, _phone_px(17), Vector2(0, 34))
 	WoodUI.steady(random, ["Случайно", "Вручную"])
 	var name_l := WoodUI.text("", 26 if compact or Phone.active else 32, WoodUI.INK, true)
-	name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	WoodUI.fit_text(name_l)
 	var buttons := head
 	if Phone.active:
 		# A phone: the seat's name and its hero on one line, the buttons (a finger high) under the deck.
 		title_l.size_flags_horizontal = Control.SIZE_FILL
 		title_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		title_l.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		head.add_child(name_l)

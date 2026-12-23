@@ -46,6 +46,7 @@ const TouchInput = preload("res://scripts/ui/touch_input.gd")
 const FitCenter = preload("res://scripts/ui/fit_center.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
 const HeroSelect = preload("res://scripts/ui/main/hero_select.gd")
+const ModeArt = preload("res://scripts/ui/main/mode_art.gd")
 const TrainMenu = preload("res://scripts/ui/main/train_menu.gd")
 const Lobby = preload("res://scripts/ui/main/lobby.gd")
 const Watch = preload("res://scripts/ui/main/watch.gd")
@@ -661,27 +662,27 @@ func show_play_menu() -> void:
 		_close_overlay(root)
 		what.call()
 	var modes := [
-		["Рейтинг", Color(0.85, 0.66, 0.2), ["fionna", "marceline", "lich"], ranked.show_rank],
-		["Быстрая игра", Color(0.3, 0.72, 0.5), ["jake", "finn"], ranked.show_quick],
-		["Бесконечный поезд", RUN_COLOR, ["@res://assets/run/wagon.png"], open_run],
+		["Рейтинг", Color(0.85, 0.66, 0.2), ranked.show_rank],
+		["Быстрая игра", Color(0.3, 0.72, 0.5), ranked.show_quick],
+		["Бесконечный поезд", RUN_COLOR, open_run],
 	]
 	# The small groups: the name, the part of the width, the rows of games (the last number: the
 	# game's part of its row).
 	var groups := [
 		["С друзьями и против ИИ", 1.3, [[
-			["Против ИИ", UI.ORANGE, ["finn", "bmo"], func(): show_hero_select("ai"), 1.0],
-			["По сети", UI.GREEN, ["marceline", "pb"], show_net_lobby, 1.0],
+			["Против ИИ", UI.ORANGE, func(): show_hero_select("ai"), 1.0],
+			["По сети", UI.GREEN, show_net_lobby, 1.0],
 		], [
-			["2 на 2", UI.BLUE, ["finn", "jake"], func(): show_hero_select("teams"), 0.9],
-			["На троих", Color(0.95, 0.55, 0.2), ["finn", "jake", "bmo"], func(): show_hero_select("three"), 1.0],
-			["На одном устройстве", UI.RED, ["finn", "jake"], func(): show_hero_select("hotseat"), 1.25],
+			["2 на 2", UI.BLUE, func(): show_hero_select("teams"), 0.9],
+			["На троих", Color(0.95, 0.55, 0.2), func(): show_hero_select("three"), 1.0],
+			["На одном устройстве", UI.RED, func(): show_hero_select("hotseat"), 1.25],
 		]]],
 		["Посмотреть и попробовать", 1.0, [[
-			["Наблюдать", Color(0.9, 0.72, 0.25), ["ice_king", "gunter"], watch.show_watch, 1.0],
-			["Реплеи", UI.PURPLE, ["", ""], show_replays, 1.0],
+			["Наблюдать", Color(0.9, 0.72, 0.25), watch.show_watch, 1.0],
+			["Реплеи", UI.PURPLE, show_replays, 1.0],
 		], [
-			["ИИ против ИИ", Color(0.2, 0.7, 0.65), ["ice_king", "lich"], func(): show_hero_select("aivsai"), 1.0],
-			["Песочница", Color(0.62, 0.5, 0.85), ["bmo", "prismo"], sandbox_start.show_tables, 1.0],
+			["ИИ против ИИ", Color(0.2, 0.7, 0.65), func(): show_hero_select("aivsai"), 1.0],
+			["Песочница", Color(0.62, 0.5, 0.85), sandbox_start.show_tables, 1.0],
 		]]],
 	]
 	var gap := 10 if phone_layout else 18
@@ -695,7 +696,7 @@ func show_play_menu() -> void:
 	if phone_layout:
 		big_h = clampf(FitCenter.safe_rect(self).size.y - 244.0 - 56.0 * WoodUI.font_scale, 130.0, 220.0)
 	for m: Array in modes:
-		var tile := _mode_tile(m[0], m[1], m[2], open.bind(m[3]))
+		var tile := _mode_tile(m[0], m[1], open.bind(m[2]))
 		tile.custom_minimum_size.y = big_h
 		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		big.add_child(tile)
@@ -720,9 +721,9 @@ func show_play_menu() -> void:
 			row.add_theme_constant_override("separation", 8 if phone_layout else 12)
 			col.add_child(row)
 			for m: Array in games:
-				var tile := _mode_tile(m[0], m[1], m[2], open.bind(m[3]), true)
+				var tile := _mode_tile(m[0], m[1], open.bind(m[2]), true)
 				tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				tile.size_flags_stretch_ratio = m[4]
+				tile.size_flags_stretch_ratio = m[3]
 				row.add_child(tile)
 	if not phone_layout:
 		v.add_child(back)
@@ -742,12 +743,11 @@ func _back_to_play() -> void:
 		show_play_menu()
 
 
-## A game of the «Играть» menu: a paper card with a fan of hero cards (a picture "@path",
-## "" a card back) and the name of the game over a stroke of its colour. `small`: a low one, the
-## picture at the left of the name. Its width comes from its row.
-func _mode_tile(text: String, color: Color, cards: Array, on_press: Callable, small := false) -> Button:
+## A game of the «Играть» menu: its living scene over the whole tile (mode_art.gd) and its name on
+## a paper tag. `small`: a low one, the name at the right. Its width comes from its row.
+func _mode_tile(text: String, color: Color, on_press: Callable, small := false) -> Button:
 	var b := Button.new()
-	b.custom_minimum_size.y = 0.0 if not small else (Phone.TOUCH if phone_layout else 88.0 * WoodUI.font_scale)
+	b.custom_minimum_size.y = 0.0 if not small else (Phone.TOUCH if phone_layout else 104.0 * WoodUI.font_scale)
 	b.focus_mode = Control.FOCUS_NONE
 	var seed := text.hash() % 61
 	for st in ["normal", "hover", "pressed"]:
@@ -762,66 +762,23 @@ func _mode_tile(text: String, color: Color, cards: Array, on_press: Callable, sm
 	b.pressed.connect(func():
 		UI.sfx("press")
 		on_press.call())
-	var v: BoxContainer = HBoxContainer.new() if small else VBoxContainer.new()
-	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 12 if not small else (6 if phone_layout else 9))
-	v.add_theme_constant_override("separation", 4 if not small or phone_layout else 10)
-	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	b.add_child(v)
-	var pic := Control.new()
-	pic.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if small:
-		pic.custom_minimum_size.x = 50.0 if phone_layout else 84.0
-	v.add_child(pic)
-	var fan: Array[Control] = []
-	for id: String in cards:
-		var r: TextureRect
-		if id.begins_with("@") or id == "":
-			r = TextureRect.new()
-			r.texture = load(id.substr(1)) if id != "" else CardBacks.texture()
-			r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			r.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		else:
-			r = _hero_card_rect(id, Vector2(112, 154))
-			r.custom_minimum_size = Vector2.ZERO     # the fan sizes it to the picture (a phone's tile is small)
-		pic.add_child(r)
-		fan.append(r)
-	# The cards fan out from the bottom of the picture; the picture of the train fills it.
-	pic.resized.connect(func():
-		var n := fan.size()
-		for k in n:
-			var r: Control = fan[k]
-			if cards[k].begins_with("@"):
-				r.position = Vector2.ZERO
-				r.size = pic.size
-				continue
-			var h := minf(pic.size.y * 0.92, pic.size.x * (0.68 if small else 0.56) / 0.727)
-			r.size = Vector2(h * 0.727, h)
-			var t := 0.0 if n == 1 else (k / float(n - 1)) * 2.0 - 1.0
-			r.pivot_offset = Vector2(r.size.x * 0.5, r.size.y)
-			r.rotation_degrees = t * (6.0 + 3.0 * n)
-			r.position = Vector2(pic.size.x * 0.5 - r.size.x * 0.5 + t * minf(pic.size.x, h * 1.5) * (0.13 if small else 0.1 + 0.03 * n), pic.size.y - r.size.y))
 	var name_size := (16 if phone_layout else 23) if small else (22 if phone_layout else 30)
 	var name_l := WoodUI.text(text, name_size, WoodUI.INK, true)
 	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	if small:
-		name_l.text = text.replace("одном ", "одном\n") if not phone_layout else text.replace("одном ", "одном\n").replace("против ИИ", "против\nИИ") if text != "Против ИИ" else text
-		if phone_layout and "\n" in name_l.text:
-			name_l.label_settings.font_size = 16      # two lines of it are as high as the tile
+		name_l.text = text.replace("одном ", "одном\n")
+		if text != "Против ИИ" and not phone_layout:
+			name_l.text = name_l.text.replace("против ИИ", "против\nИИ")
+		name_l.label_settings.line_spacing = -ceilf(name_size * 0.4)
 	WoodUI.fit_text(name_l)
-	v.add_child(name_l)
+	var line: Control = null
+	if not small and not phone_layout:
+		line = ModeArt.wave(WoodUI.tone(color))
+		line.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	ModeArt.dress(b, text, name_l, small, line)
 	b.set_meta("game", text)
 	Winter.cap(b, seed)
-	if small:
-		b.move_child(v, -1)      # a low tile: the name over the snow, not under it
-		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		name_l.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		return b
-	var line := WoodUI.squiggle(WoodUI.tone(color), 120)
-	line.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	v.add_child(line)
 	return b
 
 

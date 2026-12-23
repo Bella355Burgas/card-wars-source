@@ -160,11 +160,18 @@ func _reseed(game, what: String) -> void:
 		rng.seed = ("%d:%d:%s" % [seed_base, game.state_hash(), what]).hash()
 
 
-## The command to play: with a search, it looks ahead first. A coroutine, so call it
-## with await (it yields a frame now and then while it searches).
+## The command to play: with a search, it looks ahead first. A coroutine, so call it with
+## await: the network counts in a background thread while the window goes on drawing (a
+## decision held a frame for ~18 ms, several times that on a phone). The same command as
+## pick_command. The caller checks that the game is still where it was.
 func pick_command_async(game, p: int) -> Dictionary:
 	if search == null or game.three():      # the search plays a game for two
-		return pick_command(game, p)
+		var cmds := allowed(game, p)
+		if cmds.size() == 1:
+			return cmds[0]
+		_reseed(game, "c%d" % ban.size())
+		var view := AIView.command_view(game, p, cmds)
+		return cmds[_draw(view, await _logits_async(view))]
 	var seed_value := search_seed if search_seed >= 0 else rng.randi()
 	return await search.pick(game, p, seed_value)
 
@@ -187,6 +194,43 @@ func ban_command(before: int, cmd: Dictionary) -> void:
 		ban_hash = before
 		ban = []
 	ban.append(cmd)
+
+
+## pick_choice and mulligan with the network counting in a background thread, as in
+## pick_command_async: the same answers.
+func pick_choice_async(game, req: Dictionary):
+	req = AIHelper.without_own_players(game, req)
+	var plain: Array = AIHelper.obvious(game, req)
+	if not plain.is_empty():
+		return plain[0]
+	var cv := AIView.choice_view(game, req)
+	var values: Array = cv["values"]
+	if values.is_empty():
+		return null
+	if values.size() == 1:
+		return values[0]
+	_reseed(game, "q%d:%s" % [values.size(), str(req.get("prompt", ""))])
+	return values[_draw(cv["view"], await _logits_async(cv["view"]))]
+
+
+func mulligan_async(game, p: int) -> bool:
+	_reseed(game, "m%d" % p)
+	var view := AIView.mulligan_view(game, p)
+	return _draw(view, await _logits_async(view)) == 1
+
+
+## logits(view) counted by a worker thread. The view is plain data of its own (AIView copies
+## everything out of the game) and the network is only read, so the thread shares nothing that changes.
+func _logits_async(view: Dictionary) -> PackedFloat32Array:
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return logits(view)
+	var out := []
+	var task := WorkerThreadPool.add_task(func(): out.append(logits(view)), true, "AI decision")
+	while not WorkerThreadPool.is_task_completed(task):
+		await tree.process_frame
+	WorkerThreadPool.wait_for_task_completion(task)
+	return out[0]
 
 
 ## Answer to a choice request of the engine (null declines an optional choice).
@@ -252,7 +296,11 @@ func mulligan(game, p: int) -> bool:
 
 
 func _decide(view: Dictionary) -> int:
-	var l := logits(view)
+	return _draw(view, logits(view))
+
+
+## The option taken by the scores l of the view's options.
+func _draw(view: Dictionary, l: PackedFloat32Array) -> int:
 	if trace != null:
 		trace.append({"s": view, "l": Array(l), "v": value(view) if model.has_value else 0.0})
 	var best := 0

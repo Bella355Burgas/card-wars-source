@@ -4088,9 +4088,12 @@ func _run_ai_loop() -> void:
 		if agent.has_method("ban_command"):
 			# The self-play network decides everything itself, hero abilities included.
 			# A level with a search thinks for a while first (scripts/ai/search.gd).
+			var asked: int = game.state_hash()
 			cmd = await agent.pick_command_async(game, p)
-			if game != my_game:
+			if not is_inside_tree() or game != my_game:
 				break
+			if _busy or _choice != null or game.phase == "over" or game.state_hash() != asked:
+				continue      # the table changed while it was thinking (the sandbox, a surrender): it thinks again
 		else:
 			# Old network: hero card abilities first (it does not know them), then
 			# the network; an action it would waste may still go to the hero.
@@ -4443,7 +4446,7 @@ func choose(req: Dictionary):
 		return await _replay_choice(req)
 	if (ai_vs_ai or ai_agent != null or not seat_agents.is_empty()) and _is_ai_seat(int(req.get("player", local_player))):
 		await _wait(0.35)
-		var ai_answer = _ai_choice(req)
+		var ai_answer = await _ai_choice(req)
 		if net != null:
 			net.send({"t": "choice", "r": ai_answer})     # 2 на 2 online: the host's AI seat
 		return ai_answer
@@ -4463,6 +4466,8 @@ func choose(req: Dictionary):
 ## The AI's answer to a choice of its seat.
 func _ai_choice(req: Dictionary):
 	var agent = _agent_for(int(req.get("player", local_player)))
+	if agent != null and agent.has_method("pick_choice_async"):
+		return await agent.pick_choice_async(game, req)
 	if agent != null and agent.has_method("pick_choice"):
 		return agent.pick_choice(game, req)
 	return AIHelper.choose(game, req)
@@ -4484,7 +4489,7 @@ func _remote_choice(req: Dictionary):
 		if seat_agents.has(who):
 			# 2 на 2 online: the player left meanwhile and the AI took the seat over.
 			prompt_panel.visible = false
-			var r = _ai_choice(req)
+			var r = await _ai_choice(req)
 			net.send({"t": "choice", "r": r})
 			return r
 		await _net_choice_arrived

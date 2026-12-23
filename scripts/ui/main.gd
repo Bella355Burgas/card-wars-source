@@ -1667,7 +1667,7 @@ func _wait_ai(pairs: Array) -> bool:
 ## False when the game was left meanwhile.
 func _ai_mulligan(p: int, agent: Object) -> bool:
 	var my_game = game
-	if agent.has_method("mulligan") and agent.mulligan(game, p):
+	if agent.has_method("mulligan_async") and await agent.mulligan_async(game, p) and game == my_game:
 		await board.run_engine(func(): await game.cmd_mulligan(p))
 	return game == my_game
 

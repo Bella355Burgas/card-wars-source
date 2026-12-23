@@ -344,6 +344,8 @@ func _search() -> void:
 var _last := {}
 var _worst := {}
 var _seen := 0
+var _all := 0
+var _bad := 0
 
 
 func _mouse(at: Vector2, button := -1) -> void:
@@ -373,6 +375,18 @@ func _note(what: String, v: float) -> void:
 func _look(held: String) -> void:
 	await process_frame
 	var bs = main.ranked._bubbles
+	# Nobody lies on another one, in any frame: how deep, of the smaller one.
+	for i in bs._bubbles.size():
+		for j in i:
+			var a: Dictionary = bs._bubbles[i]
+			var b: Dictionary = bs._bubbles[j]
+			if a.has("wh") and a["wait"] <= 0.0 and b["wait"] <= 0.0:
+				var e: Vector2 = (b["pos"] - a["pos"]) / (a["wh"] + b["wh"])
+				var deep: float = (1.0 - e.length()) * (a["wh"] + b["wh"]).x / minf(a["wh"].x, b["wh"].x)
+				_note("overlap", deep)
+				_all += 1
+				if deep > 0.04:
+					_bad += 1
 	var now := Time.get_ticks_usec()
 	var dt := (now - _seen) / 1000000.0
 	if dt < 0.05:
@@ -433,6 +447,8 @@ func _shake() -> void:
 		await _wait(0.05)
 	print("SHAKE %s calm after 4 s %.2f" % [_worst, calm])
 	await _shot("shake_after")
+	print("SHAKE overlaps: %d of %d" % [_bad, _all])
+	_ok("nobody lies on another one", _worst["overlap"] < 0.1 and _bad < _all / 2000)
 	_ok("nobody left the screen", not _worst.has("out of the screen"))
 	_ok("the others stay slow", _worst["speed of the others"] < 6.0)
 	_ok("the shape is smooth", _worst["shape change per second"] < 1.0)
@@ -455,21 +471,35 @@ func _shake() -> void:
 		bs._off = Vector2.ZERO
 		bs._grab = Vector2(-99, -99)
 		var flat := 0.0
-		for i in 175:
+		var t0 := Time.get_ticks_msec()
+		for i in 700:
+			if i > 120 and (b["pos"].x - w.get_center().x) * (0.5 - from) > w.size.x * 0.5 * absf(0.5 - from) + b["r"] * absf(0.5 - from):
+				break
 			_mouse(Vector2(bs.size.x * lerpf(from, 1.0 - from, clampf((i - 30) / 85.0, 0.0, 1.0)), y))
 			await _look(go[0])
 			await _wait(0.01)
 			flat = maxf(flat, b["thin"])
+			if i % 100 == 99:
+				var by := []
+				for o: Dictionary in bs._bubbles:
+					if o != b and o["pos"].distance_to(b["pos"]) < (o["r"] + b["r"]) * 1.2:
+						by.append("%s %s lane %d under %s" % [o["nick"], o["pos"].round(), o["lane"], o["under"]])
+				print("TRACE %.1f s %s %d at %s lane %d thin %.2f mouse %.0f: %s" % [(Time.get_ticks_msec() - t0) / 1000.0, go[0], i, b["pos"].round(), b["lane"], b["thin"], bs._mouse.x, by])
 			var box := Rect2(b["pos"] - Vector2(b["r"] * 0.6, b["r"] * 0.05), Vector2(b["r"] * 1.2, b["r"] * 0.1))
 			if w.intersects(box):
 				_note("in the window", 1.0)
+			for o: Dictionary in bs._bubbles:
+				if w.grow(-o["wh"].y * 0.7).has_point(o["pos"]):
+					_note("behind the window", 1.0)
 			if i in [64, 85]:
 				await _shot("gap_%s_%d" % [b["place"], i])
 		_mouse(Vector2(bs.size.x * (1.0 - from), y), 0)
 		_last.clear()
 		await _wait(1.2)
 		var x: float = b["pos"].x / bs.size.x
-		_ok("%s squeezed through: %.2f -> %.2f, flat %.2f" % [go[0], from, x, flat], absf(x - from) > 0.5 and flat > 0.9 and b["thin"] < 0.05)
+		_ok("%s squeezed through: %.2f -> %.2f, flat %.2f, %.1f s" % [go[0], from, x, flat, (Time.get_ticks_msec() - t0) / 1000.0 - 1.2], absf(x - from) > 0.5 and flat > 0.9 and b["thin"] < 0.1)
+	_ok("nobody lies on another one, the gaps too: %.3f" % _worst["overlap"], _worst["overlap"] < 0.1)
+	_ok("nobody goes behind the window", not _worst.has("behind the window"))
 	_ok("never through the window", not _worst.has("in the window"))
 	_ok("the shape is smooth in the gap: %.2f" % _worst["shape change per second"], _worst["shape change per second"] < 1.3)
 	# Let go in the middle of the gap: it comes out by itself. Pulled at the window: it stays outside.

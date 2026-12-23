@@ -24,7 +24,7 @@ const R_STEP := 0.052                 # each next place: so much of the 1st one 
 const SPEED := 0.3                    # the cruise speed, of the radius of the 1st one per second
 const SPEED_HAND := 10.0              # the fastest in the hand, of the same
 const SPEED_MAX := 5.0                # the fastest throw
-const PUSHED := 1.8                   # the fastest one that another bubble pushed
+const PUSHED := 2.4                   # the fastest one that another bubble pushed
 const PRESS := 0.1                    # how much the shape gives way at most
 const SLOTS := 14                     # of the sheet: the top and those that shrink away
 const FAT := 1.38                     # the quad of a bubble, of its radius (the glow)
@@ -263,7 +263,7 @@ func set_rows(rows: Array) -> void:
 			"place": place, "pos": Vector2.INF, "vel": Vector2.ZERO, "r": 1.0, "goal": radius(place), "a": 0.0,
 			"gone": false, "info": _info(r), "rb": r.get("rb") == true, "col": String(r.get("col", "")),
 			"wait": 0.12 + 0.09 * i, "under": false, "to": Vector2.ZERO,
-			"held": false, "low": 0.0, "thin": 0.0, "half": 1.0, "lane": 0, "drawn_thin": -1.0, "dir": Vector2.RIGHT, "was": 0.0, "wet": -9.0, "slot": _free_slot(), "big": 1.0,
+			"held": false, "from": Vector2.ZERO, "wh": Vector2.ONE, "low": 0.0, "thin": 0.0, "half": 1.0, "lane": 0, "drawn_thin": -1.0, "dir": Vector2.RIGHT, "was": 0.0, "wet": -9.0, "slot": _free_slot(), "big": 1.0,
 			"press": Vector2.ZERO, "q": Vector2.ZERO, "qv": Vector2.ZERO, "drawn_q": Vector2.ONE}
 		_bubbles.append(b)
 		_make_node(b)
@@ -741,7 +741,7 @@ func _dive(b: Dictionary, way: float) -> void:
 	var w: Rect2 = _walls[0]
 	if way == 0.0:
 		way = -1.0 if b["pos"].x < w.get_center().x else 1.0
-	b["to"] = Vector2(w.position.x - b["r"] * 1.3 if way < 0.0 else w.end.x + b["r"] * 1.3, b["pos"].y)
+	b["to"] = Vector2(w.position.x - b["r"] * 1.9 if way < 0.0 else w.end.x + b["r"] * 1.9, b["pos"].y)
 
 
 var _cruise := 1.0
@@ -778,8 +778,7 @@ func _process(delta: float) -> void:
 			_bubbles.remove_at(i)
 			continue
 		_steer(b, rects, dt)
-	# Each other: they give way softly. The one in the hand is not moved by the others: it goes over
-	# those that had no time to leave, so nobody is shot out of a corner.
+	# Each other: they give way softly (_apart keeps them from ever lying on one another).
 	var n := _bubbles.size()
 	for i in n:
 		var a: Dictionary = _bubbles[i]
@@ -809,6 +808,8 @@ func _process(delta: float) -> void:
 			var deep := (1.0 - near) * need
 			var va: float = a["vel"].dot(nrm)
 			var vb: float = b["vel"].dot(nrm)
+			if a["held"] != b["held"] and not inside and not _walls.is_empty():
+				_lead(a if a["held"] else b, b if a["held"] else a)
 			_touch(a, -nrm, deep, -vb, sa, dt)
 			_touch(b, nrm, deep, va, 1.0 - sa, dt)
 	for b: Dictionary in _bubbles:
@@ -819,8 +820,14 @@ func _process(delta: float) -> void:
 			# A push never makes one faster than a calm slide; only a throw of the hand is faster.
 			v = v.limit_length(maxf(_r * PUSHED, b["was"]))
 			b["vel"] = v
+		b["from"] = b["pos"]
 		b["pos"] += v * dt
 		_keep(b)
+	_apart(dt)
+	for b: Dictionary in _bubbles:
+		if b["wait"] > 0.0:
+			continue
+		var v: Vector2 = b["vel"]
 		# The shape: a soft spring to what presses it now, a little longer when it flies.
 		var s := v.length()
 		if s > _r * 2.0:
@@ -886,7 +893,7 @@ func _squeeze(b: Dictionary, dt: float) -> void:
 			lane = -1 if p.y < w.position.y else 1
 			_dive(b, 0.0)
 			b["to"].y = _lane_y(lane)
-	elif out > r * 1.05 or (out > 0.0 and b["held"] and absf(_mouse.y + _off.y - _lane_y(lane)) > _gap(lane) + r):
+	elif out > r * (1.4 if b["under"] else 1.05) or (out > 0.0 and b["held"] and absf(_mouse.y + _off.y - _lane_y(lane)) > _gap(lane) + r):
 		lane = 0
 	if lane != 0:
 		b["half"] = minf(_gap(lane) * 0.5, r)
@@ -895,6 +902,132 @@ func _squeeze(b: Dictionary, dt: float) -> void:
 	b["thin"] = lerpf(b["thin"], goal, 1.0 - exp(-9.0 * dt))
 	if absf(b["thin"] - goal) < 0.003:
 		b["thin"] = goal
+
+
+## One that sits in the mouth of the gap (or in it) where the hand wants to go: it is shoved through
+## first, to the other side.
+func _lead(hand: Dictionary, o: Dictionary) -> void:
+	var w: Rect2 = _walls[0]
+	var to := _mouse + _off
+	var way := signf(to.x - hand["pos"].x)
+	var lane: int = hand["lane"]
+	if lane == 0:
+		lane = -1 if to.y < w.position.y else (1 if to.y > w.end.y else 0)
+	var p: Vector2 = o["pos"]
+	if lane == 0 or way == 0.0 or absf(to.x - hand["pos"].x) < _r * 0.5 or _gap(lane) < o["r"] * 0.7:
+		return
+	# Before the hand, not yet past the window, at the height of the gap.
+	var left: float = w.end.x - p.x if way > 0.0 else p.x - w.position.x
+	var out := maxf(w.position.x - p.x, p.x - w.end.x)
+	var level: bool = p.y < w.position.y + o["r"] * 0.6 if lane < 0 else p.y > w.end.y - o["r"] * 0.6
+	if left < 0.0 or out > o["r"] * 1.6 or not level or (p.x - hand["pos"].x) * way < -o["r"] * 0.5:
+		return
+	o["lane"] = lane
+	_dive(o, way)
+	o["to"].y = _lane_y(lane)
+
+
+## The half width and height of a bubble as it is drawn.
+func _half(b: Dictionary) -> Vector2:
+	var r: float = b["r"] * b["big"]
+	var flat := lerpf(1.0, minf(b["half"] * 0.94 / b["r"], 1.0), b["thin"])
+	return Vector2(r * (1.0 + (1.0 - flat) * 0.25), r * flat)
+
+
+## How far b has to go from a so that their edges only touch, ZERO when they do not overlap.
+static func _overlap(a: Dictionary, b: Dictionary) -> Vector2:
+	var room: Vector2 = a["wh"] + b["wh"]
+	var d: Vector2 = b["pos"] - a["pos"]
+	if absf(d.x) >= room.x or absf(d.y) >= room.y:
+		return Vector2.ZERO
+	var near := (d / room).length()
+	if near >= 1.0:
+		return Vector2.ZERO
+	return d * (1.0 / near - 1.0) if near > 0.01 else Vector2(room.x, 0.0)
+
+
+## All in one layer: nobody lies on another one. The one in the hand shoves the others, but they
+## leave no faster than PUSHED; what is left it has to wait for, or it stops at them.
+func _apart(dt: float) -> void:
+	var near := []
+	var n := _bubbles.size()
+	for b: Dictionary in _bubbles:
+		b["wh"] = _half(b) * 1.01
+	for i in n:
+		var a: Dictionary = _bubbles[i]
+		if a["wait"] > 0.0 or a["gone"]:
+			continue
+		for j in range(i + 1, n):
+			var b: Dictionary = _bubbles[j]
+			if b["wait"] > 0.0 or b["gone"]:
+				continue
+			var room: float = (a["wh"].x + b["wh"].x) * 1.15
+			if a["pos"].distance_squared_to(b["pos"]) < room * room:
+				near.append([a, b])
+	if near.is_empty():
+		return
+	var hand := {}
+	for t in 8:
+		var clean := true
+		for two: Array in near:
+			var a: Dictionary = two[0]
+			var b: Dictionary = two[1]
+			var out := _overlap(a, b)
+			if out == Vector2.ZERO:
+				continue
+			clean = false
+			var ma: float = a["r"] * a["r"] * (6.0 if a["under"] else 1.0)
+			var mb: float = b["r"] * b["r"] * (6.0 if b["under"] else 1.0)
+			var sa := mb / (ma + mb)
+			if a["held"] or b["held"]:
+				hand = a if a["held"] else b
+				# First they leave, then the hand gives way.
+				var give := 0.15 + 0.12 * t
+				sa = give if a["held"] else 1.0 - give
+			a["pos"] -= out * sa
+			b["pos"] += out * (1.0 - sa)
+			_limit(a, dt)
+			_limit(b, dt)
+		if clean:
+			break
+	if hand.is_empty():
+		return
+	# What is left is the hand's: round them, else back towards where it was.
+	for t in 6:
+		var moved := false
+		for two: Array in near:
+			if two[0] != hand and two[1] != hand:
+				continue
+			var out := _overlap(two[0], two[1])
+			if out != Vector2.ZERO:
+				hand["pos"] += -out if two[0]["held"] else out
+				moved = true
+		_limit(hand, dt)
+		if not moved:
+			break
+		if t >= 3:
+			hand["pos"] = hand["pos"].lerp(hand["from"], 0.5)
+	# It does not gather speed against them.
+	hand["vel"] = hand["vel"].lerp((hand["pos"] - hand["from"]) / maxf(dt, 0.001), 0.5)
+
+
+## The place of a bubble in _apart: not too far in one frame, not over the edge, not in the window.
+func _limit(b: Dictionary, dt: float) -> void:
+	if not b["held"]:
+		b["pos"] = b["from"] + (b["pos"] - b["from"]).limit_length(maxf(_r * PUSHED, b["was"]) * dt)
+	_keep(b)
+	if inside or (b["under"] and b["lane"] == 0) or _walls.is_empty():
+		return
+	var r: float = b["r"]
+	var top := r * _top(b)
+	var low := _low(b)
+	var wall: Rect2 = _walls[0]
+	var w := Rect2(wall.position.x, wall.position.y - low + r, wall.size.x, wall.size.y + low + top - 2.0 * r)
+	var p: Vector2 = b["pos"]
+	var at := p.clamp(w.position, w.end)
+	var dist := p.distance_to(at)
+	if dist < r * 0.88 and dist > (r * 0.4 if b["under"] else 0.01):
+		b["pos"] = at + (p - at) / dist * r * 0.88
 
 
 ## Where a bubble may be: the screen without room for its crown and its nick.
@@ -906,7 +1039,7 @@ func _room(b: Dictionary) -> Rect2:
 
 ## Never far over the edge, whatever pushes.
 func _keep(b: Dictionary) -> void:
-	var room := _room(b).grow(b["r"] * 0.2)
+	var room := _room(b).grow(b["r"] * 0.12)
 	b["pos"] = b["pos"].clamp(room.position, room.end)
 
 
@@ -943,7 +1076,7 @@ func _steer(b: Dictionary, rects: Array, dt: float) -> void:
 			_dive(b, 0.0)
 			to = b["to"]
 		b["dir"] = (to - p).normalized()
-		b["vel"] = v.lerp(b["dir"] * clampf(p.distance_to(to) * 2.0, _r * 0.5, _r * (0.7 if inside else 2.2)), 1.0 - exp(-4.0 * dt))
+		b["vel"] = v.lerp(b["dir"] * clampf(p.distance_to(to) * 2.0, _r * 0.5, _r * (0.7 if inside else (4.6 if b["lane"] != 0 else 2.2))), 1.0 - exp(-6.0 * dt))
 	else:
 		# The calm drift; it comes back to it after a push, slowly turning all the time.
 		b["dir"] = b["dir"].rotated(sin(_t * 0.6 + b["place"] * 1.9) * 0.35 * dt)
@@ -972,7 +1105,8 @@ func _steer(b: Dictionary, rects: Array, dt: float) -> void:
 		var dist := p.distance_to(near)
 		if dist >= r:
 			continue
-		free_now = false
+		if inside or wall == rects[0]:
+			free_now = false
 		if b["under"]:
 			break
 		var nrm := (p - near) / dist if dist > 0.01 else Vector2.ZERO

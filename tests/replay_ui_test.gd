@@ -205,6 +205,6 @@ func _overlay_titles() -> Array:
 	var out := []
 	for root in main.overlay.get_children():
 		for l in root.find_children("*", "Label", true, false):
-			if l.label_settings != null and l.label_settings.font_size >= 48:
+			if l.label_settings != null and l.is_visible_in_tree() and l.label_settings.font_size >= 30:     # a window's title tag
 				out.append(l.text)
 	return out

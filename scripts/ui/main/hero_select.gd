@@ -313,6 +313,7 @@ func show_hero_select(mode: String) -> void:
 			tw.tween_property(page, "modulate:a", 1.0, 0.18)
 			tw.tween_property(page, "position:y", 0.0, 0.22).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		show_info.call()
+	state["refresh"] = refresh
 	var hover := func(what: String):
 		state["hover"] = what
 		show_info.call()
@@ -400,7 +401,11 @@ func show_hero_select(mode: String) -> void:
 		fit_columns.call_deferred()
 		face_timer.start()
 	state["build"] = build_decks
-	build_decks.call()
+	# The decks are the second step: their tiles are made a frame later, so the screen opens sooner.
+	m.get_tree().process_frame.connect(func():
+		if is_instance_valid(deck_grid) and deck_tiles.is_empty():
+			build_decks.call()
+			state["refresh"].call(), CONNECT_ONE_SHOT)
 
 	for i in slot_ui.size():
 		var idx := i

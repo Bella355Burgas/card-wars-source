@@ -147,6 +147,9 @@ func _check(name: String) -> void:
 		elif r.size.x < win.size.x - 8.0 or r.size.y < win.size.y - 8.0:
 			if not safe.encloses(r) and not _in_tall_window(c):
 				bad.append("out  %s «%s» %s" % [c.get_class(), _txt(c), r])
+		var cut := _cut(c)
+		if cut != "":
+			bad.append("cut  %s «%s» %s" % [c.get_class(), _txt(c), cut])
 		if not phone:
 			continue
 		if c is Button and not c.get_meta("phone_small", false):
@@ -155,7 +158,9 @@ func _check(name: String) -> void:
 		# The table (a fixed 1920x1080 stage) keeps its own least font: board.gd P_FONT.
 		var fmin := font_min
 		if main.stage.is_ancestor_of(c):
-			fmin = 24.0 * win.size.y / 1080.0 * 0.94
+			fmin = (24.0 if not c.has_meta("fit") else c.get_meta("fit")["least"]) * win.size.y / 1080.0 * 0.94
+		elif c.has_meta("fit"):
+			fmin = minf(fmin, c.get_meta("fit")["least"] * Phone.SCALE * win.size.y / 1080.0 - 0.5)
 		if (c is Label or c is Button or c is LineEdit) and _txt(c) != "" and _font_px(c) < fmin:
 			bad.append("font %s «%s» %d < %d" % [c.get_class(), _txt(c), _font_px(c), fmin])
 	if main.board != null and phone:
@@ -168,8 +173,41 @@ func _check(name: String) -> void:
 		fails += 1
 		problems[name] = bad
 		print("FAIL %s: %d" % [name, bad.size()])
-		for b in bad.slice(0, 12):
+		for b in bad.slice(0, 40):
 			print("       ", b)
+
+
+## Why a text is not seen whole ("" when it is): it ends with «…», is cut by its box, breaks inside
+## a word or sticks out of its panel. A long description that may be cut has the meta "long_text".
+func _cut(c: Control) -> String:
+	var s := str(c.get("text"))
+	if c is LineEdit or s.strip_edges() == "" or c.get_meta("long_text", false):
+		return ""
+	var room := c.size
+	if c is Button:
+		room -= c.get_theme_stylebox("normal").get_minimum_size()
+		if c.icon != null and c.icon_alignment != HORIZONTAL_ALIGNMENT_CENTER:
+			var iw: float = c.get_theme_constant("icon_max_width")
+			room.x -= (iw if iw > 0.0 else minf(c.icon.get_width(), room.y)) + c.get_theme_constant("h_separation")
+	var fs: int = c.label_settings.font_size if c is Label and c.label_settings != null else c.get_theme_font_size("font_size")
+	var fnt: Font = c.label_settings.font if c is Label and c.label_settings != null and c.label_settings.font != null else c.get_theme_font("font")
+	if c.autowrap_mode == TextServer.AUTOWRAP_OFF:
+		var w := WoodUI.text_width(c, s) if not (c is Label) or c.label_settings != null else fnt.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		if w > room.x + 1.5:
+			return "%d of %d" % [room.x, w]
+	else:
+		for word in s.replace("\n", " ").replace("-", "- ").split(" "):
+			var ww := fnt.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+			if ww > room.x + 1.5:
+				return "the word «%s» %d of %d" % [word.left(24), room.x, ww]
+		if c is Label and c.get_visible_line_count() < c.get_line_count():
+			return "%d lines of %d" % [c.get_visible_line_count(), c.get_line_count()]
+		if c is Button and fnt.get_multiline_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, room.x, fs).y > c.size.y + 2.0:
+			return "too high"
+	var p := c.get_parent()
+	if p is Panel and not Rect2(Vector2(-3, -12), p.size + Vector2(6, 24)).encloses(Rect2(c.position, c.size)) and c.scale == Vector2.ONE and c.rotation == 0.0:
+		return "out of its panel by %s" % [(c.position + c.size - p.size).ceil()]
+	return ""
 
 
 ## A finger on the screen (window pixels), as a phone sends it: touches and drags; Godot makes
@@ -239,6 +277,11 @@ func _scroll_checks(scope: Array) -> Array:
 		n.queue_sort()
 		await process_frame
 	var lists := 0
+	# A window of the builder lies over its lists: the finger is for the window's own one.
+	for top: Node in scope.duplicate():
+		for p in top.find_children("*Popup*", "Control", true, false):
+			if p.is_visible_in_tree():
+				scope = [p]
 	for top: Node in scope:
 		for sc: ScrollContainer in top.find_children("*", "ScrollContainer", true, false):
 			if lists >= 3 or not sc.is_visible_in_tree() or _hidden_by_parent(sc):

@@ -490,6 +490,7 @@ func show_title() -> void:
 	if board != null:
 		board.queue_free()
 		board = null
+	CardView.prefetch([], true)     # the menu shows no cards of the table: their pictures (~6 MB each) go
 	game = null
 	online = false
 	ai_mode = false

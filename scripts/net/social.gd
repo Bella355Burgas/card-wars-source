@@ -43,6 +43,7 @@ signal requested(nick: String, av: String)      # somebody asks to be friends
 signal friend_added(nick: String)               # a request of ours was taken
 signal unread_changed
 signal styled(nick: String, style: Dictionary)  # a nick looks another way now: {"tag", "rb", "col"}
+signal ny(d: Dictionary)                        # the New Year room: ops ny_* (scripts/ui/main/ny_room.gd)
 signal matchmaking(d: Dictionary)               # ranked games and the quick game: r_found, r_me, q_found, q_room, q_back
 
 var account: Account
@@ -61,6 +62,7 @@ const PART := 48 * 1024
 var _slow: Array = []               # big messages (a record's journal) sent one at a time as the link takes them
 var admin := false                  # the server lets this account change how nicks look (s_admin)
 var rank := {}                      # the last r_me of the server: our stage in the ranked games ({} before it said)
+var has_ny := false                 # the server has the New Year room (s_ok "ny")
 var _ws: WebSocketPeer = null
 var _open := false
 var _started := 0
@@ -181,7 +183,16 @@ func _put(d: Dictionary) -> void:
 		_ws.put_packet(var_to_bytes(d))
 
 
+## To the New Year room of the server, one that has it.
+func send_ny(d: Dictionary) -> void:
+	if link_up and has_ny:
+		_put(d)
+
+
 func _on_data(d: Dictionary) -> void:
+	if String(d.get("op", "")).begins_with("ny_"):
+		ny.emit(d)
+		return
 	if d.get("req") is int:
 		_answers[d["req"]] = d
 	match String(d.get("op", "")):
@@ -193,6 +204,7 @@ func _on_data(d: Dictionary) -> void:
 			matchmaking.emit(d)
 		"s_ok":
 			link_up = true
+			has_ny = d.get("ny") == true
 			_fails = 0
 			server_best = int(d.get("best", 0))
 			_send_best()

@@ -5,6 +5,7 @@ shader_type canvas_item;
 uniform float now = 0.0;
 uniform float power = 1.0;
 uniform float ember = 1.0;
+uniform float flare = 0.0;          // the fire blazes up (somebody jumped into it)
 uniform float hearth = 1.0;         // 0: the storm blew the fire out, only the tree, the garlands and BMO shine
 uniform vec3 cold = vec3(0.0);      // the light of the king's magic: x, y, strength
 uniform vec2 size = vec2(2688.0, 1512.0);
@@ -17,7 +18,7 @@ void fragment() {
 	float tree = exp(-dot(t, t));
 	float flick = 0.6 * sin(now * 1.6) + 0.4 * sin(now * 2.9 + 1.0);
 	vec3 c = texture(TEXTURE, UV).rgb;
-	c *= vec3(1.0) + fire * hearth * (0.06 + 0.06 * flick) * vec3(1.3, 0.9, 0.5);
+	c *= vec3(1.0) + fire * hearth * (0.06 + 0.06 * flick + 0.34 * flare) * vec3(1.3, 0.9, 0.5);
 	vec3 hue = 0.5 + 0.5 * cos(now * 0.8 + vec3(0.0, 2.1, 4.2));
 	c *= vec3(1.0) + tree * power * (hue - 0.35) * 0.28;
 	// the light goes from the fire and the tree to the walls

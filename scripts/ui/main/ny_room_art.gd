@@ -56,6 +56,8 @@ var _second := -1
 var window: NyWindow = null           # the window that breaks: the storm, the king
 var _lamps: MultiMesh = null
 var _calm := true                     # the fire burns as always
+var flare := 0.0                      # the fire blazes up, 0..1 (ny_hearth.gd)
+var _flared := 0.0
 var _wind := 0.0                      # how far the storm has swung the toys
 const CANDLE := 56                    # its lamp in LAMPS
 
@@ -97,6 +99,10 @@ func tick(now: float) -> void:
 	ember *= window.fire
 	if window.playing() or not _calm:
 		_storm()
+	if flare != _flared:
+		_flared = flare
+		for m in _mats:
+			m.set_shader_parameter("flare", flare)
 	for m in _mats:
 		m.set_shader_parameter("now", now)
 		m.set_shader_parameter("power", power)
@@ -163,6 +169,13 @@ func _quad(r: Rect2, mat: ShaderMaterial) -> Polygon2D:
 
 func _fire() -> Polygon2D:
 	return _shape(HOLLOW, FIRE, _mat(S_FIRE))
+
+
+## The flames once more, thin, to draw over an avatar that sits in them.
+func fire_veil() -> Polygon2D:
+	var m := _mat(S_FIRE)
+	m.set_shader_parameter("veil", 0.42)
+	return _shape(HOLLOW, FIRE, m)
 
 
 ## A polygon with UV 0..1 over `r`: a white dot of one pixel is its texture.

@@ -2,6 +2,8 @@ shader_type canvas_item;
 // The cartoon fire of the New Year room: tongues that sway and stretch, in three flat colours with a
 // bright rim, as the painted one had. UV 0..1 over the hollow of the fireplace.
 uniform float now = 0.0;
+uniform float flare = 0.0;          // 0..1: somebody jumped into it, it blazes up
+uniform float veil = 1.0;           // less than 1: drawn once more, thin, over an avatar in the fire
 uniform float ember = 1.0;          // 0..1: the fire is lit at the opening of the room
 
 float tongue(vec2 p, float cx, float w, float h, float ph) {
@@ -28,7 +30,7 @@ float flames(vec2 p, float k) {
 
 void fragment() {
 	float grow = 0.12 + 0.88 * ember;
-	vec2 p = vec2(UV.x - 0.54, 1.0 - UV.y - 0.02) / vec2(0.35 + 0.65 * ember, grow);
+	vec2 p = vec2(UV.x - 0.54, 1.0 - UV.y - 0.02) / vec2((0.35 + 0.65 * ember) * (1.0 + 0.16 * flare), grow * (1.0 + 0.24 * flare));
 	float outer = flames(p, 1.0);
 	float mid = flames(p, 0.68);
 	float inner = flames(p, 0.40);
@@ -39,5 +41,5 @@ void fragment() {
 	col = mix(col, vec3(1.0, 0.97, 0.70), smoothstep(-e, 0.0, inner));
 	float a = smoothstep(-e, 0.0, outer);
 	float glow = exp(-max(-outer, 0.0) * 13.0) * 0.55;
-	COLOR = vec4(mix(vec3(1.0, 0.36, 0.05), col, a), max(a, glow) * smoothstep(0.0, 0.12, ember));
+	COLOR = vec4(mix(vec3(1.0, 0.36, 0.05), col, a), max(a, glow) * smoothstep(0.0, 0.12, ember) * mix(veil * smoothstep(0.34, 0.95, UV.y), 1.0, step(0.999, veil)));
 }

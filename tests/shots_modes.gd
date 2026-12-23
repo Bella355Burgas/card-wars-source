@@ -2,7 +2,8 @@ extends SceneTree
 ## The living tiles of the «Играть» menu (mode_art.gd): screenshots, the time of a frame, the keys.
 ##   godot --path . --resolution 1600x900 -s res://tests/shots_modes.gd -- <output_dir> [pc|phone] [what] --relay ws://127.0.0.1:9
 ## `what`: shots (default; a few moments of the loops), time (the cost of a frame), movie (12 s for
-## --write-movie: calm, then the pointer goes over the tiles), open (every mode opens, by keys too).
+## --write-movie: calm, then the pointer goes over the tiles), lag (a slow
+## device stops the pictures), open (every mode opens, by keys too).
 
 const MainScene := preload("res://scenes/main.tscn")
 const Phone = preload("res://scripts/ui/phone.gd")
@@ -109,6 +110,23 @@ func _time() -> void:
 			x.sort()
 		print("TIME %s: frame %.2f (99%% %.2f), render cpu %.2f, gpu %.2f ms, textures %.0f MB, draws %d" % [step, all[0][200], all[0][395], all[1][200], all[2][200],
 			Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)])
+
+
+## A slow device (12 frames a second): the pictures stop by themselves, a new menu moves again.
+func _lag() -> void:
+	for slow in [false, true, false]:
+		Engine.max_fps = 12 if slow else 0
+		main.show_play_menu()
+		await _wait(6.0)
+		var art = _tiles()[0].get_children().filter(func(c): return "scene" in c)[0]
+		var was: float = art._u
+		await _wait(0.5)
+		var stands: bool = art._u == was
+		print("%s slow=%s stands=%s" % ["OK  " if stands == slow else "FAIL", slow, stands])
+		if stands != slow:
+			fails += 1
+		main._close_overlay(main._play_root)
+		await _wait(0.6)
 
 
 func _movie() -> void:

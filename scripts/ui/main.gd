@@ -333,6 +333,7 @@ func _warm_up() -> void:
 				paths.append("res://assets/lands/%s_%d%s.png" % [kind, i, suffix])
 	for id: String in CardDB.hero_card_ids():
 		paths.append(CardDB.hero_thumb(id))
+	paths.append_array([ModeArt.Scenes.HEROES, ModeArt.Scenes.MUGS])
 	for path: String in paths:
 		if not ResourceLoader.has_cached(path) and ResourceLoader.load_threaded_request(path) == OK:
 			_warming.append(path)
@@ -673,9 +674,9 @@ func show_play_menu() -> void:
 			["Против ИИ", UI.ORANGE, func(): show_hero_select("ai"), 1.0],
 			["По сети", UI.GREEN, show_net_lobby, 1.0],
 		], [
-			["2 на 2", UI.BLUE, func(): show_hero_select("teams"), 0.9],
+			["2 на 2", UI.BLUE, func(): show_hero_select("teams"), 1.0],
 			["На троих", Color(0.95, 0.55, 0.2), func(): show_hero_select("three"), 1.0],
-			["На одном устройстве", UI.RED, func(): show_hero_select("hotseat"), 1.25],
+			["На одном устройстве", UI.RED, func(): show_hero_select("hotseat"), 1.2],
 		]]],
 		["Посмотреть и попробовать", 1.0, [[
 			["Наблюдать", Color(0.9, 0.72, 0.25), watch.show_watch, 1.0],
@@ -744,10 +745,10 @@ func _back_to_play() -> void:
 
 
 ## A game of the «Играть» menu: its living scene over the whole tile (mode_art.gd) and its name on
-## a paper tag. `small`: a low one, the name at the right. Its width comes from its row.
+## a paper tag. `small`: a low one. Its width comes from its row.
 func _mode_tile(text: String, color: Color, on_press: Callable, small := false) -> Button:
 	var b := Button.new()
-	b.custom_minimum_size.y = 0.0 if not small else (Phone.TOUCH if phone_layout else 104.0 * WoodUI.font_scale)
+	b.custom_minimum_size.y = 0.0 if not small else (Phone.TOUCH if phone_layout else 128.0 * WoodUI.font_scale)
 	b.focus_mode = Control.FOCUS_NONE
 	var seed := text.hash() % 61
 	for st in ["normal", "hover", "pressed"]:
@@ -767,9 +768,6 @@ func _mode_tile(text: String, color: Color, on_press: Callable, small := false) 
 	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	if small:
-		name_l.text = text.replace("одном ", "одном\n")
-		if text != "Против ИИ" and not phone_layout:
-			name_l.text = name_l.text.replace("против ИИ", "против\nИИ")
 		name_l.label_settings.line_spacing = -ceilf(name_size * 0.4)
 	WoodUI.fit_text(name_l)
 	var line: Control = null

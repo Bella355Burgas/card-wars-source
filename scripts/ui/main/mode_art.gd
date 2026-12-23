@@ -10,7 +10,6 @@ extends Control
 ## No class_name: preload it (a new global class would change the patch fingerprint).
 
 const Scenes = preload("res://scripts/ui/main/mode_scenes.gd")
-const CardDB = preload("res://scripts/core/card_db.gd")
 const PaperBox = preload("res://scripts/ui/paper_box.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
@@ -112,8 +111,8 @@ func _make_tag(name_l: Label, line: Control) -> void:
 	var pad := (8.0 if Phone.active else 12.0) if small else 20.0
 	sb.content_margin_left = pad
 	sb.content_margin_right = pad
-	sb.content_margin_top = 2.0
-	sb.content_margin_bottom = 3.0 if small else 4.0
+	sb.content_margin_top = 0.0 if small else 2.0
+	sb.content_margin_bottom = 1.0 if small else 4.0
 	_tag.add_theme_stylebox_override("panel", sb)
 	add_child(_tag)
 	var v := VBoxContainer.new()
@@ -127,23 +126,22 @@ func _make_tag(name_l: Label, line: Control) -> void:
 	resized.connect(_place)
 
 
-## The tag: at the bottom of a big tile, at the right of a small one (the scene has the left).
+## The tag: on the lower edge, in the middle; on a phone the low tiles have it at the right end.
 func _place() -> void:
 	var name_l: Label = _tag.get_child(0).get_child(0)
 	var pad: float = _tag.get_theme_stylebox("panel").get_minimum_size().x
-	var most := size.x * (0.62 if small else 0.86) - pad
-	if small and float(name_l.get_meta("room")) > most and name_l.text.ends_with(" против ИИ"):
-		name_l.text = name_l.text.replace("против ИИ", "против\nИИ")
+	var side := small and Phone.active
+	if side and float(name_l.get_meta("room")) > size.x * 0.5 - pad:
+		name_l.text = name_l.text.replace("против ИИ", "против\nИИ").replace("одном ", "одном\n")
 		name_l.set_meta("room", WoodUI.text_width(name_l, name_l.text) + 2.0)
-	name_l.custom_minimum_size.x = minf(name_l.get_meta("room"), most)
+	name_l.custom_minimum_size.x = minf(name_l.get_meta("room"), size.x * (0.62 if side else 0.94 if small else 0.86) - pad)
 	_tag.size = Vector2.ZERO
 	var s := _tag.get_combined_minimum_size()
 	_tag.size = s
-	if small:
-		var low := 5.0 if Phone.active else 6.0       # the snow lies on the top edge
-		_tag.position = Vector2(size.x - s.x - (6.0 if Phone.active else 10.0), (size.y - s.y) * 0.5 + low * 0.7)
+	if side:
+		_tag.position = Vector2(size.x - s.x - 6.0, (size.y - s.y) * 0.5 + 3.5)       # snow on the top edge
 	else:
-		_tag.position = Vector2((size.x - s.x) * 0.5, size.y - s.y - (6.0 if Phone.active else 10.0))
+		_tag.position = Vector2((size.x - s.x) * 0.5, size.y - s.y - (6.0 if Phone.active else 7.0 if small else 10.0))
 	_tag.position = _tag.position.floor()
 
 
@@ -191,10 +189,7 @@ func _build() -> void:
 	_rect = Rect2()
 	scene = _next
 	_next = null
-	var room := Rect2(Vector2.ZERO, size)
-	if small:
-		room.size.x = maxf(_tag.position.x, size.x * 0.3)
-	scene.setup(size, room, want.z, small, size.y < 74.0 and small, _mat)
+	scene.setup(size, _tag.position.x if small and Phone.active else size.x, want.z, small, size.y < 74.0 and small, _mat)
 	add_child(scene.root)
 	move_child(scene.root, 0)
 	if first:
@@ -252,13 +247,12 @@ func _process(delta: float) -> void:
 	scene.main.scale = scene.main_scale * punch
 
 
-## The pictures of its heroes are read in the background (the title has begun it, main.gd _warm_up).
+## The sheet of the heroes is read in the background, once for all tiles.
 func _pictures_ready() -> bool:
 	if _next == null:
 		_next = Scenes.make(mode)
 	var ready := true
-	for id: String in _next.heroes:
-		var path := CardDB.hero_thumb(id)
+	for path: String in [Scenes.HEROES, Scenes.MUGS]:
 		if ResourceLoader.has_cached(path):
 			continue
 		match ResourceLoader.load_threaded_get_status(path):

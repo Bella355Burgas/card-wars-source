@@ -1,7 +1,7 @@
 extends SceneTree
 ## The living tiles of the «Играть» menu (mode_art.gd): screenshots, the time of a frame, the keys.
 ##   godot --path . --resolution 1600x900 -s res://tests/shots_modes.gd -- <output_dir> [pc|phone] [what] --relay ws://127.0.0.1:9
-## `what`: shots (default; a few moments of the loops), time (the cost of a frame), movie (12 s for
+## `what`: shots (default; a few moments of the loops), hours (the sky of the train by the clock), time (the cost of a frame), movie (12 s for
 ## --write-movie: calm, then the pointer goes over the tiles), lag (a slow
 ## device stops the pictures), open (every mode opens, by keys too).
 
@@ -29,7 +29,6 @@ func _initialize() -> void:
 	main = MainScene.instantiate()
 	main.phone_layout = phone
 	root.add_child(main)
-	Winter.set_on(true, self)
 	_run()
 
 
@@ -58,6 +57,7 @@ func _shot(name: String) -> void:
 
 
 func _shots() -> void:
+	Winter.set_on(true, self)
 	main.show_play_menu()
 	await _wait(1.2)
 	for i in 4:
@@ -67,6 +67,33 @@ func _shots() -> void:
 					c._u = fposmod(0.02 + i * 0.27, 1.0)
 		await _wait(0.1)
 		await _shot("play_%d" % i)
+
+
+## The sky of the train by the clock.
+func _hours() -> void:
+	Winter.set_on(true, self)
+	main.show_play_menu()
+	await _wait(1.2)
+	var Train = load("res://scripts/ui/main/mode_scenes.gd").Train
+	for h in [0.5, 5.0, 8.0, 9.0, 12.5, 15.0, 16.4, 17.5, 21.0]:
+		Train.fake_hour = h
+		await _wait(1.1)
+		await _shot("hour_%04.1f" % h)
+	Train.fake_hour = -1.0
+	# By the real clock: every frame a little further, never a step.
+	await _wait(0.2)
+	var tile = _tiles().filter(func(b): return b.get_meta("game") == "Бесконечный поезд")[0].get_children().filter(func(c): return "scene" in c)[0]
+	var was: Vector2 = (tile.scene.sun if tile.scene.sun.visible else tile.scene.moon).position
+	var most := 0.0
+	var first := was
+	for i in 240:
+		await process_frame
+		var at: Vector2 = (tile.scene.sun if tile.scene.sun.visible else tile.scene.moon).position
+		most = maxf(most, was.distance_to(at))
+		was = at
+	print("%s the clock: %.4f units in 240 frames, the longest step %.5f" % ["OK  " if most < 0.05 and first != was else "FAIL", first.distance_to(was), most])
+	if most >= 0.05 or first == was:
+		fails += 1
 
 
 func _time() -> void:
@@ -130,8 +157,15 @@ func _lag() -> void:
 
 
 func _movie() -> void:
+	Winter.set_on(true, self)
 	main.show_play_menu()
 	await _wait(7.0)
+	# A day and a night in 14 seconds.
+	var Train = load("res://scripts/ui/main/mode_scenes.gd").Train
+	for i in 840:
+		Train.fake_hour = fposmod(7.0 + 24.0 * i / 840.0, 24.0)
+		await process_frame
+	Train.fake_hour = -1.0
 	for b in _tiles():
 		b.mouse_entered.emit()
 		await _wait(0.55)

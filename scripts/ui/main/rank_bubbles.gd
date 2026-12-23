@@ -2,7 +2,8 @@ extends Control
 ## The top 10 of the leaderboard as soap bubbles around the rank window (ranked.gd): every bubble holds
 ## the avatar of a player, under it the nick; the first three wear their crowns, the first one shines.
 ## They fly out from behind the window, drift around it, bounce off it, off each other and off the edges
-## of the screen like something soft. A click shows the phrase and the points, a drag throws a bubble.
+## of the screen like something soft. They are a toy: a click pushes a bubble
+## away and shows the rank of its player, a drag throws it, and it knocks the others about.
 ## Where the window takes the whole screen (a phone) they live inside it, in its free places: the
 ## texts and the buttons (`walls`) are walls for them.
 ## Cheap: a bubble is one quad with a shader (shaders/rank_bubble.gdshader); the crowns, the numbers,
@@ -15,7 +16,6 @@ const Avatar = preload("res://scripts/net/avatar.gd")
 const AvatarView = preload("res://scripts/ui/avatar_view.gd")
 const PlaceBadge = preload("res://scripts/ui/place_badge.gd")
 const NickStyle = preload("res://scripts/ui/nick_style.gd")
-const Cloud = preload("res://scripts/ui/main/rank_cloud.gd")
 const SHADER = preload("res://shaders/rank_bubble.gdshader")
 
 const TOP := 10
@@ -26,29 +26,28 @@ const SLOTS := 14                     # of the sheet: the top and those that shr
 const FAT := 1.3                      # the quad of a bubble, of its radius (the glow)
 const FAT_FIRST := 1.75
 const MINI := 14                      # the little empty bubbles that rise behind
-const PHRASE_MAX := 15                # letters of a phrase: a word or two
+const SPRAY := 24                     # the droplets of hard hits
+const TELL := 3.5                     # seconds the rank of a pushed bubble stays
+const CROWN := [1.05, 0.95, 0.88]     # the crowns of the first three, of the radius of the 1st one
+const POKE := 5.0                     # the push of a click, of the radius of the 1st one per second
 const MINE := Color(0.55, 1.0, 0.6)
 
-signal edit_phrase                    # a right click (a long press) on our own bubble
-
-var my_nick := ""                     # our bubble: its phrase is my_phrase, and only it can be edited
-var my_phrase := ""
-var blocked := Callable()             # true while a window lies over the rank window: no clicks then
+var my_nick := ""                     # our bubble is green
+var blocked := Callable()             # (point of the screen) -> true: a window lies there, no clicks
 var walls := Callable()               # -> Array[Rect2] in this control: what the bubbles bounce off
 var inside := false                   # in the window (a phone), not around it
-## The clouds of the phrases: a layer over the window's text, in the same place as the bubbles.
-var clouds := Control.new()
-var _clouds := {}                     # nick -> Cloud
 var _hover := {}                      # the bubble under the mouse
 var _held := {}                       # the bubble in the hand
 var _grab := Vector2.ZERO             # where it was taken
 var _drag := false                    # moved enough to be a throw, not a click
 var _mouse := Vector2.ZERO
 
-var _bubbles: Array = []              # of Dictionary: nick, av, tex, place, pos, vel, r, goal, a, gone, phrase, ...
+var _bubbles: Array = []              # of Dictionary: nick, av, tex, place, pos, vel, r, goal, a, gone, ...
 var _walls: Array = []
 var _walls_age := 9.0
 var _mini: Array = []                 # of [node, x, y, r, phase]
+var _spray: Array = []                # of [node, pos, vel, life]
+var _spray_i := 0
 var _t := 0.0
 var shade: ColorRect = null           # the dark layer under the window: it gets the light of the rank
 var _light: Gradient
@@ -61,7 +60,6 @@ var _mini_pic: Control
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	clip_contents = true
-	clouds.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_sheet = SubViewport.new()
 	_sheet.transparent_bg = true
 	_sheet.disable_3d = true
@@ -189,13 +187,11 @@ func _notification(what: int) -> void:
 			_wake()
 		NOTIFICATION_VISIBILITY_CHANGED:
 			_wake()
-		NOTIFICATION_PREDELETE:
-			free_clouds()
 
 
 ## How high a bubble is over its middle, in radii: with its crown.
 func _top(b: Dictionary) -> float:
-	return 1.62 if b["place"] == 1 else (1.5 if b["place"] <= 3 else 1.08)
+	return 1.62 if b["place"] <= 3 else 1.08
 
 
 ## How low it is under its middle: with its nick.
@@ -237,7 +233,6 @@ func set_rows(rows: Array) -> void:
 	for b: Dictionary in _bubbles:
 		if want.has(b["nick"]) and not b["gone"]:
 			var r: Dictionary = want[b["nick"]]
-			b["phrase"] = _phrase_of(r)
 			if String(r.get("av", "")) != b["av"]:
 				b["av"] = String(r.get("av", ""))
 				b["tex"] = Avatar.cached(b["nick"], b["av"])
@@ -261,7 +256,7 @@ func set_rows(rows: Array) -> void:
 		var place := int(r.get("place", 1))
 		var b := {"nick": nick, "av": String(r.get("av", "")), "tex": Avatar.cached(nick, String(r.get("av", ""))),
 			"place": place, "pos": Vector2.INF, "vel": Vector2.ZERO, "r": 1.0, "goal": radius(place), "a": 0.0,
-			"gone": false, "phrase": _phrase_of(r), "info": _info(r), "rb": r.get("rb") == true, "col": String(r.get("col", "")),
+			"gone": false, "info": _info(r), "rb": r.get("rb") == true, "col": String(r.get("col", "")),
 			"wait": 0.12 + 0.09 * i, "out": false, "slot": _free_slot(), "sq": 0.0, "sqv": 0.0, "axis": Vector2.RIGHT, "big": 1.0}
 		_bubbles.append(b)
 		_make_node(b)
@@ -368,8 +363,7 @@ func _dress(b: Dictionary) -> void:
 	var r1 := _sheet_r1
 	var badge: Control
 	if place <= 3:
-		badge = PlaceBadge.make(place, r1 * (0.95 if place == 1 else 0.74))
-		badge.size = badge.custom_minimum_size
+		badge = _crown(place, r1 * CROWN[place - 1])
 	else:
 		badge = _number(place, r1 * 0.42, mine)
 	var cell := _badge_rect(b["slot"])
@@ -423,6 +417,31 @@ func _lay_tag(b: Dictionary) -> void:
 	b["drawn_r"] = -1.0
 
 
+## The crown of the leaderboard, its picture made smooth for this small size (it comes without
+## mipmaps); a game without the pictures draws it itself.
+static var _crowns := {}
+func _crown(place: int, side: float) -> Control:
+	var pic := PlaceBadge.picture(place)
+	if pic == null:
+		var drawn := PlaceBadge.make(place, side)
+		drawn.size = drawn.custom_minimum_size
+		return drawn
+	if not _crowns.has(place):
+		var img := pic.get_image()
+		if img.is_compressed():
+			img.decompress()
+		img.generate_mipmaps()
+		_crowns[place] = ImageTexture.create_from_image(img)
+	var t := TextureRect.new()
+	t.texture = _crowns[place]
+	t.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	t.size = Vector2(side, side)
+	return t
+
+
 ## A little paper circle with the number of a place.
 func _number(place: int, side: float, mine: bool) -> Control:
 	var c := Control.new()
@@ -467,28 +486,7 @@ func _show(b: Dictionary) -> void:
 			b["letter"].scale = Vector2.ONE * r / 90.0
 
 
-# ================================================================ phrases
-
-## The phrase of a row: ours from this PC (until the server keeps it), the others' from the server.
-func _phrase_of(r: Dictionary) -> String:
-	if my_nick != "" and String(r.get("nick", "")) == my_nick:
-		return my_phrase
-	return clean_phrase(String(r.get("phrase", "")))
-
-
-## One line of at most PHRASE_MAX letters, without the spaces at its ends.
-static func clean_phrase(s: String) -> String:
-	s = s.replace("\r", " ").replace("\n", " ").replace("\t", " ").strip_edges()
-	return s.left(PHRASE_MAX).strip_edges()
-
-
-## Our phrase changed: our bubble says it from now on.
-func set_my_phrase(s: String) -> void:
-	my_phrase = clean_phrase(s)
-	for b: Dictionary in _bubbles:
-		if b["nick"] == my_nick:
-			b["phrase"] = my_phrase
-
+# ================================================================ the toy
 
 ## The bubble at p (the one drawn on top), {} if none.
 func bubble_at(p: Vector2) -> Dictionary:
@@ -502,21 +500,28 @@ func bubble_at(p: Vector2) -> Dictionary:
 	return hit
 
 
-## A click on a bubble shows its phrase in a cloud (only here: nothing goes to the server) and, for the
-## same time, the rank of the player instead of the nick.
-func say(b: Dictionary) -> void:
-	var nick: String = b["nick"]
-	var cloud: Cloud = _clouds.get(nick)
-	if cloud == null:
-		cloud = Cloud.new()
-		clouds.add_child(cloud)
-		_clouds[nick] = cloud
-	var phrase: String = b["phrase"]
-	cloud.say(phrase if phrase != "" else "…", phrase == "")
-	b["sqv"] += 3.2                    # it wobbles
-	b["axis"] = Vector2.DOWN
+## A click: the bubble flies away from the finger and says the rank of its player for a while.
+func poke(b: Dictionary, at: Vector2) -> void:
+	var d: Vector2 = b["pos"] - at
+	var dir := d.normalized() if d.length() > b["r"] * 0.12 else Vector2.from_angle(randf() * TAU)
+	b["vel"] = (b["vel"] + dir * _r1() * POKE).limit_length(_r1() * SPEED_MAX)
+	b["sqv"] += 3.2
+	b["axis"] = dir
+	b["tell"] = TELL
 	_tell(b, true)
-	_wake()
+	_splash(at, dir, 4)
+
+
+## Droplets of the film: little bubbles that fly off and fade.
+func _splash(at: Vector2, dir: Vector2, n: int) -> void:
+	if _spray.is_empty():
+		return
+	for i in n:
+		var d: Array = _spray[_spray_i]
+		_spray_i = (_spray_i + 1) % _spray.size()
+		d[1] = at
+		d[2] = dir.rotated(randf_range(-1.3, 1.3)) * _r1() * randf_range(1.5, 4.0)
+		d[3] = randf_range(0.35, 0.7)
 
 
 ## The second line under the nick: the rank and the points.
@@ -546,7 +551,7 @@ func _input(event: InputEvent) -> void:
 	if not event.pressed:
 		if event.button_index == MOUSE_BUTTON_LEFT and not _held.is_empty():
 			if not _drag:
-				say(_held)
+				poke(_held, at)
 			_held = {}
 			get_viewport().set_input_as_handled()
 		return
@@ -558,16 +563,11 @@ func _input(event: InputEvent) -> void:
 		_grab = at
 		_drag = false
 		get_viewport().set_input_as_handled()
-	elif event.button_index == MOUSE_BUTTON_RIGHT and b["nick"] == my_nick and my_nick != "":
-		_held = {}
-		edit_phrase.emit()          # a right click, or a long press on a phone (TouchInput)
-		get_viewport().set_input_as_handled()
 
 
 ## The bubble that takes the mouse at p: not under a button, the window or another window.
 func _target(p: Vector2) -> Dictionary:
-	var hovered := get_viewport().gui_get_hovered_control()
-	if hovered is BaseButton or hovered is LineEdit or (blocked.is_valid() and blocked.call()):
+	if blocked.is_valid() and blocked.call(get_global_transform_with_canvas() * p):
 		return {}
 	for w: Rect2 in _walls:
 		if w.has_point(p):
@@ -588,19 +588,12 @@ func _set_hover(b: Dictionary) -> void:
 
 
 func _talks(b: Dictionary) -> bool:
-	var c: Cloud = _clouds.get(b["nick"])
-	return c != null and c.active()
+	return b.get("tell", 0.0) > 0.0
 
 
 func _exit_tree() -> void:
 	if not _hover.is_empty():
 		Input.set_default_cursor_shape(Input.CURSOR_ARROW)
-
-
-## The layer of the clouds goes with the bubbles, also when it never got a parent.
-func free_clouds() -> void:
-	if clouds != null and is_instance_valid(clouds) and clouds.get_parent() == null:
-		clouds.free()
 
 
 ## The avatars came from the server (Avatar.fetch): the bubbles show them.
@@ -655,7 +648,16 @@ func _free_spot(r: float) -> Vector2:
 
 ## The little empty bubbles that rise behind the others: pictures drawn once.
 func _make_mini() -> void:
-	if inside or not _mini.is_empty():
+	if not _spray.is_empty():
+		return
+	for i in SPRAY:
+		var n := _sprite(Rect2(0, 0, 32, 32))
+		n.scale = Vector2.ONE * (3.0 + 5.0 * fposmod(i * 0.618, 1.0)) / 13.0 * n.get_meta("k")
+		n.visible = false
+		n.z_index = 1
+		add_child(n)
+		_spray.append([n, Vector2.ZERO, Vector2.ZERO, 0.0])
+	if inside:
 		return
 	for i in MINI:
 		var r := 4.0 + 9.0 * fposmod(i * 0.618, 1.0)
@@ -673,6 +675,9 @@ func _wake() -> void:
 func _bump(b: Dictionary, nrm: Vector2, hit: float) -> void:
 	b["axis"] = nrm
 	b["sqv"] += clampf(hit / _cruise * 0.55, 0.0, 4.5)
+	if hit > _cruise * 9.0:
+		var way: Vector2 = b["vel"].normalized()
+		_splash(b["pos"] + way * b["r"], -way, 3)
 
 
 var _cruise := 1.0
@@ -702,8 +707,6 @@ func _process(delta: float) -> void:
 		b["a"] = move_toward(b["a"], 0.0 if b["gone"] else 1.0, dt * 3.0)
 		if b["gone"] and b["a"] <= 0.0:
 			_drop(b)
-			if _clouds.has(b["nick"]):
-				_clouds[b["nick"]].hide_now()
 			_bubbles.remove_at(i)
 			continue
 		var over: bool = b["nick"] == _hover.get("nick", "")
@@ -717,7 +720,7 @@ func _process(delta: float) -> void:
 			# Back to the cruise speed; a calm sway, so that nothing flies like on rails.
 			var s := maxf(v.length(), 0.001)
 			var want := _cruise * (0.15 if over else 1.0)
-			v = v / s * lerpf(s, want, 1.0 - exp(-(1.1 if s > want else 0.8) * dt))
+			v = v / s * lerpf(s, want, 1.0 - exp(-(0.65 if s > want else 0.8) * dt))
 			v = v.rotated(sin(_t * 0.6 + b["place"] * 1.9) * 0.35 * dt)
 		p += v * dt
 		var r: float = b["r"]
@@ -794,6 +797,10 @@ func _process(delta: float) -> void:
 			var nrm := Vector2(e.x / need, e.y / tall).normalized() if near > 0.001 else Vector2.from_angle(randf() * TAU)
 			var ma: float = a["r"] * a["r"] + 1.0
 			var mb: float = b["r"] * b["r"] + 1.0
+			# The one in the hand is heavy: it shoves the others away.
+			if _drag:
+				ma *= 30.0 if a["nick"] == _held.get("nick", "") else 1.0
+				mb *= 30.0 if b["nick"] == _held.get("nick", "") else 1.0
 			var push := (1.0 - near) * need * minf(1.0, dt * 12.0)
 			a["pos"] -= nrm * push * mb / (ma + mb)
 			b["pos"] += nrm * push * ma / (ma + mb)
@@ -812,14 +819,24 @@ func _process(delta: float) -> void:
 			b["sqv"] += (-190.0 * b["sq"] - 6.5 * b["sqv"]) * dt
 			b["sq"] = clampf(b["sq"] + b["sqv"] * dt, -0.3, 0.3)
 			b["mat"].set_shader_parameter("squash", Vector3(b["axis"].x, b["axis"].y, b["sq"]))
+		elif b["vel"].length() > _cruise * 4.0 or b.get("long", 0.0) > 0.0:
+			# Fast: a little longer along its way.
+			var v: Vector2 = b["vel"]
+			b["long"] = clampf((v.length() / _cruise - 4.0) * 0.008, 0.0, 0.16)
+			v = v.normalized()
+			b["mat"].set_shader_parameter("squash", Vector3(v.x, v.y, -b["long"]))
 		_show(b)
-		var c: Cloud = _clouds.get(b["nick"])
-		if c != null and c.active():
-			if b["gone"]:
-				c.hide_now()
-			else:
-				c.follow(b["pos"], b["r"] * (1.9 if b["place"] <= 3 else 1.2), clouds.size, dt)
-			if not c.active() and b["nick"] != _hover.get("nick", ""):
+		if b.get("tell", 0.0) > 0.0:
+			b["tell"] -= dt
+			if b["tell"] <= 0.0 and b["nick"] != _hover.get("nick", ""):
 				_tell(b, false)
+	for d: Array in _spray:
+		if d[3] > 0.0:
+			d[3] -= dt
+			d[1] += d[2] * dt
+			d[2] *= 1.0 - 2.5 * dt
+			d[0].position = d[1]
+			d[0].modulate.a = clampf(d[3] * 3.0, 0.0, 1.0)
+			d[0].visible = d[3] > 0.0
 	if _bubbles.is_empty():
 		set_process(false)

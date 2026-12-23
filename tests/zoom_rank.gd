@@ -26,7 +26,7 @@ func _rank_tour(phase: String, done: Array, bans: Array, heroes: Array, over := 
 
 func _run() -> void:
 	await _wait(1.0)
-	var saved: float = main.ui_zoom
+	var saved: float = main._load_setting("ui", "zoom", 1.0)      # the file: a phone step is not a PC one
 	main.social.set_process(false)          # no link: the states below are made up
 	main.account.token = "test"
 	main.social.link_up = true
@@ -49,7 +49,9 @@ func _run() -> void:
 		await _wait(0.6)
 		await _check("quick_window")
 		await _close_overlays()
-		main.ranked._show_search("rank")
+		main.ranked.show_rank()
+		await _wait(0.4)
+		main.ranked._start_search("rank")
 		await _wait(1.2)
 		await _check("search")
 		main.ranked._close_search()

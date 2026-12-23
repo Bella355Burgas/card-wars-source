@@ -154,17 +154,25 @@ class SnowCap extends Control:
 			draw_circle(p + Vector2(4, 2), 1.0, Color(0.85, 0.93, 1.0), true, -1.0, true)
 
 
+## The flakes fall and are drawn by the video card (shaders/snowfall.gdshader): one mesh, one
+## number a frame. The snowbank is drawn once.
 class Snowfall extends Control:
-	# Each flake: x, y, radius, fall speed, sway amplitude, sway rate, phase, alpha, star.
+	const SHADER := preload("res://shaders/snowfall.gdshader")
+	# Each flake: x, y, radius, fall speed, sway amplitude, sway rate, phase, alpha (below 0: a star).
 	var _flakes: Array = []
 	var _t := 0.0
-	var _ground := PackedVector2Array()
+	var _mat := ShaderMaterial.new()
+	var _mesh: ArrayMesh = null
 
 	func _init() -> void:
 		set_anchors_preset(Control.PRESET_FULL_RECT)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_mat.shader = SHADER
+		material = _mat
 		add_to_group("winter")
 		visible = Self.on
+		var bank := Snowbank.new()
+		add_child(bank)
 		resized.connect(_fill)
 
 	func refresh() -> void:
@@ -172,25 +180,69 @@ class Snowfall extends Control:
 
 	func _fill() -> void:
 		var want := clampi(int(size.x * size.y / 11000.0), 50, 220)
-		var rng := RandomNumberGenerator.new()
-		rng.randomize()
-		while _flakes.size() < want:
-			_flakes.append(_new_flake(rng, rng.randf() * size.y))
-		_flakes.resize(want)
-		_make_ground()
+		if _flakes.size() != want:
+			var rng := RandomNumberGenerator.new()
+			rng.randomize()
+			while _flakes.size() < want:
+				_flakes.append(_new_flake(rng, rng.randf() * size.y))
+			_flakes.resize(want)
+			_make_mesh()
+		_mat.set_shader_parameter("area", size)
+		# The shader moves the flakes over the whole rect, the mesh itself is a dot in its corner.
+		RenderingServer.canvas_item_set_custom_rect(get_canvas_item(), true, Rect2(Vector2.ZERO, size))
 		queue_redraw()
 
-	func _new_flake(rng: RandomNumberGenerator, y: float) -> Array:
+	func _new_flake(rng: RandomNumberGenerator, y: float) -> PackedFloat32Array:
 		var depth := rng.randf()                  # 0 far, 1 near: near ones are bigger and faster
 		depth *= depth
 		var r := lerpf(1.3, 4.8, depth)
-		return [rng.randf() * size.x, y, r, lerpf(28.0, 95.0, depth) * rng.randf_range(0.85, 1.15),
+		return PackedFloat32Array([rng.randf() * size.x, y, r, lerpf(28.0, 95.0, depth) * rng.randf_range(0.85, 1.15),
 			rng.randf_range(6.0, 24.0), rng.randf_range(0.4, 1.3), rng.randf() * TAU,
-			lerpf(0.45, 0.95, depth), depth > 0.6 and rng.randf() < 0.45]
+			lerpf(0.45, 0.95, depth) * (-1.0 if depth > 0.6 and rng.randf() < 0.45 else 1.0)])
 
-	## A low snowbank along the bottom edge.
-	func _make_ground() -> void:
-		_ground = PackedVector2Array()
+	## A square for every flake; its numbers go with each of its corners.
+	func _make_mesh() -> void:
+		var corners := PackedVector2Array()
+		var place := PackedFloat32Array()
+		var look := PackedFloat32Array()
+		var order := PackedInt32Array()
+		for f: PackedFloat32Array in _flakes:
+			var k := corners.size()
+			corners.append_array([Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)])
+			order.append_array([k, k + 1, k + 2, k, k + 2, k + 3])
+			for i in 4:
+				place.append_array(f.slice(0, 4))
+				look.append_array(f.slice(4))
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = corners
+		arrays[Mesh.ARRAY_CUSTOM0] = place
+		arrays[Mesh.ARRAY_CUSTOM1] = look
+		arrays[Mesh.ARRAY_INDEX] = order
+		_mesh = ArrayMesh.new()
+		_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
+			(Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) \
+			| (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT))
+
+	func _process(delta: float) -> void:
+		if visible:
+			_t += delta
+			_mat.set_shader_parameter("t", _t)
+
+	func _draw() -> void:
+		if _mesh != null:
+			draw_mesh(_mesh, null)
+
+
+## A low snowbank along the bottom edge, over the flakes.
+class Snowbank extends Control:
+	func _init() -> void:
+		set_anchors_preset(Control.PRESET_FULL_RECT)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		resized.connect(queue_redraw)
+
+	func _draw() -> void:
+		var ground := PackedVector2Array()
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 5
 		var base := size.y
@@ -200,43 +252,8 @@ class Snowfall extends Control:
 		for k in n + 1:
 			var x := size.x * k / n
 			var y := base - hill * (0.75 + 0.25 * sin(x * 0.006 + ph) + 0.15 * sin(x * 0.017 + 2.0 * ph))
-			_ground.append(Vector2(x, y))
-		_ground.append(Vector2(size.x, base + 2.0))
-		_ground.append(Vector2(0.0, base + 2.0))
-
-	func _process(delta: float) -> void:
-		if not visible or _flakes.is_empty():
-			return
-		_t += delta
-		var wind := 14.0 * sin(_t * 0.13)
-		for f in _flakes:
-			f[1] += f[3] * delta
-			f[0] += wind * delta * (0.4 + f[2] * 0.15)
-			if f[1] > size.y + 8.0:
-				f[1] = -8.0
-				f[0] = randf() * size.x
-			if f[0] < -30.0:
-				f[0] += size.x + 60.0
-			elif f[0] > size.x + 30.0:
-				f[0] -= size.x + 60.0
-		queue_redraw()
-
-	func _draw() -> void:
-		for f in _flakes:
-			var p: Vector2 = Vector2(f[0] + sin(_t * f[5] + f[6]) * f[4], f[1])
-			var r: float = f[2]
-			var c := Color(1, 1, 1, f[7])
-			if f[8]:
-				# A big near flake: a little six-armed star that turns slowly.
-				var a: float = _t * 0.6 + f[6]
-				for i in 3:
-					var d := Vector2.from_angle(a + i * PI / 3.0) * r * 1.5
-					draw_line(p - d, p + d, c, 1.4, true)
-				draw_circle(p, r * 0.45, c, true, -1.0, true)
-			else:
-				draw_circle(p, r * 1.6, Color(1, 1, 1, f[7] * 0.18), true, -1.0, true)
-				draw_circle(p, r, c, true, -1.0, true)
-		if _ground.size() > 3:
-			draw_colored_polygon(_ground, Color(0.93, 0.96, 1.0, 0.92))
-			var edge := _ground.slice(0, _ground.size() - 2)
-			draw_polyline(edge, Color(0.75, 0.84, 0.95, 0.9), 3.0, true)
+			ground.append(Vector2(x, y))
+		ground.append(Vector2(size.x, base + 2.0))
+		ground.append(Vector2(0.0, base + 2.0))
+		draw_colored_polygon(ground, Color(0.93, 0.96, 1.0, 0.92))
+		draw_polyline(ground.slice(0, ground.size() - 2), Color(0.75, 0.84, 0.95, 0.9), 3.0, true)

@@ -159,6 +159,11 @@ func _scrolled(page: Control) -> ScrollContainer:
 	return sc
 
 
+## The least font of the panel, in the units of the table (board.gd P_FONT on a phone).
+func _least() -> int:
+	return 24 if _row > 100.0 else 13
+
+
 func _page() -> VBoxContainer:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 8)
@@ -184,6 +189,7 @@ func _cards_page() -> Control:
 	grid.add_theme_constant_override("h_separation", 6)
 	grid.add_theme_constant_override("v_separation", 6)
 	v.add_child(grid)
+	var names := {}
 	for key in ["kind", "land", "cost", "deck"]:
 		var f: String = key
 		var fb := _btn("", WoodUI.PAPER_DARK, func(): _filter(f))
@@ -191,7 +197,7 @@ func _cards_page() -> Control:
 		for st in ["font_color", "font_hover_color", "font_pressed_color"]:
 			fb.add_theme_color_override(st, WoodUI.INK)
 		fb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		fb.clip_text = true
+		WoodUI.fit_text(fb, _least(), 1, 0, names)
 		grid.add_child(fb)
 		_filter_btns[f] = fb
 	_found = WoodUI.label_fixed("", 26 if _row > 100.0 else 18, UI.CREAM, 5, UI.UI_FONT)
@@ -326,14 +332,15 @@ func _fill_seats() -> void:
 	if _seats.get_child_count() != g.players.size():
 		for ch in _seats.get_children():
 			ch.queue_free()
+		var names := {}
 		for p in g.players.size():
 			var seat: int = p
 			var sb := _btn("", UI.hero_color(g.players[p].hero), func():
 				_seat = seat
 				refresh())
 			sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			sb.clip_text = true
 			sb.custom_minimum_size.x = 60
+			WoodUI.fit_text(sb, _least(), 1, 0, names)
 			_seats.add_child(sb)
 	for p in g.players.size():
 		var sb: Button = _seats.get_child(p)
@@ -455,7 +462,6 @@ func _list_row(text: String, icon: Texture2D, on: bool) -> Button:
 	row.icon = icon
 	row.expand_icon = false
 	row.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	row.clip_text = true
 	row.focus_mode = Control.FOCUS_NONE
 	row.custom_minimum_size = Vector2(0, _row if _row > 100.0 else _row - 6)
 	row.add_theme_font_override("font", WoodUI.BOLD)
@@ -472,6 +478,7 @@ func _list_row(text: String, icon: Texture2D, on: bool) -> Button:
 		sb.content_margin_left = 10
 		sb.content_margin_right = 10
 		row.add_theme_stylebox_override(st, sb)
+	WoodUI.fit_text(row, _least())
 	return row
 
 

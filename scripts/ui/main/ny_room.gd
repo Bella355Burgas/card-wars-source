@@ -21,6 +21,7 @@ const Avatar = preload("res://scripts/net/avatar.gd")
 const AvatarView = preload("res://scripts/ui/avatar_view.gd")
 const CardDB = preload("res://scripts/core/card_db.gd")
 const Art = preload("res://scripts/ui/main/ny_room_art.gd")
+const TouchInput = preload("res://scripts/ui/touch_input.gd")
 
 const TITLE := "Новогодняя ёлка"
 const SIGN := preload("res://assets/ny/sign.png")
@@ -138,6 +139,8 @@ func open(with_fakes := false, play_demo := false) -> void:
 	me_seat = -1
 	root = m._overlay_root(Color(0, 0, 0, 1))
 	root.process_mode = Node.PROCESS_MODE_ALWAYS
+	# the dark sheet under the picture would keep the clicks that hide «Встать» for itself
+	(root.get_child(0) as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
 	room = Control.new()
 	room.size = IMG
 	room.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -305,16 +308,40 @@ func stand() -> void:
 	_refresh()
 
 
-## Our own avatar was clicked: «Встать» next to it.
+## Our own avatar was clicked: «Встать» next to it, where it covers no other player if it can. A second
+## click on the avatar, or one anywhere else, hides it.
 func open_popup(s: Seat) -> void:
 	_close_popup()
 	var b := WoodUI.button("Встать", WoodUI.RED, 26, Vector2(170, 56))
 	b.z_index = TOP_Z
 	root.add_child(b)
-	var at := room.position + (s.position + Vector2(s.size.x + 6, s.size.y * 0.5)) * room.scale
-	b.position = Vector2(clampf(at.x, 0, root.size.x - 180), clampf(at.y - 28, 0, root.size.y - 60))
+	b.size = b.get_combined_minimum_size()
+	var me := _on_screen(s)
+	var c := me.get_center() - b.size * 0.5
+	var side := (me.size.x + b.size.x) * 0.5 + 6.0
+	var down := (me.size.y + b.size.y) * 0.5 + 6.0
+	var least := INF
+	for way: Vector2 in [Vector2(side, 0), Vector2(-side, 0), Vector2(0, down), Vector2(side, down), Vector2(-side, down),
+			Vector2(side, -down), Vector2(-side, -down), Vector2(0, -down * 1.5)]:
+		var p := (c + way).clamp(Vector2.ZERO, (root.size - b.size).max(Vector2.ZERO))
+		var over := 0.0
+		for o: Seat in seats:
+			if o.nick != "":
+				over += Rect2(p, b.size).intersection(_on_screen(o)).get_area()
+		if over < least - 1.0:
+			least = over
+			b.position = p
 	b.pressed.connect(stand)
 	_popup = b
+
+
+## The place on the screen.
+func _on_screen(s: Seat) -> Rect2:
+	return Rect2(room.position + s.position * room.scale, s.size * room.scale)
+
+
+func popup_shown() -> bool:
+	return _popup != null and is_instance_valid(_popup)
 
 
 func _close_popup() -> void:
@@ -784,12 +811,16 @@ class Seat extends Control:
 		if mb.button_index != MOUSE_BUTTON_LEFT and mb.button_index != MOUSE_BUTTON_RIGHT:
 			return
 		accept_event()
+		if mb.button_index == MOUSE_BUTTON_RIGHT and TouchInput.finger and TouchInput.long_pressed:
+			return                       # a held finger: its touch has already done the work
+		var shown: bool = room.popup_shown()
 		room._close_popup()
 		if nick == "":
 			if mb.button_index == MOUSE_BUTTON_LEFT:
 				room.sit(idx)
 		elif mine:
-			room.open_popup(self)
+			if not shown:
+				room.open_popup(self)
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			room.throw_at(idx)
 

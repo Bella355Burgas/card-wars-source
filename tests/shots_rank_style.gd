@@ -1,6 +1,6 @@
 extends SceneTree
 ## The bubbles of the rank window (rank_bubbles.gd): pictures, the cost of a frame, a throw, a film.
-##   godot --path . --resolution 1920x1080 -s res://tests/shots_rank_style.gd -- <output_dir> <pc|phone> <shots|time|movie|search> --relay ws://127.0.0.1:9
+##   godot --path . --resolution 1920x1080 -s res://tests/shots_rank_style.gd -- <output_dir> <pc|phone> <shots|time|movie|search|shake> --relay ws://127.0.0.1:9
 ## Made-up players; nothing goes to a server.
 
 const DevAssets = preload("res://scripts/dev_assets.gd")
@@ -85,6 +85,12 @@ func _run() -> void:
 	main.social.rank = {"op": "r_me", "st": 8, "in": 7, "need": 250, "w": 193, "l": 105, "left": 4 * 86400 + 6 * 3600, "code": ""}
 	if what == "search":
 		await _search()
+	elif what == "shake":
+		main.ranked.show_rank()
+		await _wait(0.4)
+		await _fill()
+		await _wait(3.0)
+		await _shake()
 	elif what == "time":
 		main.ranked.show_rank()
 		await _wait(1.5)
@@ -114,15 +120,25 @@ func _run() -> void:
 		if what == "shots":
 			await _shot("say")
 		else:
-			await _wait(1.5)
-			await _throw("негусь")
-			await _wait(3.0)
+			await _wait(1.0)
+			var bs = main.ranked._bubbles
+			var w: Rect2 = bs._get_walls()[0]
+			var up: float = bs._lane_y(-1)
+			var down: float = bs._lane_y(1)
+			var sz: Vector2 = bs.size
+			# Stirred hard among the others, then over the window to the other side and back under it.
+			await _carry("Bella", [Vector2(0.05, 0.2), Vector2(0.22, 0.75), Vector2(0.06, 0.8), Vector2(0.24, 0.25), Vector2(0.05, 0.6),
+				Vector2(0.22, 0.4)].map(func(p): return p * sz), 0.32)
+			await _carry("Bella", [Vector2(w.position.x - 130, up), Vector2(w.end.x + 200, up), Vector2(w.end.x + 220, sz.y * 0.4)], 1.3)
+			await _wait(1.0)
+			await _carry("Gunter", [Vector2(w.end.x + 120, down), Vector2(w.position.x - 160, down), Vector2(w.position.x - 200, sz.y * 0.6)], 1.2)
+			await _wait(1.0)
 			main.social_ui.show_panel("chat")
-			await _wait(2.0)
+			await _wait(1.2)
 			main.social_ui.hide_panel()
-			await _wait(0.6)
+			await _wait(0.4)
 			await _throw("lolkeponi")
-			await _wait(3.0)
+			await _wait(2.0)
 			main.ranked._plate._stop.pressed.emit()
 			await _wait(1.0)
 	main.account.token = ""
@@ -144,6 +160,21 @@ func _poke(nick: String) -> void:
 	if not _bubble(nick).get("told", false) or _bubble(nick)["vel"].length() < bubbles._cruise * 2.0:
 		fails += 1
 		print("FAIL the click did nothing")
+
+
+## Carries a bubble by the mouse from point to point, `each` seconds from one to the next.
+func _carry(nick: String, points: Array, each: float) -> void:
+	var at: Vector2 = _bubble(nick)["pos"]
+	_mouse(at)
+	_mouse(at, 1)
+	for to: Vector2 in points:
+		var t := 0.0
+		while t < 1.0:
+			t = minf(t + root.get_process_delta_time() / each, 1.0)
+			_mouse(at.lerp(to, smoothstep(0.0, 1.0, t)))
+			await process_frame
+		at = to
+	_mouse(at, 0)
 
 
 ## Takes a bubble and throws it down.
@@ -306,3 +337,168 @@ func _search() -> void:
 	_ok("found: the lobby alone", main._lobby_root != null and r._search_kind == "" and not main.social_ui._shown and not r.leaderboard.is_open()
 		and main.overlay.get_children().filter(func(c): return c.mouse_filter != Control.MOUSE_FILTER_IGNORE).size() == 1)
 	main.net.leave()
+
+
+# ================================================================ shaking hard
+
+var _last := {}
+var _worst := {}
+var _seen := 0
+
+
+func _mouse(at: Vector2, button := -1) -> void:
+	var to: Vector2 = main.ranked._bubbles.get_global_transform_with_canvas() * at
+	var e: InputEventMouse = InputEventMouseMotion.new() if button < 0 else InputEventMouseButton.new()
+	e.position = to
+	e.global_position = to
+	if button >= 0:
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = button == 1
+	root.push_input(e, true)
+
+
+## The shape as two numbers (the old bubbles had an axis and a size).
+func _shape(b: Dictionary) -> Vector2:
+	if b.has("q"):
+		return b["q"]
+	var s = b["mat"].get_shader_parameter("squash")
+	return Vector2.ZERO if s == null else Vector2(s.x * s.x - s.y * s.y, 2.0 * s.x * s.y) * s.z
+
+
+func _note(what: String, v: float) -> void:
+	_worst[what] = maxf(_worst.get(what, 0.0), v)
+
+
+## Looks at what the eye sees in 50 ms: how fast the others are, how the shapes jump, who left the screen.
+func _look(held: String) -> void:
+	await process_frame
+	var bs = main.ranked._bubbles
+	var now := Time.get_ticks_usec()
+	var dt := (now - _seen) / 1000000.0
+	if dt < 0.05:
+		return
+	_seen = now
+	for b: Dictionary in bs._bubbles:
+		var q := _shape(b)
+		_note("shape", q.length())
+		if _last.has(b["nick"]) and dt < 0.2:
+			_note("shape change per second", (q - _last[b["nick"]][1]).length() / dt)
+			if b["nick"] != held:
+				_note("speed of the others", b["pos"].distance_to(_last[b["nick"]][0]) / dt / bs._r1())
+		_last[b["nick"]] = [b["pos"], q]
+		if not b["pos"].is_finite() or not Rect2(Vector2.ZERO, bs.size).has_point(b["pos"]):
+			_note("out of the screen", 1.0)
+
+
+func _calm() -> float:
+	var top := 0.0
+	for b: Dictionary in main.ranked._bubbles._bubbles:
+		top = maxf(top, b["vel"].length() / main.ranked._bubbles._cruise)
+	return top
+
+
+func _shake() -> void:
+	seed(7)
+	var bs = main.ranked._bubbles
+	for nick: String in ["Bella", "Скавен", "gerk"]:
+		var b := _bubble(nick)
+		# From a free place at the side, then through the others and into the corners.
+		var side := 0.1 if b["pos"].x < bs.size.x * 0.5 else 0.9
+		_mouse(b["pos"])
+		bs._held = b
+		bs._grab = b["pos"]
+		if "_off" in bs:
+			bs._off = Vector2.ZERO
+		var t := 0.0
+		var shot := false
+		while t < 6.0:
+			var at := Vector2(side + 0.09 * sin(t * 17.0), 0.5 + 0.45 * sin(t * 9.0))
+			if t > 4.0:
+				at = Vector2(0.0 if side < 0.5 else 1.0, 1.0 if fmod(t, 0.8) < 0.4 else 0.0)
+			_mouse(bs.size * at)
+			await _look(nick)
+			t += root.get_process_delta_time()
+			if t > 2.5 and not shot:
+				shot = true
+				await _shot("shake_%d" % b["place"])
+		_mouse(bs.size * Vector2(side, 0.5), 0)
+		_last.clear()
+		for i in 60:
+			await _look("")
+	_last.clear()
+	await _wait(4.0)
+	var calm := 0.0
+	for i in 40:
+		calm += _calm() / 40.0
+		await _wait(0.05)
+	print("SHAKE %s calm after 4 s %.2f" % [_worst, calm])
+	await _shot("shake_after")
+	_ok("nobody left the screen", not _worst.has("out of the screen"))
+	_ok("the others stay slow", _worst["speed of the others"] < 6.0)
+	_ok("the shape is smooth", _worst["shape change per second"] < 1.0)
+	_ok("calm again", calm < 2.6)
+	if not bs.inside:
+		var win: Rect2 = bs._get_walls()[0]
+		_ok("nobody stays in the gaps", not bs._bubbles.any(func(b): return b["pos"].x > win.position.x and b["pos"].x < win.end.x))
+	if not "_off" in bs:
+		return
+	if bs.inside:
+		return
+	# Through the gaps, to the other side: over the window and under it.
+	var w: Rect2 = bs._get_walls()[0]
+	print("GAPS %.0f %.0f of a bubble %.0f high" % [w.position.y, bs.size.y - w.end.y, bs._r1() * 2.0])
+	for go: Array in [["Bella", -1], ["Gunter", 1], ["негусь", -1], ["BrownBubbles", 1]]:
+		var b := _bubble(go[0])
+		var from := 0.12 if b["pos"].x < bs.size.x * 0.5 else 0.88
+		var y: float = bs._lane_y(go[1])
+		bs._held = b
+		bs._off = Vector2.ZERO
+		bs._grab = Vector2(-99, -99)
+		var flat := 0.0
+		for i in 175:
+			_mouse(Vector2(bs.size.x * lerpf(from, 1.0 - from, clampf((i - 30) / 85.0, 0.0, 1.0)), y))
+			await _look(go[0])
+			await _wait(0.01)
+			flat = maxf(flat, b["thin"])
+			var box := Rect2(b["pos"] - Vector2(b["r"] * 0.6, b["r"] * 0.05), Vector2(b["r"] * 1.2, b["r"] * 0.1))
+			if w.intersects(box):
+				_note("in the window", 1.0)
+			if i in [64, 85]:
+				await _shot("gap_%s_%d" % [b["place"], i])
+		_mouse(Vector2(bs.size.x * (1.0 - from), y), 0)
+		_last.clear()
+		await _wait(1.2)
+		var x: float = b["pos"].x / bs.size.x
+		_ok("%s squeezed through: %.2f -> %.2f, flat %.2f" % [go[0], from, x, flat], absf(x - from) > 0.5 and flat > 0.9 and b["thin"] < 0.05)
+	_ok("never through the window", not _worst.has("in the window"))
+	_ok("the shape is smooth in the gap: %.2f" % _worst["shape change per second"], _worst["shape change per second"] < 1.3)
+	# Let go in the middle of the gap: it comes out by itself. Pulled at the window: it stays outside.
+	var b := _bubble("gerk")
+	bs._held = b
+	bs._off = Vector2.ZERO
+	b["pos"] = Vector2(w.position.x + w.size.x * 0.4, bs._lane_y(-1))
+	for i in 40:
+		_mouse(Vector2(w.position.x + w.size.x * 0.4, bs._lane_y(-1)) + Vector2(i % 2, 0) * 12.0)
+		await process_frame
+	_mouse(b["pos"], 0)
+	await _wait(5.0)
+	print("GAPS out: lane %s thin %.2f under %s pos %s" % [b["lane"], b["thin"], b["under"], b["pos"]])
+	_ok("came out of the gap by itself", b["lane"] == 0 and b["thin"] < 0.05 and not w.grow(-b["r"] * 0.3).has_point(b["pos"]))
+	# Shoved into the gap by the others, not carried: flat, and out by itself.
+	for lane in [-1, 1]:
+		b["pos"] = Vector2(w.position.x + w.size.x * 0.3, bs._lane_y(lane))
+		b["under"] = false
+		b["vel"] = Vector2.ZERO
+		await _wait(0.6)
+		_ok("shoved into the gap: flat", b["thin"] > 0.9)
+		await _wait(4.0)
+		_ok("shoved into the gap: out again", b["lane"] == 0 and (b["pos"].x < w.position.x or b["pos"].x > w.end.x))
+	bs._held = b
+	b["pos"] = Vector2(w.position.x * 0.5, bs.size.y * 0.5)
+	for i in 80:
+		_mouse(Vector2(lerpf(w.position.x * 0.5, w.get_center().x, i / 79.0), bs.size.y * 0.5))
+		await _wait(0.01)
+	_ok("stops at the side of the window", b["pos"].x < w.position.x - b["r"] * 0.7)
+	await _shot("gap_wall")
+	_mouse(b["pos"], 0)
+	await _wait(1.0)

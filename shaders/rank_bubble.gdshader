@@ -23,7 +23,8 @@ void fragment() {
 	vec3 col = vec3(0.0);
 	float a = 0.0;
 	if (d > 1.0 - px) {
-		float far = max(0.0, 1.0 - (d - 1.0) / (room - 1.0));
+		// Dark before the edge of the quad, also when the bubble is pressed.
+		float far = max(0.0, 1.0 - (d - 1.0) / (room * 0.915 - 1.0));
 		float beam = mix(1.0, 0.55 + 0.75 * smoothstep(-0.2, 0.9, sin(ang * 9.0 + t * 0.5)), rays);
 		a = glow.a * far * far * beam;
 		col = glow.rgb * a;

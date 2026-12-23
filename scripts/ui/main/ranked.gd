@@ -263,6 +263,17 @@ func show_rank() -> void:
 			c.reparent(right, false)
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		hint.custom_minimum_size = Vector2(700, 84)
+	else:
+		# Both hints in the free place under «Скоро»: a lower window leaves a gap over and under it for
+		# the bubbles.
+		soon.visible = false
+		soon = hint
+		var air := Control.new()
+		air.custom_minimum_size.y = 8.0
+		v.add_child(air)
+		hint.reparent(own_col, false)
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		hint.custom_minimum_size = Vector2(340, 0)
 	soon_btn.pressed.connect(func(): soon.text = "Этот режим станет доступен в будущих обновлениях")
 	_back_button(v)
 	_rank_ui = {"all": all_ranks, "name": name_l, "bar": bar, "points": pts, "record": rec, "season": season, "find": find}

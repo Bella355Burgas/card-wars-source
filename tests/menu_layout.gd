@@ -170,7 +170,7 @@ func _p_lists() -> void:
 	var dlg: Control = main.find_children("*", "PanelContainer", true, false).filter(func(c): return c.get_script() == Bug)[0]
 	await _still("bug_status", dlg, func(): dlg._status.text = "Не получилось отправить. Нет связи с сервером")
 	await _still("bug_replay", dlg, func():
-		dlg._drop.visible = true
+		dlg._show_drop(true)
 		dlg._replay_label.text = "Реплей: Волшебник против Принцессы Бубльгум · 04.11 15:20 · поражение")
 	shots += 1
 	await RenderingServer.frame_post_draw

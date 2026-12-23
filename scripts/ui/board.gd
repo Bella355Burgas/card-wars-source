@@ -81,6 +81,8 @@ const BUILDING_SLOT := Vector2(82, 106)
 const MAT_VISIBLE := Rect2(27, 31, 1746, 1201)   # the playmat inside its transparent margin
 const HUD_X := 1574.0              # right of the playmat: hero panels, turn, buttons, log
 const HUD_W := 320.0
+const NAME_AT := Rect2(160, 2, 152, 54)  # the name on a hero panel of a game for two
+const P_NAME_MIN := 20               # a phone: of a nick of 16 letters over the hit points
 ## The part of the table the field zoom (pinch, mouse wheel) shows: left of the right column.
 const FIELD_VIEW := Rect2(0, 0, HUD_X - 12.0, 1080)
 const ZOOM_MAX := 2.5
@@ -94,8 +96,6 @@ const P_ROW := 116.0
 const P_GAP := 10.0
 const P_PANEL_H := 212.0               # the hero panels (their texts bigger: _phone_panel)
 const P_FONT := 24                   # the least font of the table's texts on a phone
-const NAME_AT := Rect2(160, 2, 152, 54)  # the name on a hero panel of a game for two
-const P_NAME_MIN := 20               # of a nick of 16 letters over the hit points
 const P_S_HAND := 0.44               # the own hand: bigger cards, each one a finger wide at least
 const P_S_UP := 0.56                 # the picked card of the own hand: up whole, its text readable
 const P_SEEN := 112.0                # the least width of a hand card that shows by the picked one

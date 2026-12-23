@@ -59,6 +59,8 @@ const NEAR_D := 128.0
 const TOP_Z := 30                    # the buttons and the board: over the nicks and the snowballs
 const COOLDOWN := 10.0               # seconds between two snowballs of ours
 const MIN_BALL := 7.0                # the least radius of a flying snowball, in pixels of the screen
+## So many snowballs of the whole room break the window. A secret: nothing on the screen may tell it.
+const WINDOW_HITS := 100
 const FAKE_NICKS := ["Финн", "Джейк", "Марси", "Бубльгум", "Ледяной", "Пепперминт", "Лимонхват", "Пламя",
 	"Принцесса_Пупырка", "Гантер", "Бимо_фан", "Снежок", "Трефовый", "Дрёма", "Шелли", "Лунный_кот",
 	"Тыквоед", "Кекс", "Мятный", "Сырник", "Ёжик", "Звездочёт", "Пирожок", "Морозко", "Грибник", "Лис"]
@@ -78,6 +80,9 @@ var _sign: Control = null            # the board with the name of the room
 var art: Art = null                  # the picture and what lives in it
 var _popup: Control = null
 var _fake_next := 2.0
+var window_hits := 0                 # snowballs on the window since it was whole
+var server_window := false           # the server counts them and says when it breaks
+var _pane: Control = null            # the place to click on the window
 var _my_look := Vector2i(-1, -1)     # what we wore the last time we sat
 
 
@@ -140,6 +145,11 @@ func open(with_fakes := false, play_demo := false) -> void:
 	art = Art.new()
 	room.add_child(art)
 	art.tick(0.0)
+	window_hits = 0
+	server_window = false
+	_pane = Pane.new()
+	_pane.room = self
+	room.add_child(_pane)
 	seats.clear()
 	for i in SEATS.size():
 		var s := Seat.new()
@@ -156,7 +166,7 @@ func open(with_fakes := false, play_demo := false) -> void:
 	var order := range(seats.size())
 	order.sort_custom(func(a, b): return seats[a].position.y < seats[b].position.y)
 	for k in order.size():
-		room.move_child(seats[order[k]], k + 1)
+		room.move_child(seats[order[k]], k + 2)
 	_build_bar()
 	root.gui_input.connect(func(e: InputEvent):
 		if e is InputEventMouseButton and e.pressed:
@@ -184,6 +194,7 @@ func close() -> void:
 	root = null
 	room = null
 	art = null
+	_pane = null
 	seats.clear()
 
 
@@ -341,16 +352,86 @@ func launch(from: int, to: int) -> void:
 	else:
 		a = (Vector2(root.size.x * 0.5, root.size.y + 40) - room.position) / room.scale.x
 	var b: Vector2 = seat_point(to) + Vector2(randf_range(-0.12, 0.12), randf_range(-0.25, -0.05)) * seats[to].d
+	_fly(a, b, diameter(b.y), func(): if to < seats.size(): seats[to].hit(b - seats[to].position))
+
+
+## A snowball from a to b; `d` is the size of what it hits.
+func _fly(a: Vector2, b: Vector2, d: float, on_hit: Callable) -> Ball:
 	var ball := Ball.new()
 	ball.a = a
 	ball.b = b
 	# Big enough to follow on any window: never under MIN_BALL pixels of the screen.
 	var least := MIN_BALL / maxf(room.scale.x, 0.01)
 	ball.r0 = maxf(diameter(a.y) * 0.15, least)
-	ball.r1 = maxf(diameter(b.y) * 0.15, least)
+	ball.r1 = maxf(d * 0.15, least)
 	ball.started = clock
-	ball.on_hit = func(): if to < seats.size(): seats[to].hit(b - seats[to].position)
+	ball.on_hit = on_hit
 	room.add_child(ball)
+	return ball
+
+
+# ================================================================ the window
+
+## How many hits break the window: WINDOW_HITS, fewer for a test («--ny-window=3»).
+static func hits_to_break() -> int:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--ny-window="):
+			return maxi(1, int(a.get_slice("=", 1)))
+	return WINDOW_HITS
+
+
+## We clicked the window: a snowball at it, with the same cooldown as at a player.
+func throw_at_window(at: Vector2) -> void:
+	if not art.window.whole():
+		return
+	if cooling() > 0.0:
+		_cool.shake()
+		return
+	next_throw = clock + COOLDOWN
+	_send({"op": "ny_window"})
+	launch_at_window(me_seat, at)
+
+
+## A snowball from the place `from` (-1: from the bottom of the screen) at the window.
+func launch_at_window(from: int, at := Vector2.INF) -> void:
+	if room == null:
+		return
+	var glass := Art.WINDOW.grow(-16.0)
+	if at == Vector2.INF:
+		at = glass.position + Vector2(randf(), randf() * 0.8) * glass.size
+	at = at.clamp(glass.position, glass.end)
+	var a := (Vector2(root.size.x * 0.5, root.size.y + 40) - room.position) / room.scale.x
+	if from >= 0:
+		a = seat_point(from) - Vector2(0, diameter(seat_point(from).y) * 0.35)
+	_fly(a, at, FAR_D, _window_hit.bind(at)).wall = true
+
+
+func _window_hit(at: Vector2) -> void:
+	if art == null or not art.window.whole():
+		return                           # it flew out through the opening
+	art.window.splash(at)
+	if server_window:
+		UI.sfx("glass_tap")
+		return
+	# TODO(server): the count is of the whole room; until the server keeps it, everyone counts what they see
+	window_hits += 1
+	if window_hits >= hits_to_break():
+		break_window()
+	else:
+		_wear(float(window_hits) / hits_to_break())
+
+
+## The glass is so worn (0 whole .. 1 breaks): the cracks on it grow, new ones crackle.
+func _wear(d: float) -> void:
+	UI.sfx("glass_crack" if art.window.set_damage(d) else "glass_tap")
+
+
+## The window breaks; `age`: so many seconds ago (we came in the middle).
+func break_window(age := 0.0) -> void:
+	if art == null:
+		return
+	window_hits = 0
+	art.window.play(clock, age)
 
 
 # ================================================================ the server
@@ -363,6 +444,18 @@ func launch(from: int, to: int) -> void:
 ##   ny_room has it for every place too.
 ##   -> {"op": "ny_stand"}                      <- {"op": "ny_stand", "nick"}
 ##   -> {"op": "ny_snow", "to": nick}           <- {"op": "ny_snow", "from": nick, "to": nick}
+## The window (ny_window.gd): the hits of the whole room are counted together, the number is a secret of
+## the server (WINDOW_HITS), it is never sent.
+##   -> {"op": "ny_window"}                     <- {"op": "ny_window", "from": nick, "wear": 0.0..1.0} (to all: a snowball at the window)
+##   "wear" is how near the glass is to breaking, after this hit: the cracks. Round it to 0.05, so the number
+##   cannot be worked out. ny_room has "wear" too.
+##   The throw shares the cooldown of ny_snow. The server counts one hit for every throw it lets through
+##   (it lands 0.65 s later); throws while the window is broken (ny_window.gd END, 26.2 s) do not count.
+##   At the last hit, when it lands, the count is 0 again and
+##                                              <- {"op": "ny_window_break", "age": 0.0} (to all)
+##   "age" is how many seconds ago it broke by the clock of the server: the scene is the same for all.
+##   ny_room has it too, "window": the age of the scene that is on, -1 when the window is whole, for
+##   those who come in the middle. When ny_room has "window", the client does not count by itself.
 ## A player who leaves the room or the game stands up by itself (the server sends ny_stand).
 func _send(op: Dictionary) -> void:
 	# TODO(server): send it to the room server (m.net / Social, like the chat), e.g.
@@ -389,6 +482,23 @@ func on_server(d: Dictionary) -> void:
 			for e in d.get("seats", []):
 				if e is Dictionary:
 					_put(int(e.get("seat", -1)), str(e.get("nick", "")), str(e.get("av", "")), e.get("look"))
+			if d.has("window"):
+				server_window = true
+				art.window.set_damage(clampf(float(d.get("wear", 0.0)), 0.0, 1.0))
+				if float(d["window"]) >= 0.0 and art.window.whole():
+					break_window(float(d["window"]))
+		"ny_window":
+			if str(d.get("from", "")) != my_nick():
+				launch_at_window(_seat_of(str(d.get("from", ""))))
+			if d.has("wear") and art.window.whole():
+				var wear := clampf(float(d["wear"]), 0.0, 1.0)
+				# with the snowball, when it lands
+				m.get_tree().create_timer(Ball.FLIGHT_SECONDS).timeout.connect(func():
+					if art != null and art.window.whole():
+						_wear(wear))
+		"ny_window_break":
+			server_window = true
+			break_window(maxf(0.0, float(d.get("age", 0.0))))
 		"ny_sit":
 			if str(d.get("r", "")) == "taken" and me_seat == int(d.get("seat", -1)):
 				seats[me_seat].clear_player()
@@ -463,6 +573,10 @@ func _fake_tick() -> void:
 	var from: int = sitting.pick_random()
 	if from == me_seat:
 		return
+	# at the window now and then, in its test at every second throw
+	if art.window.whole() and randf() < (0.12 if hits_to_break() == WINDOW_HITS else 0.5):
+		launch_at_window(from)
+		return
 	var to: int = sitting.pick_random()
 	if to != from:
 		launch(from, to)
@@ -512,14 +626,22 @@ func _play_demo() -> void:
 ## Runs the clock of the room and the players that are not real.
 class Ticker extends Node:
 	var room
+	var _dim := false
 
 	func _process(delta: float) -> void:
 		room.clock += delta
 		if room.art != null:
 			room.art.tick(room.clock)
 		var power := Art.power_at(room.clock)
+		# the fire is out: the players are dark too, and once more when it burns again
+		var hearth: float = room.art.window.hearth if room.art != null else 1.0
+		var dim := hearth < 1.0 or _dim
+		_dim = hearth < 1.0
 		for s in room.seats:
 			s.sway(room.clock)
+			if dim:
+				var shade := Art.shade_at(s.position + s.size * 0.5, hearth, room.art.window.cold)
+				s.modulate = Color(maxf(shade.r, 0.40), maxf(shade.g, 0.41), maxf(shade.b, 0.47), s.modulate.a)
 			if s.lit < 1.0:
 				# the players and the places come out of the dark with the room
 				s.lit = Art.lit_at(s.position + s.size * 0.5, power)
@@ -529,6 +651,29 @@ class Ticker extends Node:
 		if room._sign != null:
 			room._sign.rotation = sin(room.clock * 0.9) * 0.008
 		room._fake_tick()
+
+
+## The window: a click throws a snowball at it, while it is whole. Under the places, so it takes no click of theirs.
+class Pane extends Control:
+	const NyWindow = preload("res://scripts/ui/main/ny_window.gd")
+	var room
+
+	func _init() -> void:
+		position = NyWindow.CASE.position
+		size = NyWindow.CASE.size
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+	func _has_point(p: Vector2) -> bool:
+		return Rect2(Vector2.ZERO, size).has_point(p) and room.art != null and room.art.window.whole()
+
+	func _gui_input(e: InputEvent) -> void:
+		if not (e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT):
+			return
+		if Art.lit_at(position, Art.power_at(room.clock)) < 0.4:
+			return                       # nothing to click while it is dark
+		accept_event()
+		room._close_popup()
+		room.throw_at_window(position + e.position)
 
 
 ## A place: free (a light ring, while we stand) or a player's avatar with the nick over it.
@@ -780,6 +925,7 @@ class Ball extends Control:
 	var r1 := 10.0
 	var started := 0.0
 	var on_hit: Callable
+	var wall := false                  # at the window: its shadow stays on the floor
 	var _t := 0.0
 
 	func _ready() -> void:
@@ -806,7 +952,7 @@ class Ball extends Control:
 		# its shadow on the floor, under the line between the two places
 		var ground := a.lerp(b, _t) + Vector2(0, r * 1.2)
 		draw_set_transform(ground, 0.0, Vector2(1.0, 0.35))
-		draw_circle(Vector2.ZERO, r * 0.9, Color(0, 0, 0, 0.28))
+		draw_circle(Vector2.ZERO, r * 0.9, Color(0, 0, 0, 0.28 * (1.0 - _t if wall else 1.0)))
 		draw_set_transform(Vector2.ZERO)
 		# a trail of powder behind
 		for k in TRAIL:

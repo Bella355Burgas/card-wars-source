@@ -2,6 +2,7 @@ shader_type canvas_item;
 // Snow behind the glass of the window of the New Year room, three layers of flakes.
 uniform float now = 0.0;
 uniform float power = 1.0;
+uniform float frame_on = 1.0;       // 0: the window is broken, the snow is not cut by the frame
 uniform vec2 size = vec2(140.0, 216.0);
 
 float hash(vec2 p) {
@@ -22,5 +23,5 @@ void fragment() {
 	}
 	// not over the frame
 	float frame = step(abs(p.x - 68.0), 9.0) + step(abs(p.y - 117.0), 5.0);
-	COLOR = vec4(0.95, 0.98, 1.0, a * (1.0 - min(frame, 1.0)) * smoothstep(0.35, 0.8, power));
+	COLOR = vec4(0.95, 0.98, 1.0, a * (1.0 - min(frame, 1.0) * frame_on) * smoothstep(0.35, 0.8, power));
 }

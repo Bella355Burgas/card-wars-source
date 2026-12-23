@@ -66,6 +66,9 @@ const BANK := {
 	"select": [["select_002"], -12.0, 0.04, ""],
 	"error": [["error_008"], -9.0, 0.0, ""],
 	"found": [["confirmation_004"], -3.0, 0.0, ""],
+	"glass_tap": [["glass_006"], -13.0, 0.08, ""],              # a snowball on the window (ny_window.gd)
+	"glass_crack": [["glass_003", "glass_002"], -5.0, 0.12, ""],
+	"glass_break": [["glass_002", "glass_003"], 0.0, 0.05, "big_hit"],
 }
 
 ## «Мультик»: BANK's names and some more. Each file plays at its level of
@@ -104,6 +107,9 @@ const CW_BANK := {
 	"back": [["cw/ui_back"], 0.0, 0.04, ""],
 	"select": [["cw/ui_select"], 2.0, 0.04, ""],
 	"error": [["cw/ui_error"], 0.0, 0.0, ""],
+	"glass_tap": [["glass_006"], -13.0, 0.08, ""],
+	"glass_crack": [["glass_003", "glass_002"], -5.0, 0.12, ""],
+	"glass_break": [["glass_002", "glass_003"], 0.0, 0.05, "big_hit"],
 	"found": [["confirmation_004"], -3.0, 0.0, ""],   # an opponent is found (ranked.gd)
 }
 
@@ -372,6 +378,8 @@ func hero_voice(hero: String, event: String, chance := 1.0, force := false) -> b
 	var pick: Array = lines[_rng.randi() % lines.size()]
 	if lines.size() > 1 and pick[0] == _last_line:
 		pick = lines[(lines.find(pick) + 1) % lines.size()]
+	if not ResourceLoader.exists(VOICE_DIR + String(pick[0]) + ".ogg"):
+		return false                 # a pack without voices
 	_last_line = pick[0]
 	var stream: AudioStream = load(VOICE_DIR + String(pick[0]) + ".ogg")
 	_voice.stream = stream
@@ -388,6 +396,12 @@ static func has_voice(hero: String) -> bool:
 
 func voice_playing() -> bool:
 	return _voice.playing
+
+
+## The line of a hero that is being said ends at once (its screen was closed).
+func stop_voice() -> void:
+	_voice.stop()
+	_voice_until = 0.0
 
 
 func set_voices(on: bool) -> void:

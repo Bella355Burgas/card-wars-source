@@ -9,6 +9,7 @@ const SPRITES := preload("res://assets/ny/sprites.png")
 const S_ROOM := preload("res://shaders/ny_room.gdshader")
 const S_FIRE := preload("res://shaders/ny_fire.gdshader")
 const S_GLOW := preload("res://shaders/ny_glow.gdshader")
+const NyWindow = preload("res://scripts/ui/main/ny_window.gd")
 const S_WINDOW := preload("res://shaders/ny_window.gdshader")
 
 const IMG := Vector2(2688, 1512)
@@ -52,6 +53,11 @@ var _mats: Array[ShaderMaterial] = []
 var _toys: Array[Node2D] = []
 var _hands: Node2D = null
 var _second := -1
+var window: NyWindow = null           # the window that breaks: the storm, the king
+var _lamps: MultiMesh = null
+var _calm := true                     # the fire burns as always
+var _wind := 0.0                      # how far the storm has swung the toys
+const CANDLE := 56                    # its lamp in LAMPS
 
 
 func _init() -> void:
@@ -74,6 +80,8 @@ func _init() -> void:
 		toy.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		_toys.append(toy)
 		add_child(toy)
+	window = NyWindow.new()
+	add_child(window)
 	_hands = Node2D.new()
 	_hands.position = CLOCK
 	_hands.draw.connect(_draw_hands)
@@ -85,21 +93,50 @@ func _init() -> void:
 func tick(now: float) -> void:
 	var ember := smoothstep(0.0, 1.0, clampf((now - DARK) / EMBER, 0.0, 1.0))
 	var power := power_at(now)
+	window.tick(now)
+	ember *= window.fire
+	if window.playing() or not _calm:
+		_storm()
 	for m in _mats:
 		m.set_shader_parameter("now", now)
 		m.set_shader_parameter("power", power)
 		m.set_shader_parameter("ember", ember)
 	# what is not in the shaders comes out of the dark with the walls
-	_hands.modulate = Color(Color.WHITE, 1.0) * lit_at(CLOCK, power)
+	_hands.modulate = shade_at(CLOCK, window.hearth, window.cold) * lit_at(CLOCK, power)
 	_hands.modulate.a = 1.0
 	for i in _toys.size():
 		var k := lit_at(_toys[i].position, power)
-		_toys[i].modulate = Color(k, k, k)
-		_toys[i].rotation = sin(now * (0.8 + 0.13 * (i % 3)) + i * 1.7) * 0.09
+		var shade := shade_at(_toys[i].position, window.hearth, window.cold)
+		_toys[i].modulate = Color(k * shade.r, k * shade.g, k * shade.b)
+		_toys[i].rotation = sin(now * (0.8 + 0.13 * (i % 3)) + i * 1.7) * 0.09 + _wind * (0.42 + 0.3 * sin(now * 7.0 + i * 2.1))
 	var second: int = Time.get_time_dict_from_system()["second"]
 	if second != _second:
 		_second = second
 		_hands.queue_redraw()
+
+
+## The storm and the fire that went out, for the shaders; once more when all is as before.
+func _storm() -> void:
+	_calm = not window.playing()
+	_wind = window.gust
+	for m in _mats:
+		m.set_shader_parameter("hearth", window.hearth)
+		m.set_shader_parameter("cold", window.cold)
+	var l: Array = LAMPS[CANDLE]
+	var c: Color = LAMP_COLORS[l[2]] * window.candle
+	_lamps.set_instance_color(CANDLE, Color(c.r, c.g, c.b, (76.0 * float(l[3]) + 14.0) / 512.0))
+
+
+## The light at this place when the fire is out (hearth 0), the same as in ny_room.gdshader; 1 when it burns.
+static func shade_at(at: Vector2, hearth: float, cold := Vector3.ZERO) -> Color:
+	if hearth >= 0.999:
+		return Color.WHITE
+	var tree := exp(-((at - Vector2(1290, 540)) / Vector2(430, 400)).length_squared())
+	var bmo := exp(-((at - Vector2(1950, 1180)) / Vector2(170, 110)).length_squared())
+	var near := exp(-((at - Vector2(cold.x, cold.y)) / 520.0).length_squared() * 3.0) * cold.z
+	var night := Vector3(0.075, 0.085, 0.13) + tree * Vector3(0.62, 0.52, 0.36) + bmo * Vector3(0.26, 0.36, 0.30) + near * Vector3(0.32, 0.50, 0.85)
+	night = night.lerp(Vector3.ONE, hearth)
+	return Color(night.x, night.y, night.z)
 
 
 ## How far the lights of the room are, 0 dark .. 1 all.
@@ -180,6 +217,7 @@ func _glow() -> MultiMeshInstance2D:
 		mm.set_instance_color(i, Color(g[2].r, g[2].g, g[2].b, side / 512.0))
 		mm.set_instance_custom_data(i, Color(g[3], g[4], g[5], g[6]))
 	var node := MultiMeshInstance2D.new()
+	_lamps = mm
 	node.multimesh = mm
 	node.material = _mat(S_GLOW)
 	return node

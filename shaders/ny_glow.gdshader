@@ -6,6 +6,7 @@ render_mode blend_add;
 uniform float now = 0.0;
 uniform float power = 1.0;
 uniform float ember = 1.0;
+uniform float hearth = 1.0;         // 0: the storm blew the fire out (ny_window.gd)
 varying flat float kind;
 varying flat float bright;
 
@@ -36,7 +37,7 @@ void vertex() {
 	} else if (kind < 3.5) {
 		// dust in the light
 		move = vec2(sin(now * speed + ph * 40.0), cos(now * speed * 0.8 + ph * 23.0)) * go;
-		bright = pow(0.5 + 0.5 * sin(now * speed * 2.3 + ph * 60.0), 2.0) * power;
+		bright = pow(0.5 + 0.5 * sin(now * speed * 2.3 + ph * 60.0), 2.0) * power * hearth;
 	} else if (kind < 4.5) {
 		// the star on the tree: the last to light up
 		float on = smoothstep(0.86, 1.0, power);
@@ -47,7 +48,7 @@ void vertex() {
 		// steam
 		float l = fract(now * speed + ph);
 		move = vec2(sin(l * 5.0 + ph * 12.0) * 9.0, -l * go);
-		bright = sin(l * 3.1416) * power;
+		bright = sin(l * 3.1416) * power * hearth;
 		grow = 0.5 + 0.9 * l;
 	}
 	VERTEX = VERTEX * grow;

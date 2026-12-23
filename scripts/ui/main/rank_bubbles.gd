@@ -1,109 +1,470 @@
 extends Control
-## The background of the rank window (ranked.gd): the round avatars of the top 10 of the leaderboard
-## float behind its text and buttons and bounce off the window's inner edges and off each other.
-## The first place is the biggest, each next one a bit smaller. One _process and one _draw for all of
-## them (no physics engine); the mouse goes through (MOUSE_FILTER_IGNORE). They are dimmed, so the
-## text stays readable. set_rows() takes the rows of leaderboard.gd table(): a new face comes in, one
-## that left the top shrinks away, a new place grows or shrinks its bubble smoothly. No rows: nothing.
+## The top 10 of the leaderboard as soap bubbles around the rank window (ranked.gd): every bubble holds
+## the avatar of a player, under it the nick; the first three wear their crowns, the first one shines.
+## They fly out from behind the window, drift around it, bounce off it, off each other and off the edges
+## of the screen like something soft. A click shows the phrase and the points, a drag throws a bubble.
+## Where the window takes the whole screen (a phone) they live inside it, in its free places: the
+## texts and the buttons (`walls`) are walls for them.
+## Cheap: a bubble is one quad with a shader (shaders/rank_bubble.gdshader); the crowns, the numbers,
+## the nicks and the little bubbles are drawn once on one sheet (_sheet); a frame only moves sprites.
+## The light behind the window is the shade of the window itself (`shade`), not a layer more. No physics engine. The mouse goes through (MOUSE_FILTER_IGNORE).
 
 const UI = preload("res://scripts/ui/ui_kit.gd")
+const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 const Avatar = preload("res://scripts/net/avatar.gd")
 const AvatarView = preload("res://scripts/ui/avatar_view.gd")
 const PlaceBadge = preload("res://scripts/ui/place_badge.gd")
+const NickStyle = preload("res://scripts/ui/nick_style.gd")
+const Cloud = preload("res://scripts/ui/main/rank_cloud.gd")
+const SHADER = preload("res://shaders/rank_bubble.gdshader")
 
 const TOP := 10
-const POINTS := 40                    # the sides of a circle
-const R_FIRST := 0.0575               # the radius of the 1st place, of sqrt(the area of the window)
-const R_STEP := 0.055                 # each next place: so much of the 1st one smaller
-const SPEED := 0.13                   # the cruise speed, of sqrt(the area) per second
-const SPEED_MIN := 0.6                # of SPEED: never slower (nothing stands still or sticks)
-const SPEED_MAX := 1.7
-const TINT := Color(0.92, 0.92, 0.92, 0.75)   # a bit dimmed: seen well, text over them still reads
-const RING_TINT := 0.9               # the alpha of the ring against TINT.a
-
-const Cloud = preload("res://scripts/ui/main/rank_cloud.gd")
+const R_STEP := 0.052                 # each next place: so much of the 1st one smaller
+const SPEED := 0.3                    # the cruise speed, of the radius of the 1st one per second
+const SPEED_MAX := 14.0               # the fastest throw, of the same
+const SLOTS := 14                     # of the sheet: the top and those that shrink away
+const FAT := 1.3                      # the quad of a bubble, of its radius (the glow)
+const FAT_FIRST := 1.75
+const MINI := 14                      # the little empty bubbles that rise behind
 const PHRASE_MAX := 15                # letters of a phrase: a word or two
+const MINE := Color(0.55, 1.0, 0.6)
 
 signal edit_phrase                    # a right click (a long press) on our own bubble
 
 var my_nick := ""                     # our bubble: its phrase is my_phrase, and only it can be edited
 var my_phrase := ""
 var blocked := Callable()             # true while a window lies over the rank window: no clicks then
-## The clouds of the phrases: a layer over the window's text (ranked.gd puts it at the end of the
-## panel), in the same place as the bubbles.
+var walls := Callable()               # -> Array[Rect2] in this control: what the bubbles bounce off
+var inside := false                   # in the window (a phone), not around it
+## The clouds of the phrases: a layer over the window's text, in the same place as the bubbles.
 var clouds := Control.new()
 var _clouds := {}                     # nick -> Cloud
-var _hover := false
+var _hover := {}                      # the bubble under the mouse
+var _held := {}                       # the bubble in the hand
+var _grab := Vector2.ZERO             # where it was taken
+var _drag := false                    # moved enough to be a throw, not a click
+var _mouse := Vector2.ZERO
 
-var _bubbles: Array = []              # of Dictionary: nick, av, tex, place, pos, vel, r, goal, a, gone, phrase
-var _unit := PackedVector2Array()     # a circle of radius 1
-var _uvs := PackedVector2Array()
+var _bubbles: Array = []              # of Dictionary: nick, av, tex, place, pos, vel, r, goal, a, gone, phrase, ...
+var _walls: Array = []
+var _walls_age := 9.0
+var _mini: Array = []                 # of [node, x, y, r, phase]
+var _t := 0.0
+var shade: ColorRect = null           # the dark layer under the window: it gets the light of the rank
+var _light: Gradient
+var _sheet: SubViewport               # the crowns, the numbers, the nicks
+var _sheet_r1 := 0.0
+var _sheet_mat: ShaderMaterial
+var _mini_pic: Control
 
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	clip_contents = true
 	clouds.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	for i in POINTS:
-		var d := Vector2.from_angle(TAU * float(i) / float(POINTS))
-		_unit.append(d)
-		_uvs.append(Vector2(0.5, 0.5) + d * 0.5)
+	_sheet = SubViewport.new()
+	_sheet.transparent_bg = true
+	_sheet.disable_3d = true
+	_sheet.gui_disable_input = true
+	_sheet.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(_sheet)
+	var sh := Shader.new()
+	sh.code = SHEET_SHADER
+	_sheet_mat = ShaderMaterial.new()
+	_sheet_mat.shader = sh
+	_mini_pic = Control.new()
+	_mini_pic.draw.connect(func():
+		_mini_pic.draw_arc(Vector2(16, 16), 13.0, 0.0, TAU, 40, Color(0.8, 0.92, 1.0, 0.55), 1.6, true)
+		_mini_pic.draw_arc(Vector2(16, 16), 9.0, PI * 1.05, PI * 1.45, 10, Color(1, 1, 1, 0.8), 2.4, true))
+	_sheet.add_child(_mini_pic)
 	set_process(false)
+
+
+## A sheet of a transparent viewport keeps its colours times their alpha: divided here.
+const SHEET_SHADER := "shader_type canvas_item;
+void fragment() {
+	COLOR.rgb /= max(texture(TEXTURE, UV).a, 0.001);
+}"
+
+
+## The colour of the light behind the window (the colour of our rank): the flat shade becomes one
+## picture with the light in it, so it costs a frame nothing more.
+func set_light(c: Color) -> void:
+	if inside or shade == null or not is_instance_valid(shade):
+		return
+	var dark := shade.color
+	if _light == null:
+		_light = Gradient.new()
+		_light.add_point(0.45, Color.WHITE)
+		var gt := GradientTexture2D.new()
+		gt.gradient = _light
+		gt.fill = GradientTexture2D.FILL_RADIAL
+		gt.fill_from = Vector2(0.5, 0.5)
+		gt.fill_to = Vector2(0.95, 0.5)
+		gt.width = 256
+		gt.height = 256
+		var pic := TextureRect.new()
+		pic.texture = gt
+		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pic.set_anchors_preset(Control.PRESET_FULL_RECT)
+		shade.add_sibling(pic)
+		shade.visible = false
+	_light.set_color(0, Color(dark.lerp(c, 0.55), dark.a))
+	_light.set_color(1, Color(dark.lerp(c, 0.28), dark.a))
+	_light.set_color(2, dark)
+
+
+# ================================================================ the sheet
+
+## How many pixels of the screen are in one of ours.
+func _px() -> float:
+	return maxf(0.25, (get_viewport().get_stretch_transform() * get_global_transform_with_canvas()).get_scale().x)
+
+
+func _badge_side() -> float:
+	return ceilf(_sheet_r1 * 1.3)
+
+
+## The places of a slot on the sheet: the crown (or the number), and the nick.
+func _badge_rect(slot: int) -> Rect2:
+	var b := _badge_side()
+	return Rect2(Vector2((slot % 2) * (b * 4.4 + 4.0) + 36.0, (slot / 2) * (b + 2.0)), Vector2(b, b))
+
+
+func _tag_rect(slot: int) -> Rect2:
+	var r := _badge_rect(slot)
+	return Rect2(r.position + Vector2(r.size.x + 2.0, 0.0), Vector2(r.size.x * 3.4, r.size.y))
+
+
+## The sheet for this size of the bubbles; drawn again in the next frame.
+func _draw_sheet() -> void:
+	var r1 := _r1()
+	if absf(r1 - _sheet_r1) > 0.5:
+		_sheet_r1 = r1
+		for b: Dictionary in _bubbles:
+			_dress(b)
+	var px := _px()
+	var last := _tag_rect(SLOTS - 1)
+	_sheet.size = Vector2i(((last.end + Vector2(2, 2)) * px).ceil())
+	_sheet.canvas_transform = Transform2D(0.0, Vector2(px, px), 0.0, Vector2.ZERO)
+	_sheet.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+## A sprite of a part of the sheet, its middle at its position.
+func _sprite(r: Rect2) -> Sprite2D:
+	var sp := Sprite2D.new()
+	sp.texture = _sheet.get_texture()
+	sp.material = _sheet_mat
+	sp.region_enabled = true
+	_region(sp, r)
+	return sp
+
+
+func _region(sp: Sprite2D, r: Rect2) -> void:
+	var px := _px()
+	sp.region_rect = Rect2(r.position * px, r.size * px)
+	sp.set_meta("k", 1.0 / px)
+
+
+func _free_slot() -> int:
+	for i in SLOTS:
+		if not _bubbles.any(func(b): return b["slot"] == i):
+			return i
+	return SLOTS - 1
 
 
 func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_RESIZED:
-			# Also the rows that came before the window had its size: placed again, then moving.
+			_walls_age = 9.0
+			if size.x > 1.0 and is_inside_tree():
+				_draw_sheet()
+				_make_mini()
 			for b: Dictionary in _bubbles:
 				if not b["gone"]:
 					b["goal"] = radius(b["place"])
-					if not Rect2(Vector2.ZERO, size).has_point(b["pos"]) or b["r"] < 1.0:
-						b["r"] = b["goal"] * 0.3
-						b["pos"] = _free_spot(b["goal"])
-						b["vel"] = Vector2.from_angle(randf() * TAU) * _speed()
+					if b["pos"] == Vector2.INF or not Rect2(Vector2.ZERO, size).has_point(b["pos"]):
+						_put(b)
 			_wake()
 		NOTIFICATION_VISIBILITY_CHANGED:
 			_wake()
+		NOTIFICATION_PREDELETE:
+			free_clouds()
 
 
-## The radius of a place in this window.
+## How high a bubble is over its middle, in radii: with its crown.
+func _top(b: Dictionary) -> float:
+	return 1.62 if b["place"] == 1 else (1.5 if b["place"] <= 3 else 1.08)
+
+
+## How low it is under its middle: with its nick.
+func _low(b: Dictionary) -> float:
+	return b["r"] * 1.02 + b["tag_h"]
+
+
+## The radius of the 1st place here.
+func _r1() -> float:
+	if inside:
+		return minf(size.x * 0.045, size.y * 0.09)
+	# The free strip at a side of the window.
+	var side := size.x * 0.28
+	for w: Rect2 in _get_walls().slice(0, 1):
+		side = minf(w.position.x, size.x - w.end.x)
+	return clampf(minf(side * 0.18, size.y * 0.095), 20.0, 120.0)
+
+
 func radius(place: int) -> float:
-	var side := sqrt(maxf(size.x * size.y, 1.0))
-	var r := side * R_FIRST * (1.0 - R_STEP * float(clampi(place, 1, TOP) - 1))
-	return minf(r, minf(size.x, size.y) * 0.11)
+	return _r1() * (1.0 - R_STEP * float(clampi(place, 1, TOP) - 1))
 
 
-func _speed() -> float:
-	return sqrt(maxf(size.x * size.y, 1.0)) * SPEED
+func _get_walls() -> Array:
+	if _walls_age > 0.7 and walls.is_valid() and size.x > 1.0:
+		_walls_age = 0.0
+		_walls = walls.call()
+	return _walls
 
 
-## The top of the leaderboard ({"nick", "av", "place"} rows, best first): the first TOP of them float.
+# ================================================================ the bubbles
+
+## The top of the leaderboard ({"nick", "av", "place", "pts"} rows, best first): the first TOP of them.
 func set_rows(rows: Array) -> void:
 	var want := {}
 	for r: Dictionary in rows.slice(0, TOP):
 		want[String(r.get("nick", ""))] = r
+	if _sheet_r1 <= 0.0:
+		_sheet_r1 = _r1()
 	for b: Dictionary in _bubbles:
 		if want.has(b["nick"]) and not b["gone"]:
 			var r: Dictionary = want[b["nick"]]
 			b["phrase"] = _phrase_of(r)
-			b["place"] = int(r.get("place", 1))
-			b["goal"] = radius(b["place"])
 			if String(r.get("av", "")) != b["av"]:
 				b["av"] = String(r.get("av", ""))
 				b["tex"] = Avatar.cached(b["nick"], b["av"])
+				_dress_face(b)
+			b["info"] = _info(r)
+			var place := int(r.get("place", 1))
+			if place != b["place"]:
+				b["place"] = place
+				b["goal"] = radius(place)
+				_dress(b)
 			want.erase(b["nick"])
 		elif not want.has(b["nick"]):
 			b["gone"] = true                 # out of the top: it shrinks away
 			b["goal"] = 0.0
-	for nick: String in want:
+	# The new ones: from the last place to the first, so that the first one comes out last.
+	var fresh: Array = want.keys()
+	fresh.reverse()
+	for i in fresh.size():
+		var nick: String = fresh[i]
 		var r: Dictionary = want[nick]
 		var place := int(r.get("place", 1))
-		var goal := radius(place)
-		_bubbles.append({"nick": nick, "av": String(r.get("av", "")), "tex": Avatar.cached(nick, String(r.get("av", ""))),
-			"place": place, "pos": _free_spot(goal), "vel": Vector2.from_angle(randf() * TAU) * _speed(),
-			"r": goal * 0.3, "goal": goal, "a": 0.0, "gone": false, "phrase": _phrase_of(r)})
+		var b := {"nick": nick, "av": String(r.get("av", "")), "tex": Avatar.cached(nick, String(r.get("av", ""))),
+			"place": place, "pos": Vector2.INF, "vel": Vector2.ZERO, "r": 1.0, "goal": radius(place), "a": 0.0,
+			"gone": false, "phrase": _phrase_of(r), "info": _info(r), "rb": r.get("rb") == true, "col": String(r.get("col", "")),
+			"wait": 0.12 + 0.09 * i, "out": false, "slot": _free_slot(), "sq": 0.0, "sqv": 0.0, "axis": Vector2.RIGHT, "big": 1.0}
+		_bubbles.append(b)
+		_make_node(b)
+		if size.x > 1.0:
+			_put(b)
 	_wake()
+
+
+## The points of a row: «Золото I, 1 300 очк.» comes from ranked.gd, here only the text.
+func _info(r: Dictionary) -> String:
+	return String(r.get("info", ""))
+
+
+## The start of a bubble: behind the window, on its way out to its side; inside: a free place.
+func _put(b: Dictionary) -> void:
+	var speed := _r1() * SPEED
+	b["out"] = false
+	if inside or _get_walls().is_empty():
+		b["pos"] = _free_spot(b["goal"])
+		b["vel"] = Vector2.from_angle(randf() * TAU) * speed
+		b["out"] = true
+		return
+	var w: Rect2 = _get_walls()[0]
+	# 1 left, 2 and 3 right, 4 and 5 left, ...: both sides are as full.
+	var left: bool = (int(b["place"]) / 2) % 2 == 0
+	var y: float = w.position.y + w.size.y * fposmod(0.24 + 0.382 * float(b["place"]), 0.8) + w.size.y * 0.1
+	b["pos"] = Vector2(w.position.x + b["goal"] if left else w.end.x - b["goal"], y)
+	b["vel"] = Vector2(-1.0 if left else 1.0, randf_range(-0.35, 0.35)) * _r1() * randf_range(3.2, 4.6)
+
+
+func _make_node(b: Dictionary) -> void:
+	var node := Node2D.new()
+	node.visible = false
+	add_child(node)
+	var quad := Sprite2D.new()
+	quad.texture = _white()
+	var mat := ShaderMaterial.new()
+	mat.shader = SHADER
+	mat.set_shader_parameter("seed", randf() * 60.0)
+	quad.material = mat
+	node.add_child(quad)
+	b["node"] = node
+	b["quad"] = quad
+	b["mat"] = mat
+	_dress(b)
+	_dress_face(b)
+
+
+static var _blank: Texture2D = null
+static func _white() -> Texture2D:
+	if _blank == null:
+		var img := Image.create(2, 2, false, Image.FORMAT_RGBA8)
+		img.fill(Color.WHITE)
+		_blank = ImageTexture.create_from_image(img)
+	return _blank
+
+
+## The face: the avatar, or the colour and the first letter of the nick.
+func _dress_face(b: Dictionary) -> void:
+	var node: Node2D = b["node"]
+	var old := node.get_node_or_null("LetterBox")
+	if old != null:
+		old.free()
+		b.erase("letter")
+	if b["tex"] != null:
+		b["mat"].set_shader_parameter("face", b["tex"])
+		return
+	var img := Image.create(2, 2, false, Image.FORMAT_RGBA8)
+	img.fill(AvatarView.nick_color(b["nick"]))
+	b["mat"].set_shader_parameter("face", ImageTexture.create_from_image(img))
+	var l := WoodUI.label_fixed(String(b["nick"]).left(1).to_upper(), 90, Color.WHITE, 0)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.position = -l.get_minimum_size() * 0.5
+	var holder := Node2D.new()
+	node.add_child(holder)
+	holder.name = "LetterBox"
+	holder.add_child(l)
+	b["letter"] = holder
+
+
+## What the place gives: the metal of the ring, the glow, the crown or the number, the nick.
+func _dress(b: Dictionary) -> void:
+	var place: int = b["place"]
+	var mine: bool = b["nick"] == my_nick and my_nick != ""
+	var mat: ShaderMaterial = b["mat"]
+	var ring: Color = PlaceBadge.METALS[place - 1][1] if place <= 3 else (MINE if mine else Color(0.78, 0.86, 1.0))
+	var glow := Color(ring, 0.0)
+	if place == 1:
+		glow = Color(1.0, 0.78, 0.25, 0.8)
+	elif mine:
+		glow = Color(MINE, 0.7)
+	elif place <= 3:
+		glow = Color(ring, 0.5)
+	b["fat"] = FAT_FIRST if place == 1 else FAT
+	mat.set_shader_parameter("ring", ring)
+	mat.set_shader_parameter("glow", glow)
+	mat.set_shader_parameter("room", b["fat"])
+	mat.set_shader_parameter("rays", 1.0 if place == 1 else 0.0)
+	b["drawn_r"] = -1.0
+	for key: String in ["badge", "tag", "badge_s", "tag_s"]:
+		if b.has(key) and is_instance_valid(b[key]):
+			b[key].free()
+	var node: Node2D = b["node"]
+	var r1 := _sheet_r1
+	var badge: Control
+	if place <= 3:
+		badge = PlaceBadge.make(place, r1 * (0.95 if place == 1 else 0.74))
+		badge.size = badge.custom_minimum_size
+	else:
+		badge = _number(place, r1 * 0.42, mine)
+	var cell := _badge_rect(b["slot"])
+	badge.position = cell.get_center() - badge.size * 0.5
+	_sheet.add_child(badge)
+	b["badge"] = badge
+	var used := Rect2(badge.position, badge.size).grow(r1 * 0.1).intersection(cell)
+	var sp := _sprite(used)
+	sp.rotation = -0.12 if place == 1 else (0.1 if place <= 3 else 0.0)
+	node.add_child(sp)
+	b["badge_s"] = sp
+	var px := clampf(r1 * (0.3 if place <= 3 else 0.25), 11.0 if inside else 13.0, 30.0)
+	var tag := WoodUI.label_fixed(b["nick"], roundi(px), Color.WHITE if not mine else MINE.lightened(0.4), roundi(px * 0.3))
+	tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	NickStyle.apply(tag, b["rb"], b["col"])
+	b["tag"] = tag
+	b.erase("tag_s")
+	if b["rb"]:
+		node.add_child(tag)              # a rainbow nick shimmers: alive
+	else:
+		_sheet.add_child(tag)
+		b["tag_s"] = _sprite(_tag_rect(b["slot"]))
+		node.add_child(b["tag_s"])
+	b["told"] = false
+	_lay_tag(b)
+	_sheet.render_target_update_mode = SubViewport.UPDATE_ONCE
+	# On top: the 1st place.
+	node.z_index = 0
+	var order := _bubbles.duplicate()
+	order.sort_custom(func(x, y): return x["place"] > y["place"])
+	for o: Dictionary in order:
+		move_child(o["node"], -1)
+
+
+## The nick (and the second line) at its place on the sheet. In the window of a phone there is little
+## room: only the first three and we are named, the others when they are touched.
+func _lay_tag(b: Dictionary) -> void:
+	var tag: Label = b["tag"]
+	var quiet: bool = inside and b["place"] > 3 and b["nick"] != my_nick and not b.get("told", false)
+	tag.visible = not quiet
+	var ts := tag.get_minimum_size()
+	tag.size = ts
+	b["tag_h"] = 0.0 if quiet else ts.y
+	if b.has("tag_s"):
+		var cell := _tag_rect(b["slot"])
+		tag.position = Vector2(cell.get_center().x - ts.x * 0.5, cell.position.y).round()
+		b["tag_s"].visible = not quiet
+		_region(b["tag_s"], Rect2(tag.position - Vector2(3, 0), ts + Vector2(6, 2)).intersection(cell))
+		_sheet.render_target_update_mode = SubViewport.UPDATE_ONCE
+	b["drawn_r"] = -1.0
+
+
+## A little paper circle with the number of a place.
+func _number(place: int, side: float, mine: bool) -> Control:
+	var c := Control.new()
+	c.size = Vector2(side, side)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.draw.connect(func():
+		var m := c.size * 0.5
+		c.draw_circle(m, side * 0.5, WoodUI.INK, true, -1.0, true)
+		c.draw_circle(m, side * 0.41, MINE if mine else WoodUI.PAPER, true, -1.0, true)
+		var fs := roundi(side * (0.62 if place < 10 else 0.5))
+		var f: Font = WoodUI.BOLD
+		var w := f.get_string_size(str(place), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		c.draw_string(f, Vector2(m.x - w * 0.5, m.y + fs * 0.35), str(place), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, WoodUI.INK))
+	return c
+
+
+## The node of a bubble at its place, size and light (cheap when nothing changed but the place).
+func _show(b: Dictionary) -> void:
+	var node: Node2D = b["node"]
+	node.position = b["pos"]
+	node.modulate.a = b["a"]
+	node.visible = b["a"] > 0.0
+	var r: float = b["r"] * b["big"]
+	if absf(r - b["drawn_r"]) > 0.05:
+		b["drawn_r"] = r
+		var quad: Sprite2D = b["quad"]
+		quad.scale = Vector2.ONE * r * b["fat"]          # the texture is 2 px wide
+		b["mat"].set_shader_parameter("px", 1.0 / maxf(r * _px(), 1.0))
+		var k: float = r / maxf(radius(b["place"]), 1.0)
+		var badge: Sprite2D = b["badge_s"]
+		badge.scale = Vector2.ONE * k * badge.get_meta("k")
+		badge.position = Vector2(0.0, -r * 1.14) if b["place"] <= 3 else Vector2(0.68, -0.68) * r
+		var h: float = b["tag_h"] * k
+		if b.has("tag_s"):
+			b["tag_s"].scale = Vector2.ONE * k * b["tag_s"].get_meta("k")
+			b["tag_s"].position = Vector2(0.0, r * 0.98 + h * 0.5)
+		else:
+			var tag: Label = b["tag"]
+			tag.scale = Vector2(k, k)
+			tag.position = Vector2(-tag.size.x * 0.5 * k, r * 0.98)
+		if b.has("letter") and is_instance_valid(b["letter"]):
+			b["letter"].scale = Vector2.ONE * r / 90.0
 
 
 # ================================================================ phrases
@@ -141,7 +502,8 @@ func bubble_at(p: Vector2) -> Dictionary:
 	return hit
 
 
-## A click on a bubble shows its phrase in a cloud (only here: nothing goes to the server).
+## A click on a bubble shows its phrase in a cloud (only here: nothing goes to the server) and, for the
+## same time, the rank of the player instead of the nick.
 func say(b: Dictionary) -> void:
 	var nick: String = b["nick"]
 	var cloud: Cloud = _clouds.get(nick)
@@ -151,34 +513,92 @@ func say(b: Dictionary) -> void:
 		_clouds[nick] = cloud
 	var phrase: String = b["phrase"]
 	cloud.say(phrase if phrase != "" else "…", phrase == "")
+	b["sqv"] += 3.2                    # it wobbles
+	b["axis"] = Vector2.DOWN
+	_tell(b, true)
 	_wake()
+
+
+## The second line under the nick: the rank and the points.
+func _tell(b: Dictionary, on: bool) -> void:
+	if b["info"] == "" or b.get("told", false) == on:
+		return
+	b["told"] = on
+	var tag: Label = b["tag"]
+	tag.text = "%s\n%s" % [b["nick"], b["info"]] if on else String(b["nick"])
+	_lay_tag(b)
 
 
 func _input(event: InputEvent) -> void:
 	if _bubbles.is_empty() or not is_visible_in_tree() \
 			or not (event is InputEventMouseButton or event is InputEventMouseMotion):
 		return
-	var hovered := get_viewport().gui_get_hovered_control()
-	var free: bool = not (hovered is BaseButton or hovered is LineEdit) and not (blocked.is_valid() and blocked.call())
-	var b: Dictionary = bubble_at(make_input_local(event).position) if free else {}
+	var at: Vector2 = make_input_local(event).position
+	_mouse = at
 	if event is InputEventMouseMotion:
-		if b.is_empty() == _hover:
-			_hover = not b.is_empty()
-			Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if _hover else Input.CURSOR_ARROW)
+		if not _held.is_empty():
+			if not _drag and at.distance_to(_grab) > 10.0:
+				_drag = true
+			get_viewport().set_input_as_handled()
+			return
+		_set_hover(_target(at))
 		return
-	if b.is_empty() or not event.pressed:
+	if not event.pressed:
+		if event.button_index == MOUSE_BUTTON_LEFT and not _held.is_empty():
+			if not _drag:
+				say(_held)
+			_held = {}
+			get_viewport().set_input_as_handled()
+		return
+	var b := _target(at)
+	if b.is_empty():
 		return
 	if event.button_index == MOUSE_BUTTON_LEFT:
-		say(b)
+		_held = b
+		_grab = at
+		_drag = false
 		get_viewport().set_input_as_handled()
 	elif event.button_index == MOUSE_BUTTON_RIGHT and b["nick"] == my_nick and my_nick != "":
+		_held = {}
 		edit_phrase.emit()          # a right click, or a long press on a phone (TouchInput)
 		get_viewport().set_input_as_handled()
 
 
+## The bubble that takes the mouse at p: not under a button, the window or another window.
+func _target(p: Vector2) -> Dictionary:
+	var hovered := get_viewport().gui_get_hovered_control()
+	if hovered is BaseButton or hovered is LineEdit or (blocked.is_valid() and blocked.call()):
+		return {}
+	for w: Rect2 in _walls:
+		if w.has_point(p):
+			return {}
+	return bubble_at(p)
+
+
+func _set_hover(b: Dictionary) -> void:
+	if b.get("nick", "") == _hover.get("nick", ""):
+		return
+	if _hover.is_empty() != b.is_empty():
+		Input.set_default_cursor_shape(Input.CURSOR_ARROW if b.is_empty() else Input.CURSOR_POINTING_HAND)
+	if not _hover.is_empty() and is_instance_valid(_hover["node"]) and not _talks(_hover):
+		_tell(_hover, false)
+	_hover = b
+	if not b.is_empty():
+		_tell(b, true)
+
+
+func _talks(b: Dictionary) -> bool:
+	var c: Cloud = _clouds.get(b["nick"])
+	return c != null and c.active()
+
+
 func _exit_tree() -> void:
-	if _hover:
+	if not _hover.is_empty():
 		Input.set_default_cursor_shape(Input.CURSOR_ARROW)
+
+
+## The layer of the clouds goes with the bubbles, also when it never got a parent.
+func free_clouds() -> void:
 	if clouds != null and is_instance_valid(clouds) and clouds.get_parent() == null:
 		clouds.free()
 
@@ -188,13 +608,23 @@ func refresh_textures() -> void:
 	for b: Dictionary in _bubbles:
 		if b["tex"] == null:
 			b["tex"] = Avatar.cached(b["nick"], b["av"])
-	queue_redraw()
+			if b["tex"] != null:
+				_dress_face(b)
 
 
 func clear() -> void:
+	for b: Dictionary in _bubbles:
+		_drop(b)
 	_bubbles.clear()
+	_held = {}
+	_hover = {}
 	_wake()
-	queue_redraw()
+
+
+func _drop(b: Dictionary) -> void:
+	b["badge"].queue_free()
+	b["tag"].queue_free()
+	b["node"].queue_free()
 
 
 func count() -> int:
@@ -205,11 +635,14 @@ func count() -> int:
 func _free_spot(r: float) -> Vector2:
 	var best := size * 0.5
 	var best_gap := -INF
-	for t in 24:
-		var p := Vector2(randf_range(r, maxf(r, size.x - r)), randf_range(r, maxf(r, size.y - r)))
+	for t in 60:
+		var p := Vector2(randf_range(r, maxf(r, size.x - r)), randf_range(r * 1.4, maxf(r * 1.4, size.y - r * 1.4)))
 		var gap := INF
 		for b: Dictionary in _bubbles:
-			gap = minf(gap, p.distance_to(b["pos"]) - r - b["r"])
+			if b["pos"] != Vector2.INF:
+				gap = minf(gap, p.distance_to(b["pos"]) - r - b["goal"])
+		for w: Rect2 in _get_walls():
+			gap = minf(gap, p.distance_to(p.clamp(w.position - Vector2(0, r * 0.4), w.end + Vector2(0, r * 0.5))) - r)
 		if gap > 0.0:
 			return p
 		if gap > best_gap:
@@ -218,112 +651,175 @@ func _free_spot(r: float) -> Vector2:
 	return best
 
 
+# ================================================================ a frame
+
+## The little empty bubbles that rise behind the others: pictures drawn once.
+func _make_mini() -> void:
+	if inside or not _mini.is_empty():
+		return
+	for i in MINI:
+		var r := 4.0 + 9.0 * fposmod(i * 0.618, 1.0)
+		var n := _sprite(Rect2(0, 0, 32, 32))
+		n.scale = Vector2.ONE * r / 13.0 * n.get_meta("k")
+		add_child(n)
+		move_child(n, 1)
+		_mini.append([n, fposmod(i * 0.382 + 0.07, 1.0), fposmod(i * 0.618 + 0.3, 1.0), r, i * 1.7])
+
+
 func _wake() -> void:
 	set_process(is_visible_in_tree() and not _bubbles.is_empty() and size.x > 1.0)
 
 
+func _bump(b: Dictionary, nrm: Vector2, hit: float) -> void:
+	b["axis"] = nrm
+	b["sqv"] += clampf(hit / _cruise * 0.55, 0.0, 4.5)
+
+
+var _cruise := 1.0
+
+
 func _process(delta: float) -> void:
 	var dt := minf(delta, 1.0 / 30.0)          # a hitch never throws them through a wall
-	var speed := _speed()
-	var smooth := 1.0 - exp(-3.0 * dt)
+	_t += dt
+	_walls_age += dt
+	var rects := _get_walls()
+	var r1 := _r1()
+	_cruise = r1 * SPEED
+	var smooth := 1.0 - exp(-5.0 * dt)
+	for m: Array in _mini:
+		m[2] -= dt * (0.02 + 0.002 * m[3])
+		if m[2] < -0.05:
+			m[2] = 1.05
+		m[0].position = Vector2(m[1] * size.x + sin(_t * 0.7 + m[4]) * 18.0, m[2] * size.y)
 	for i in range(_bubbles.size() - 1, -1, -1):
 		var b: Dictionary = _bubbles[i]
+		if b["wait"] > 0.0:
+			b["wait"] -= dt
+			continue
+		if b["pos"] == Vector2.INF:
+			_put(b)
 		b["r"] = lerpf(b["r"], b["goal"], smooth)
-		b["a"] = move_toward(b["a"], 0.0 if b["gone"] else 1.0, dt * 1.5)
-		if b["gone"] and (b["r"] < 1.0 or b["a"] <= 0.0):
+		b["a"] = move_toward(b["a"], 0.0 if b["gone"] else 1.0, dt * 3.0)
+		if b["gone"] and b["a"] <= 0.0:
+			_drop(b)
+			if _clouds.has(b["nick"]):
+				_clouds[b["nick"]].hide_now()
 			_bubbles.remove_at(i)
 			continue
-		# Back to the cruise speed, never too slow or too fast.
+		var over: bool = b["nick"] == _hover.get("nick", "")
+		b["big"] = lerpf(b["big"], 1.1 if over else 1.0, 1.0 - exp(-12.0 * dt))
 		var v: Vector2 = b["vel"]
-		var s := v.length()
-		if s < 0.001:
-			v = Vector2.from_angle(randf() * TAU) * speed
+		var p: Vector2 = b["pos"]
+		if _drag and b["nick"] == _held.get("nick", ""):
+			# In the hand: after the mouse, with the speed it will fly away with.
+			v = ((_mouse - p) * 14.0).limit_length(r1 * SPEED_MAX)
 		else:
-			s = clampf(lerpf(s, speed, dt * 0.5), speed * SPEED_MIN, speed * SPEED_MAX)
-			v = v / v.length() * s
-		var p: Vector2 = b["pos"] + v * dt
+			# Back to the cruise speed; a calm sway, so that nothing flies like on rails.
+			var s := maxf(v.length(), 0.001)
+			var want := _cruise * (0.15 if over else 1.0)
+			v = v / s * lerpf(s, want, 1.0 - exp(-(1.1 if s > want else 0.8) * dt))
+			v = v.rotated(sin(_t * 0.6 + b["place"] * 1.9) * 0.35 * dt)
+		p += v * dt
 		var r: float = b["r"]
-		# The inner edges of the window.
-		var lo := Vector2(r, r)
-		var hi := Vector2(maxf(r, size.x - r), maxf(r, size.y - r))
-		if p.x < lo.x:
-			p.x = lo.x
+		var top := r * _top(b)
+		var low := _low(b)
+		if p.x < r:
+			_bump(b, Vector2.RIGHT, -v.x)
+			p.x = r
 			v.x = absf(v.x)
-		elif p.x > hi.x:
-			p.x = hi.x
+		elif p.x > size.x - r:
+			_bump(b, Vector2.RIGHT, v.x)
+			p.x = size.x - r
 			v.x = -absf(v.x)
-		if p.y < lo.y:
-			p.y = lo.y
+		if p.y < top:
+			_bump(b, Vector2.DOWN, -v.y)
+			p.y = top
 			v.y = absf(v.y)
-		elif p.y > hi.y:
-			p.y = hi.y
+		elif p.y > size.y - low:
+			_bump(b, Vector2.DOWN, v.y)
+			p.y = size.y - low
 			v.y = -absf(v.y)
+		var touches := false
+		for wall: Rect2 in rects:
+			# The nick stays over a wall, the crown under it.
+			var w := Rect2(wall.position.x, wall.position.y - low + r, wall.size.x, wall.size.y + low + top - 2.0 * r)
+			var near := p.clamp(w.position, w.end)
+			var d := p - near
+			var dist := d.length()
+			if dist >= r:
+				continue
+			touches = true
+			if not b["out"]:
+				continue
+			var nrm: Vector2
+			if dist > 0.01:
+				nrm = d / dist
+				p = near + nrm * r
+			else:
+				# Its middle is in the wall (thrown, or the window grew): out by the nearest side.
+				var c := w.get_center()
+				var q := (p - c) / (w.size * 0.5)
+				nrm = Vector2(signf(q.x), 0.0) if absf(q.x) > absf(q.y) else Vector2(0.0, signf(q.y))
+				if nrm == Vector2.ZERO:
+					nrm = Vector2.LEFT
+				p += nrm * minf(r1 * 8.0 * dt, r)
+			var into := v.dot(nrm)
+			if into < 0.0:
+				_bump(b, nrm, -into)
+				v -= nrm * 2.0 * into
+		if not touches:
+			b["out"] = true
 		b["pos"] = p
 		b["vel"] = v
-	# Each other: pushed apart out of any overlap, and an elastic bounce when they come closer.
+	# Each other: pushed apart softly, and a bounce when they come closer.
 	var n := _bubbles.size()
 	for i in n:
 		var a: Dictionary = _bubbles[i]
+		if a["a"] <= 0.0 or not a["out"]:
+			continue
 		for j in range(i + 1, n):
 			var b: Dictionary = _bubbles[j]
-			var d: Vector2 = b["pos"] - a["pos"]
-			var need: float = a["r"] + b["r"]
-			var dist2 := d.length_squared()
-			if dist2 >= need * need:
+			if b["a"] <= 0.0 or not b["out"]:
 				continue
-			var dist := sqrt(dist2)
-			var nrm := d / dist if dist > 0.001 else Vector2.from_angle(randf() * TAU)
+			var d: Vector2 = b["pos"] - a["pos"]
+			# An oval around the two: the crown and the nick count too.
+			var need: float = (a["r"] + b["r"]) * 1.03
+			if absf(d.x) >= need:
+				continue
+			var tall: float = _low(a) + b["r"] * _top(b) if d.y > 0.0 else _low(b) + a["r"] * _top(a)
+			var e := Vector2(d.x / need, d.y / tall)
+			var near := e.length()
+			if near >= 1.0:
+				continue
+			var nrm := Vector2(e.x / need, e.y / tall).normalized() if near > 0.001 else Vector2.from_angle(randf() * TAU)
 			var ma: float = a["r"] * a["r"] + 1.0
 			var mb: float = b["r"] * b["r"] + 1.0
-			var over := need - dist
-			a["pos"] -= nrm * over * mb / (ma + mb)
-			b["pos"] += nrm * over * ma / (ma + mb)
+			var push := (1.0 - near) * need * minf(1.0, dt * 12.0)
+			a["pos"] -= nrm * push * mb / (ma + mb)
+			b["pos"] += nrm * push * ma / (ma + mb)
 			var rel: float = (b["vel"] - a["vel"]).dot(nrm)
 			if rel < 0.0:
 				var k := 2.0 * rel / (ma + mb)
 				a["vel"] += nrm * k * mb
 				b["vel"] -= nrm * k * ma
-	queue_redraw()
-	# The clouds follow their bubbles; a bubble that leaves takes its cloud.
-	if not _clouds.is_empty():
-		for b: Dictionary in _bubbles:
-			var c: Cloud = _clouds.get(b["nick"])
-			if c != null and c.active():
-				if b["gone"]:
-					c.hide_now()
-				else:
-					c.follow(b["pos"], b["r"], clouds.size, dt)
+				_bump(a, nrm, -rel)
+				_bump(b, nrm, -rel)
+	for b: Dictionary in _bubbles:
+		if b["wait"] > 0.0:
+			continue
+		# The wobble: a spring.
+		if absf(b["sq"]) > 0.0005 or absf(b["sqv"]) > 0.005:
+			b["sqv"] += (-190.0 * b["sq"] - 6.5 * b["sqv"]) * dt
+			b["sq"] = clampf(b["sq"] + b["sqv"] * dt, -0.3, 0.3)
+			b["mat"].set_shader_parameter("squash", Vector3(b["axis"].x, b["axis"].y, b["sq"]))
+		_show(b)
+		var c: Cloud = _clouds.get(b["nick"])
+		if c != null and c.active():
+			if b["gone"]:
+				c.hide_now()
+			else:
+				c.follow(b["pos"], b["r"] * (1.9 if b["place"] <= 3 else 1.2), clouds.size, dt)
+			if not c.active() and b["nick"] != _hover.get("nick", ""):
+				_tell(b, false)
 	if _bubbles.is_empty():
 		set_process(false)
-
-
-func _draw() -> void:
-	# The small ones under the big ones: the 1st place is on top.
-	var order := _bubbles.duplicate()
-	order.sort_custom(func(x, y): return x["place"] > y["place"])
-	for b: Dictionary in order:
-		var r: float = b["r"]
-		if r < 1.0:
-			continue
-		var c: Vector2 = b["pos"]
-		var ring_w := clampf(r / 14.0, 2.0, 6.0)
-		var tint := Color(TINT.r, TINT.g, TINT.b, TINT.a * b["a"])
-		var pts := PackedVector2Array()
-		pts.resize(POINTS)
-		for i in POINTS:
-			pts[i] = c + _unit[i] * (r - ring_w * 0.5)
-		if b["tex"] != null:
-			draw_colored_polygon(pts, tint, _uvs, b["tex"])
-		else:
-			draw_colored_polygon(pts, AvatarView.nick_color(b["nick"]) * tint)
-			var letter := String(b["nick"]).left(1).to_upper()
-			var fs := maxi(8, int(r * 1.1))
-			var font := UI.DISPLAY_FONT
-			var ts := font.get_string_size(letter, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
-			draw_string(font, Vector2(c.x - ts.x * 0.5, c.y + font.get_ascent(fs) * 0.4), letter,
-				HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, tint.a))
-		var place: int = b["place"]
-		var ring: Color = PlaceBadge.METALS[place - 1][1] if place <= 3 else Color(1, 1, 1, 0.85)
-		ring.a *= RING_TINT * b["a"]
-		pts.append(pts[0])
-		draw_polyline(pts, ring, ring_w, true)

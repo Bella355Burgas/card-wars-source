@@ -135,11 +135,22 @@ func show_rank() -> void:
 	if _need_account():
 		return
 	var v := _window("Рейтинг")
-	# The avatars of the top 10 float behind everything of the window (the panel's first child).
+	# The top 10 as soap bubbles: around the window, behind it; on a phone the window takes the whole
+	# screen, so they are in it, behind everything (the panel's first child).
 	_bubbles = RankBubbles.new()
-	v.get_parent().add_child(_bubbles)
-	v.get_parent().move_child(_bubbles, 0)
-	v.get_parent().add_child(_bubbles.clouds)          # the phrases' clouds over the text
+	_bubbles.inside = Phone.active
+	var panel: Control = v.get_parent()
+	if Phone.active:
+		panel.add_child(_bubbles)
+		panel.move_child(_bubbles, 0)
+		panel.add_child(_bubbles.clouds)          # the phrases' clouds over the text
+	else:
+		for c: Control in [_bubbles, _bubbles.clouds]:
+			_root.add_child(c)
+			c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_bubbles.shade = _root.get_child(0)
+		_root.move_child(_bubbles, 1)              # over the shade, under the window
+	_bubbles.walls = _bubble_walls.bind(panel, _bubbles)
 	_bubbles.my_nick = m.account.nick
 	_bubbles.set_my_phrase(String(m._load_setting("rank", "phrase", "")))
 	var root := _root
@@ -248,6 +259,33 @@ func show_rank() -> void:
 		_fill_rank(answer)
 
 
+## What the bubbles bounce off, in their own place: the window; or, inside it, its texts and buttons.
+func _bubble_walls(panel: Control, bubbles: Control) -> Array:
+	var out := []
+	if not is_instance_valid(panel) or not is_instance_valid(bubbles):
+		return out
+	var to := bubbles.get_global_transform().affine_inverse()
+	if not Phone.active:
+		out.append(to * panel.get_global_rect())
+		if m.social_ui != null and m.social_ui.pill.is_visible_in_tree():
+			out.append(to * m.social_ui.pill.get_global_rect())
+		return out
+	for c: Control in panel.find_children("*", "Control", true, false):
+		if not c.is_visible_in_tree() or bubbles.is_ancestor_of(c) or bubbles.clouds.is_ancestor_of(c):
+			continue
+		var r := Rect2(Vector2.ZERO, c.size)
+		if c is Label:
+			if c.text == "":
+				continue
+			# Only the letters: the label itself is as wide as its column.
+			var w: float = minf(c.size.x, c.label_settings.font.get_string_size(c.text, HORIZONTAL_ALIGNMENT_LEFT, -1, c.label_settings.font_size).x)
+			r = Rect2((c.size.x - w) * 0.5, 0.0, w, c.size.y)
+		elif not (c is BaseButton or c is ProgressBar):
+			continue
+		out.append(to * (c.get_global_transform() * r))
+	return out
+
+
 ## The top for the bubbles: asked when the window opens and every BUBBLES_EVERY seconds while it is
 ## open (the leaderboard window over it brings its own table: bubbles_from).
 func _bubbles_loop(root: Control) -> void:
@@ -344,6 +382,8 @@ func bubbles_from(rows: Array) -> void:
 	if _bubbles == null or not is_instance_valid(_bubbles):
 		return
 	var top: Array = rows.slice(0, RankBubbles.TOP)
+	for r: Dictionary in top:
+		r["info"] = "%s · %s" % [Main.Social.stage_name(r["st"]), Leaderboard.points_text(r["pts"])]
 	_bubbles.set_rows(top)
 	var b := _bubbles
 	await Avatar.fetch(m.get_tree(), m.net.relay_url, top)
@@ -354,6 +394,8 @@ func bubbles_from(rows: Array) -> void:
 func _fill_rank(d: Dictionary) -> void:
 	if _rank_ui.is_empty() or not is_instance_valid(_rank_ui["name"]):
 		return
+	if _bubbles != null and is_instance_valid(_bubbles):
+		_bubbles.set_light(Leaderboard.stage_color(int(d.get("st", 0))))
 	var st := int(d.get("st", 0))
 	_rank_ui["name"].text = stage_name(st)
 	_rank_ui["name"].label_settings.font_color = stage_color(st)

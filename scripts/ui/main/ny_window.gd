@@ -392,7 +392,7 @@ func show_at(t: float) -> void:
 	_wind.set_shader_parameter("gust", gust)
 	_wind_node.visible = gust > 0.01
 	if _sound.playing:
-		_sound.volume_db = linear_to_db(maxf(gust, 0.001)) + 7.0
+		_sound.volume_db = linear_to_db(maxf(gust, 0.001)) - 8.0
 	# ---- the king
 	var pose := king_at(t)
 	var inside: bool = pose["inside"]

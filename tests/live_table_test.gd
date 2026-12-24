@@ -223,6 +223,52 @@ func view() -> void:
 		await click(wood, true)
 		await wait(0.7)
 		expect(absf(board._zoom - board._home_zoom) < 0.02, "two more: the first view")
+		# Two fingers: together shows the whole table, apart brings it closer; begun on the snail it is no tap on it.
+		count("snail")
+		await pinch(SPOTS["snail"], 420.0, 90.0)
+		expect(board._zoom < 1.01, "two fingers together: the table goes away (%.2f)" % board._zoom)
+		for id in SPOTS:
+			expect(live.in_sight(SPOTS[id]), "... and all of it is seen: %s" % id)
+		await tap(SPOTS["eye"])
+		expect(count("eye") == 1, "... and the eye feels a tap")
+		await settle()
+		await pinch(SPOTS["snail"], 90.0, 260.0)
+		expect(board._zoom > 1.5, "two fingers apart: it comes closer (%.2f)" % board._zoom)
+		expect(count("snail") == 0, "the pinches were no taps on the snail")
+		await tap(SPOTS["snail"])
+		expect(count("snail") == 1, "after them it feels a tap")
+
+
+## Two fingers on the screen, the first at the place `p` of the picture: from `d0` to `d1` apart.
+func pinch(p: Vector2, d0: float, d1: float) -> void:
+	var a := px(p)
+	var k: float = screen.get_final_transform().get_scale().x
+	for i in 14:
+		var part := clampf((i - 1) / 11.0, 0.0, 1.0)
+		var b := a + Vector2(lerpf(d0, d1, part) * k, 0)
+		if i in [0, 13]:
+			for f in ([0, 1] if i == 0 else [1, 0]):
+				if f == 0:
+					var m := InputEventMouseButton.new()       # (the first finger is the mouse too)
+					m.device = InputEvent.DEVICE_ID_EMULATION
+					m.button_index = MOUSE_BUTTON_LEFT
+					m.pressed = i == 0
+					m.position = a
+					m.global_position = a
+					desk.push_input(m)
+				var t := InputEventScreenTouch.new()
+				t.index = f
+				t.pressed = i == 0
+				t.position = a if f == 0 else b
+				desk.push_input(t)
+				await get_tree().process_frame
+		else:
+			var d := InputEventScreenDrag.new()
+			d.index = 1
+			d.position = b
+			desk.push_input(d)
+			await get_tree().process_frame
+	await wait(0.4)
 
 
 ## Leaving in the middle of something.

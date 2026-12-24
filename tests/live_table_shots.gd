@@ -111,7 +111,7 @@ func series(name: String, at: Vector2, clicks: int, times: Array, crop: Rect2) -
 	if not want(name):
 		return
 	for i in clicks:
-		await click(at, i % 2 == 1)
+		await click(at, i % 2 == 1 and not phone)      # (there a double tap zooms the field)
 		if i < clicks - 1:
 			await wait(0.14)
 	var t0 := Time.get_ticks_msec()

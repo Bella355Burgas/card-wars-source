@@ -123,6 +123,7 @@ var button_sound := ""            # a file of BUTTON_SOUNDS, saved to user://set
 var sound_set := "cw"             # a set of SETS, saved to user://settings.cfg
 var music_volume := 0.5           # linear 0..1, saved to user://settings.cfg
 var voices_on := true             # the heroes speak in a fight, saved to user://settings.cfg
+var table_on := true              # the things on the table sound (live_table.gd), saved to user://settings.cfg
 var _streams: Dictionary = {}     # file name -> AudioStream
 var _players: Array[AudioStreamPlayer] = []
 var _next := 0
@@ -397,6 +398,13 @@ func set_voices(on: bool) -> void:
 	_save("voices", on)
 
 
+func set_table(on: bool) -> void:
+	table_on = on
+	if not on:
+		get_tree().call_group("live_table", "silence")
+	_save("table", on)
+
+
 # ---------------------------------------------------------------- settings
 
 func sound_set_name() -> String:
@@ -467,6 +475,7 @@ func _load_settings() -> void:
 			sound_set = set_id
 		music_volume = clampf(float(cfg.get_value("audio", "music_volume", music_volume)), 0.0, 1.0)
 		voices_on = bool(cfg.get_value("audio", "voices", voices_on))
+		table_on = bool(cfg.get_value("audio", "table", table_on))
 	_apply_volume()
 
 

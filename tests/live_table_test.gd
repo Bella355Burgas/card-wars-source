@@ -229,6 +229,25 @@ func by_itself() -> void:
 	await wait(0.5)
 	expect(snail.state == snail.WALK and snail.x > 0.0, "the snail's walk goes on through the hits")
 	await settle()
+	# Every sound is there; «Звуки стола: выкл» stops them at once and keeps them off.
+	var sfx = main.get_node("/root/Sfx")
+	var was: bool = sfx.table_on
+	var loud: float = sfx.volume
+	sfx.volume = maxf(loud, 0.01)
+	sfx.table_on = true
+	for id: String in live.FOOD:
+		live.silence()
+		live.sound(id, 1.0, -60.0)
+		expect(live._players.any(func(p): return p.playing and p.get_meta("id") == id), "the sound of %s plays" % id)
+	sfx.table_on = false
+	live.silence()
+	await click(SPOTS["soda"])
+	await click(SPOTS["mug_pink"])
+	expect(not live._players.any(func(p): return p.playing), "switched off in the settings the table is silent")
+	expect(live.things["soda"].visible, "... and still moves")
+	sfx.table_on = was
+	sfx.volume = loud
+	await settle()
 	var teams: bool = board.teams
 	board.teams = true
 	live.hero_hit(true, 9)

@@ -25,11 +25,11 @@ const SOUND_DB := -7.0
 const MAX_BITS := 90
 const IDLE := Vector2(9.0, 17.0)              # seconds between the things' own little moves
 const STRONG := 4                             # a hit on a hero that shakes the table
+const FOOD := {"chips": 3, "bite": 3, "gulp": 1, "rustle": 2, "fizz": 2, "mug": 2, "foam": 1}      # assets/table (tools/table_sounds.js), so many of each
 const HUSH := -5.0                            # what nobody clicked is quieter
 const INK := Color8(22, 14, 10)
 
 static var _hiss: AudioStreamWAV
-static var _crunch: AudioStreamWAV
 static var _oink: AudioStreamWAV
 
 var board                                     # scripts/ui/board.gd
@@ -101,6 +101,7 @@ func _add(id: String, thing: Thing) -> void:
 
 
 func _ready() -> void:
+	add_to_group("live_table")
 	get_parent().texture_changed.connect(_redraw)      # the phone's playmat is another picture
 	idle = Timer.new()
 	idle.one_shot = true
@@ -283,21 +284,21 @@ func rnd(a: float, b: float) -> float:
 	return _rng.randf_range(a, b)
 
 
-## A sound of the button set (assets/sfx/buttons), or "hiss" / "crunch" made here, on the game's sound bus
-## (its volume and its limiter).
+## A sound of the table (FOOD) or of the button set (assets/sfx/buttons), or "hiss" / "oink" made here, on the
+## game's sound bus (its volume and its limiter). «Звуки стола: выкл» in the settings: none.
 func sound(id: String, pitch := 1.0, db := 0.0) -> void:
 	var sfx := get_node_or_null("/root/Sfx")
-	if sfx == null or sfx.volume <= 0.0:
+	if sfx == null or sfx.volume <= 0.0 or not sfx.table_on:
 		return
 	var stream: AudioStream
 	if id == "hiss":
 		if _hiss == null:
 			_hiss = _noise(0.75, func(t: float): return minf(t * 30.0, 1.0) * exp(-t * 4.5))
 		stream = _hiss
-	elif id == "crunch":
-		if _crunch == null:
-			_crunch = _noise(0.24, func(t: float): return exp(-fmod(t, 0.075) * 70.0) * (1.0 - t * 3.0))
-		stream = _crunch
+	elif FOOD.has(id):
+		var path := "res://assets/table/%s%s.ogg" % [id, "" if FOOD[id] == 1 else "_%d" % (_rng.randi() % FOOD[id] + 1)]
+		if ResourceLoader.exists(path):
+			stream = load(path)
 	elif id == "oink":
 		if _oink == null:
 			_oink = _grunt()
@@ -308,7 +309,11 @@ func sound(id: String, pitch := 1.0, db := 0.0) -> void:
 			stream = load(path)
 	if stream == null:
 		return
-	if _players.size() < 5:
+	# One mouth: a new bite cuts the chewing of the last one short.
+	for pl in _players:
+		if pl.playing and pl.get_meta("id", "") == id and id in ["chips", "bite", "foam"]:
+			pl.stop()
+	if _players.size() < 8:
 		var made := AudioStreamPlayer.new()
 		made.bus = "SFX"
 		add_child(made)
@@ -317,10 +322,17 @@ func sound(id: String, pitch := 1.0, db := 0.0) -> void:
 	else:
 		_next = (_next + 1) % _players.size()
 	var pl := _players[_next]
+	pl.set_meta("id", id)
 	pl.stream = stream
 	pl.pitch_scale = pitch * rnd(0.96, 1.04)
 	pl.volume_db = SOUND_DB + db + _hush
 	pl.play()
+
+
+## The settings switched the table's sounds off.
+func silence() -> void:
+	for pl in _players:
+		pl.stop()
 
 
 ## A pig's grunt: a low buzz in the nose, rattling, up and down again.
@@ -1649,11 +1661,12 @@ class Soda extends Shaken:
 			return
 		shakes += 1
 		jolt(0.6 + 0.4 * shakes)
-		table.sound("hiss", 1.2, -9.0 + 2.0 * shakes)
+		table.sound("fizz", 0.94 + 0.05 * shakes, -5.0 + 2.0 * shakes)
 		if shakes >= 3:
 			shakes = 0
 			foam = 1.7
 			table.sound("cork", 0.8, 2.0)
+			table.sound("foam", 1.0, 2.0)
 		else:
 			table.sound("thock", 0.8)
 			for i in 5 * shakes:
@@ -1662,7 +1675,7 @@ class Soda extends Shaken:
 	## (The player's own count of shakes stays.)
 	func rumble(p: float) -> void:
 		jolt(p)
-		table.sound("hiss", 1.1, -4.0)
+		table.sound("fizz", 1.0, 1.0)
 		for i in 9:
 			table.bits.bubble(Vector2(table.rnd(60, 220), table.rnd(150, 340)), table.rnd(4, 9), Color8(196, 226, 128), Color8(96, 156, 66), -70.0)
 
@@ -1718,14 +1731,13 @@ class Bag extends Shaken:
 
 	func poke(_p: Vector2) -> void:
 		jolt(0.8)
-		table.sound("crunch", 0.75, -4.0)
-		table.sound("card", 0.9)
+		table.sound("rustle", 0.9)
 		_crumbs(6)
 
 	func rumble(p: float) -> void:
 		jolt(p * 0.8)
 		if table.rnd(0, 1) < 0.5:
-			table.sound("crunch", 0.75, -4.0)
+			table.sound("rustle", 0.85)
 			_crumbs(7)
 
 	func _crumbs(n: int) -> void:
@@ -1770,14 +1782,13 @@ class Crunch extends Bag:
 		if i >= 0:
 			var at := _spot(snacks[i]["spot"])
 			snacks.remove_at(i)
-			table.sound("crunch", 1.0, 1.0)
+			table.sound("chips", 1.0, 3.0)
 			for k in 9:
 				table.bits.crumb(at + Vector2(table.rnd(-14, 14), table.rnd(-12, 12)), Vector2(table.rnd(-130, 130), table.rnd(-190, -30)), Color8(238, 190, 70), Color8(170, 100, 32))
 			table.wake(self)
 			return
 		jolt(0.9)
-		table.sound("card", 1.1)
-		table.sound("crunch", 0.8, -7.0)
+		table.sound("rustle", 1.0, 1.0)
 		_pop()
 
 	func party() -> void:
@@ -1888,10 +1899,9 @@ class Sandwich extends Thing:
 		t = 0.0
 		fall = -1.0                   # (it may still spring from a landing)
 		sq.y -= 3.0
-		table.sound("crunch", table.rnd(0.72, 0.9), 1.0)
-		table.sound("puff", 0.9, -4.0)
+		table.sound("bite", 1.0, 3.0)
 		if bites == BITES.size() / 3:
-			table.sound("bubble", 0.45, 2.0)
+			create_tween().tween_callback(table.sound.bind("gulp", 1.0, 0.0)).set_delay(1.25)
 		var c := Vector2(BITES[i * 3], BITES[i * 3 + 1])
 		for k in 12:
 			var from := c + Vector2.from_angle(table.rnd(0, TAU)) * table.rnd(10, 60)
@@ -2089,7 +2099,7 @@ class Mug extends Shaken:
 			return
 		count += 1
 		jolt(0.7)
-		table.sound("bubble", 0.8 + 0.12 * (count % 3))
+		table.sound("mug", 0.92 + 0.08 * (count % 3), 1.0)
 		for i in 7:
 			table.bits.bubble(_in_pool(), table.rnd(4, 11), fill, line, -14.0)
 		if count % 3 == 0:
@@ -2100,7 +2110,7 @@ class Mug extends Shaken:
 	## (The player's own count stays.)
 	func rumble(p: float) -> void:
 		jolt(p)
-		table.sound("bubble", table.rnd(0.75, 1.0))
+		table.sound("mug", table.rnd(0.9, 1.05))
 		for i in 8:
 			table.bits.bubble(_in_pool(), table.rnd(4, 11), fill, line, -14.0)
 		_splash(5)

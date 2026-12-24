@@ -804,6 +804,11 @@ func show_settings() -> void:
 		sfx.set_voices(not sfx.voices_on)
 		voices.text = _voices_text())
 	right.add_child(voices)
+	var table := WoodUI.button(_table_sound_text(), UI.PURPLE, 24, bsize)
+	table.pressed.connect(func():
+		sfx.set_table(not sfx.table_on)
+		table.text = _table_sound_text())
+	left.add_child(table)
 	var speed := WoodUI.button("Скорость хода " + Board.speed_text(Board.turn_speed), UI.PURPLE, 24, bsize)
 	speed.pressed.connect(func():
 		Board.turn_speed = Board.next_speed(Board.turn_speed)
@@ -1130,6 +1135,10 @@ func _pick_card_back() -> void:
 
 func _voices_text() -> String:
 	return "Голоса героев: " + ("вкл" if get_node("/root/Sfx").voices_on else "выкл")
+
+
+func _table_sound_text() -> String:
+	return "Звуки стола: " + ("вкл" if get_node("/root/Sfx").table_on else "выкл")
 
 
 func _zoom_text() -> String:

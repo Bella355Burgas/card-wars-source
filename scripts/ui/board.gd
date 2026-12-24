@@ -245,6 +245,7 @@ var _revealed: Array = []          # uids opened by a «reveal»: shown face up 
 var _revealed_zone: Dictionary = {} # uid -> the zone it was opened in; it leaves the show when it moves
 var _reveal_batch := 0              # counts reveals; the newest one owns the show
 var _shake := 0.0
+var _live_table: LiveTable
 var _time := 0.0
 static var _land_tex: Dictionary = {}    # "corn_2_flipped" -> picture; read when a table first shows it
 var _symbols := {}
@@ -1288,7 +1289,8 @@ func _build_world() -> void:
 	table.z_index = -20
 	world.add_child(table)
 	_mat_nodes.append(table)
-	table.add_child(LiveTable.new(self))      # the things painted on it answer a click
+	_live_table = LiveTable.new(self)         # the things painted on it answer a click and the battle
+	table.add_child(_live_table)
 
 	for side in 4:
 		for lane in LANES:
@@ -5033,6 +5035,7 @@ func play(ev: Dictionary) -> void:
 			_shake_panel(ui["panel"])
 			shake_screen(0.25 + amount * 0.05)
 			UI.sfx("big_hit" if amount >= 4 else "hit")
+			_live_table.hero_hit(_panel_key(ev["p"]) == "bottom", amount)
 			if amount >= 2:
 				_say(ev["p"], "hurt", 0.4 if amount < 4 else 0.7)
 			_update_hud()

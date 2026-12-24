@@ -1,11 +1,12 @@
 extends "res://tests/live_table_shots.gd"
 ## «Живой стол»: a click or a tap on every thing counts once; cards, piles, a choice, a drag and
 ## the windows win the click; nothing touches the game; at rest the table is the painted one.
-##   godot --path . --resolution 1920x1080 res://tests/live_table_test.tscn -- <output_dir> [phone]
+##   godot --path . --resolution 1920x1080 res://tests/live_table_test.tscn -- <output_dir> [phone] [self]
+## (self: only what the things do by themselves and in the battle)
 ## (a phone: --resolution 1200x540; the embedded window counts its events right only at these sizes)
 
 var SPOTS := {"eye": Vector2(1692, 485), "pig": Vector2(1685, 850), "snail": Vector2(330, 640), "soda": Vector2(130, 130),
-	"crunch": Vector2(100, 520), "chip": Vector2(90, 850), "sandwich": Vector2(640, 90), "mug_green": Vector2(1700, 180),
+	"crunch": Vector2(100, 520), "sandwich": Vector2(640, 90), "mug_green": Vector2(1700, 180),
 	"mug_pink": Vector2(110, 1090), "sword": Vector2(1700, 1110)}
 
 var fails := 0
@@ -13,6 +14,7 @@ var fails := 0
 
 func _go() -> void:
 	await open_battle()
+	live.idle.stop()                       # (its own little moves: below)
 	await wait(1.0)
 	if phone:
 		board._set_cam(1.0, (board._field_rect().size - board.FIELD_VIEW.size) * 0.5)
@@ -21,12 +23,21 @@ func _go() -> void:
 		if board._view_at(at(SPOTS[id])) != null or (phone and id == "sword"):
 			print("     %s lies under a card here: no click of its own" % id)
 			SPOTS.erase(id)
-	expect(SPOTS.size() >= (9 if phone else 10), "the things are free to click (%d)" % SPOTS.size())
+	expect(SPOTS.size() >= (8 if phone else 9), "the things are free to click (%d)" % SPOTS.size())
 	var game = main.game
 	var hash_before: int = game.state_hash()
 	var rng_before: int = game.rng.state
 	var before := await picture()
 	expect(not live.is_processing(), "nothing works per frame at rest")
+
+	if OS.get_cmdline_user_args().has("self"):
+		live.parties = 1
+		await by_itself()
+		await wait(1.5)
+		expect(game.state_hash() == hash_before and game.rng.state == rng_before, "the game and its random numbers are untouched")
+		expect(same(before, await picture()), "at rest again the table is the painted one, pixel by pixel")
+		finish()
+		return
 
 	# A click, a tap: once each.
 	for id in SPOTS:
@@ -53,6 +64,22 @@ func _go() -> void:
 	expect(count("eye") == 1 and not is_equal_approx(board._zoom, zoom), "a double click on a thing still zooms the field")
 	board._set_cam(1.0, (board._field_rect().size - board.FIELD_VIEW.size) * 0.5)
 	await settle()
+
+	# The eye's anger scares the snail; the sandwich is eaten up, and a click on the crumbs brings another.
+	for i in 4:
+		await click(SPOTS["eye"])
+	expect(live.things["snail"].state != 0, "an angry eye makes the snail hide")
+	for i in 7:
+		await click(Vector2(552, 75))
+		await wait(0.1)
+	expect(live.things["sandwich"].bites == 7, "seven bites and the sandwich is gone")
+	await wait(1.2)
+	await click(Vector2(700, 170))
+	await wait(0.6)
+	expect(live.things["sandwich"].bites == 0, "a click on the crumbs brings a new one")
+	await settle()
+	for id in SPOTS:
+		count(id)
 
 	# A card over a thing wins.
 	var under := Vector2(1700 if phone else 1450, 1110)
@@ -132,6 +159,10 @@ func _go() -> void:
 	main.show_title()
 	await wait(1.5)
 	expect(gone.get_ref() == null, "leaving the battle in the middle leaves nothing behind")
+	finish()
+
+
+func finish() -> void:
 	print("LIVE TABLE fails=%d" % fails)
 	get_tree().quit(1 if fails > 0 else 0)
 
@@ -140,6 +171,70 @@ func expect(ok: bool, what: String) -> void:
 	print(("OK   " if ok else "FAIL ") + what)
 	if not ok:
 		fails += 1
+
+
+## What the things do by themselves and in the battle, and that a click always wins over it.
+func by_itself() -> void:
+	var pig = live.things["pig"]
+	var eye = live.things["eye"]
+	var snail = live.things["snail"]
+	for i in 3:
+		live._idle()
+		expect(live.things.values().filter(func(t): return t.auto).size() == 1, "one thing makes a little move of its own")
+		live._idle()
+		expect(live.things.values().filter(func(t): return t.auto).size() == 1, "... and no other joins in")
+		await settle()
+	for id in ["snail", "pig", "eye"]:
+		live.myself(id, "idle")
+		await wait(0.3)
+		await click(SPOTS[id])
+		once(id, "in its own little move a click")
+		expect(not live.things[id].auto and live.things[id].visible, "... and it does what the click wants")
+		await settle()
+	expect(snail.state == 0 and pig.state == 0, "all at rest")
+
+	# My hero is hit: the pig drops, the eye burns red; a click wakes the pig.
+	live.hero_hit(true, 2)
+	await wait(1.3)
+	expect(pig.state == pig.FAINT and pig.auto and eye.red and eye.fury > 0.5 and not live.things["soda"].visible, "my hero is hit: the pig is \"dead\", the eye red, the table stands")
+	live.hero_hit(false, 2)
+	await wait(0.4)
+	expect(pig.state == pig.FAINT and snail.state == snail.WAVE, "I hit back: the snail is glad, the \"dead\" pig lies")
+	await wait(3.2)
+	expect(pig.state in [pig.REST, pig.JOY] and pig.x == 0.0, "it gets up and stays")
+	await settle()
+	live.hero_hit(true, 3)
+	await wait(1.3)
+	await click(Vector2(1685, 865))
+	await wait(1.6)
+	expect(pig.state in [pig.DASH, pig.AWAY] and count("pig") == 1, "a click on the \"dead\" pig: caught, it runs away")
+	await wait(1.0)
+	live.hero_hit(true, 9)
+	await wait(0.3)
+	expect(pig.state == pig.AWAY, "a pig that is away does not see the hit")
+	expect(live.things["soda"].visible and live.things["mug_pink"].visible and live.cookies.visible, "a strong hit shakes the table")
+	await click(SPOTS["soda"])
+	once("soda", "shaken by the table, a click")
+	await settle()
+	# A walk that a click began is not cut short.
+	snail.plan = 2
+	await click(SPOTS["snail"])
+	await wait(0.5)
+	for i in 3:
+		live.hero_hit(i % 2 == 0, 5)
+	await wait(0.5)
+	expect(snail.state == snail.WALK and snail.x > 0.0, "the snail's walk goes on through the hits")
+	await settle()
+	var teams: bool = board.teams
+	board.teams = true
+	live.hero_hit(true, 9)
+	live._idle()
+	board.teams = teams
+	await wait(0.3)
+	expect(live._live.is_empty(), "2 на 2 and на троих: the table is quiet")
+	live.idle.stop()
+	for id in SPOTS:
+		count(id)
 
 
 ## Clicks a thing has got since the last count.

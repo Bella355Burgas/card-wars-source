@@ -1,8 +1,9 @@
 extends "res://tests/live_table_shots.gd"
 ## «Живой стол»: a click or a tap on every thing counts once; cards, piles, a choice, a drag and
 ## the windows win the click; nothing touches the game; at rest the table is the painted one.
-##   godot --path . --resolution 1920x1080 res://tests/live_table_test.tscn -- <output_dir> [phone] [self|pigs|pigs2]
-## (self: only what the things do by themselves and in the battle; pigs, pigs2: only the pig's runs to the cards with pigs)
+##   godot --path . --resolution 1920x1080 res://tests/live_table_test.tscn -- <output_dir> [phone] [self|view|pigs|pigs2]
+## (self: only what the things do by themselves and in the battle;
+## view: a phone's first view, or a zoomed field, where some lie under the right column; pigs, pigs2: only the pig's runs to the cards with pigs)
 ## (a phone: --resolution 1200x540; the embedded window counts its events right only at these sizes)
 
 var SPOTS := {"eye": Vector2(1692, 485), "pig": Vector2(1685, 850), "snail": Vector2(330, 640), "soda": Vector2(130, 130),
@@ -20,6 +21,11 @@ func _go() -> void:
 		if not live.is_processing():
 			break
 		await wait(0.1)
+	if OS.get_cmdline_user_args().has("view"):
+		live.parties = 1
+		await view()
+		finish()
+		return
 	if phone:
 		board._set_cam(1.0, (board._field_rect().size - board.FIELD_VIEW.size) * 0.5)
 		await wait(0.5)
@@ -168,6 +174,55 @@ func _go() -> void:
 
 	await leave_while(live.party)
 	finish()
+
+
+## What lies under the right column or off the screen neither feels a tap nor moves by itself.
+func view() -> void:
+	if not phone:
+		board._zoom_at(at(Vector2(500, 640)), 1.6)
+		await wait(0.3)
+	var pig = live.things["pig"]
+	expect(live.in_sight(SPOTS["snail"]) and not live.in_sight(SPOTS["pig"]) and not live.in_sight(SPOTS["eye"]), "the snail is in sight, the pig and the eye are not")
+	for id in ["pig", "eye"]:
+		await tap(SPOTS[id])
+		board.phone_log_open(false)
+		board._clear_selection()
+		expect(count(id) == 0 and not live.is_processing(), "a tap on the right column is not the %s's" % id)
+	await tap(SPOTS["snail"])
+	expect(count("snail") == 1, "a tap on the snail is")
+	await settle()
+	for i in 4:
+		live._idle()
+		expect(live._live.keys() == [live.things["snail"]], "by itself only the snail moves, every time")
+		await settle()
+	live.hero_hit(true, 5)
+	await wait(0.6)
+	expect(pig.state == pig.REST and not live.things["eye"].visible, "a hit: the unseen stay quiet")
+	expect(live.is_processing(), "... the table shakes all the same")
+	await settle()
+	# A card with a pig brings it out from under the column.
+	var c = put(0, "the_pig", 1)
+	var seen := await follow()
+	expect(seen["legs"] == [pig.GO, pig.LOOK, pig.BACK, pig.HOME] and live.in_sight(seen["at"]), "the pig comes to a card in sight and goes home")
+	main.game.players[0].creatures[1] = null
+	board.sync()
+	expect(c != null, "(the card is taken away)")
+	await settle()
+	# Two quick taps on the bare table: all of it, then the first view again.
+	if phone:
+		var wood := Vector2(420, 640)
+		await click(wood)
+		await click(wood, true)
+		await wait(0.7)
+		for id in SPOTS:
+			expect(live.in_sight(SPOTS[id]), "two quick taps show the whole table: %s in sight" % id)
+		await tap(SPOTS["pig"])
+		expect(count("pig") == 1, "... and the pig feels a tap")
+		await settle()
+		await click(wood)
+		await click(wood, true)
+		await wait(0.7)
+		expect(absf(board._zoom - board._home_zoom) < 0.02, "two more: the first view")
 
 
 ## Leaving in the middle of something.

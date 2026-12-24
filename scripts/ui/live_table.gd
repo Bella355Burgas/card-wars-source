@@ -50,6 +50,7 @@ var found := {}                               # the things clicked in this battl
 var _party_on := false                        # (the pig turns over then)
 var parties := 0                              # the secret: once a battle
 var _order: Array = []                        # the things from the top one down
+const SELF := {"snail": Vector2(330, 640), "pig": Vector2(1685, 850), "eye": Vector2(1692, 485)}      # they move by themselves too: where
 var _live := {}                               # the things that move now
 var _meshes := {}
 var _strips := {}
@@ -141,7 +142,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	var p: Vector2 = _root.make_input_local(event).position
 	if event.pressed:
-		_press = _thing_at(p) if _free() else null
+		_press = _thing_at(p) if _free() and in_sight(p) else null
 		_press_at = board.world.make_input_local(event).position
 	else:
 		var thing := _press
@@ -150,6 +151,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				or board._moved(_press_at, board.world.make_input_local(event).position) or not _free():
 			return
 		poke(thing, p)
+
+
+## The place `p` of the picture is on the screen and not under the right column (a phone's first view and
+## a zoomed field: the pig and the eye are under it; there they neither feel a tap nor move by themselves).
+func in_sight(p: Vector2) -> bool:
+	var b = board
+	var at: Vector2 = _root.get_global_transform_with_canvas() * p
+	var right: float = (b.P_X if b._ph else b.HUD_X - 12.0) + b._side
+	return get_viewport_rect().has_point(at) and (b.hud.get_global_transform_with_canvas().affine_inverse() * at).x < right
 
 
 ## Nothing of the game wants this click: no card, pile or hero under the pointer, nothing dragged,
@@ -232,7 +242,9 @@ func _idle() -> void:
 	if not _awake() or not _live.is_empty() or b.game.phase == "over" or b.picker_layer.visible \
 			or b.inspect_layer.visible or b.mulligan_panel.visible:
 		return
-	var can := ["snail", "pig", "eye"].filter(func(id): return id != _last_idle and things[id].ready_for())
+	var can := SELF.keys().filter(func(id): return in_sight(SELF[id]) and things[id].ready_for())
+	if can.size() > 1:
+		can.erase(_last_idle)
 	if not can.is_empty():
 		_last_idle = can[_rng.randi() % can.size()]
 		myself(_last_idle, "idle")
@@ -241,7 +253,7 @@ func _idle() -> void:
 ## A thing's own move, not a click's: quieter, and only if a click has not set it going.
 func myself(id: String, what: String, amount := 0) -> void:
 	var thing: Thing = things[id]
-	if not thing.ready_for():
+	if not thing.ready_for() or not in_sight(SELF[id]):
 		return
 	thing.auto = true
 	_hush = HUSH

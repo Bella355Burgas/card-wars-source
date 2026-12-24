@@ -34,6 +34,21 @@ static func texture() -> Texture2D:
 	return _tex
 
 
+## The name of the picked back, told the other player of an online match ("" is the classic one).
+static func my_id() -> String:
+	texture()                    # a back that is gone from the game becomes the classic one
+	return "" if path == CLASSIC else path.get_file().get_basename()
+
+
+## The picture of a back by the name the other player sent. Only the backs of this game: a name
+## it does not know (another version, nonsense) gives the classic one.
+static func by_id(id: String) -> Texture2D:
+	for p: String in all():
+		if p != CLASSIC and p.get_file().get_basename() == id:
+			return load(p)
+	return load(CLASSIC)
+
+
 static func pick(p: String) -> void:
 	path = p
 	_tex = null

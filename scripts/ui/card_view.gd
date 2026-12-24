@@ -46,6 +46,7 @@ var status := ""                # "", "floop", "attack"
 var highlight := ""             # "", "legal", "target", "replace", "selected"
 var focused := false            # the keyboard frame stands on it (board.gd): a ring, no tilt after the mouse
 var dimmed := false
+var back: Texture2D = null       # the other player's card back (Board.set_seat_back), null: ours
 var secret := false             # Ночной вагон: the cost and the stats read "?"
 var upgraded := false           # improved at a rest: a gold rim and a "+"
 var burn_tokens := 0            # жетоны огня on a creature in play
@@ -145,7 +146,9 @@ static func upright(id: String, tex: Texture2D) -> Texture2D:
 	return _upright_cache[id]
 
 
-func setup(p_uid: int, p_id: String, p_face_up: bool) -> void:
+## `p_back`: the back of its owner in an online match, null: the one picked here.
+func setup(p_uid: int, p_id: String, p_face_up: bool, p_back: Texture2D = null) -> void:
+	back = p_back
 	uid = p_uid
 	card_id = p_id
 	face_up = p_face_up
@@ -179,7 +182,7 @@ func _build() -> void:
 
 
 func _apply_texture() -> void:
-	var tex: Texture2D = texture_for(card_id) if face_up and card_id != "" else CardBacks.texture()
+	var tex: Texture2D = texture_for(card_id) if face_up and card_id != "" else (back if back != null else CardBacks.texture())
 	_face.texture = tex
 	_shadow.texture = tex
 	# The faces are high resolution pictures; a card is drawn SIZE big whatever the picture's size

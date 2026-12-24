@@ -131,6 +131,7 @@ var account: Account                 # the player's account on the room server (
 var social: Social                   # players online, friends, chat (scripts/net/social.gd)
 var social_ui: SocialPanel           # its panel on the right, on a layer over the windows
 var _pill_shown := true
+var _remote_back = null              # the name of their card back (CardBacks.my_id), null: they did not say
 var _remote_nick := ""               # the other player of an online match for two
 var _play_root: Control = null      # the «Играть» menu while it is open
 var _account_chip: Control = null    # the avatar and the nick (or «Войти») in the corner of the title
@@ -1119,6 +1120,7 @@ func _pick_card_back() -> void:
 			get_tree().call_group("card_views", "refresh_back")
 			if board != null:
 				board.refresh_back()
+			lobby.tell_back()
 			_close_overlay(root))
 		frame.add_child(pic)
 	var back := WoodUI.button("Назад", UI.PURPLE, 26, Vector2(200, 60))

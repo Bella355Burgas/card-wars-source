@@ -451,11 +451,12 @@ func _on_net_connected() -> void:
 		_abandon_game()     # a new player came in: an old game still waiting for its player is over
 	m._remote_hero = ""
 	m._remote_nick = ""
+	m._remote_back = null
 	m.seat = 0 if m.net.is_host else 1
 	m.social.clear_game()
 	_hero_ready = false
 	_remote_ready = false
-	m.net.send({"t": "hi", "nick": m.account.nick})
+	m.net.send({"t": "hi", "nick": m.account.nick, "back": Main.CardBacks.my_id()})
 	if m.net.ranked():
 		# A ranked match: the server holds the bans and the picks, the host starts once they are made.
 		if m.net.is_host:
@@ -563,6 +564,9 @@ func _on_net_message(d: Dictionary) -> void:
 			if d.get("nick") is String:
 				m._remote_nick = _clean_nick(d["nick"])
 				_match_lines()
+			_got_back(d)
+		"back":
+			_got_back(d)
 		"specs":
 			m.friend_cast.remote_spectators(d.get("nicks"))     # who watches the match, told the other player
 		"ready":
@@ -609,6 +613,25 @@ func _on_net_message(d: Dictionary) -> void:
 		"tset":
 			if m.board != null and m.online and d.get("n") is int and d.get("turn_time") is int and d.get("undo") is bool:
 				m.board.queue_settings(d["n"], d["turn_time"], d["undo"])
+
+
+## The card back of the other player ("hi", and "back" when they pick another one): their deck and
+## the cards in their hand have it on our table, like ours have ours.
+func _got_back(d: Dictionary) -> void:
+	if d.get("back") is String:
+		m._remote_back = String(d["back"]).substr(0, 64)
+		_show_foe_back()
+
+
+func _show_foe_back() -> void:
+	if m.online and m._mode == "net" and m.board != null and m._remote_back != null:
+		m.board.set_seat_back(1 - m.seat, Main.CardBacks.by_id(m._remote_back))
+
+
+## Another back was picked here in the middle of a match: the other player sees it too.
+func tell_back() -> void:
+	if m.net.match_id != 0 and not m.net.team and m.net.mode != "watch":
+		m.net.send({"t": "back", "back": Main.CardBacks.my_id()})
 
 
 ## A "start" message from the other side starts a game only when it is one: whole numbers,
@@ -904,6 +927,7 @@ func start_net_game(seed_value: int, first: int, my_seat: int, heroes: Array, ti
 	m.board.show_chat_button(true)
 	m.board.set_chat_unread(m.social.unread_total())
 	m.board.desync.connect(_on_desync)
+	_show_foe_back()
 	m.board.set_hands_hidden(true)
 	_show_foe()
 

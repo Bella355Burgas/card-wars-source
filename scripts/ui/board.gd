@@ -149,6 +149,7 @@ var tri := false                 # на троих on that table
 var seated := false              # more than two seats (2 на 2, на троих): AI and people by seat
 var _duel_layout: Array = []     # [control, position, size] of the playmat table, kept while the round one is up
 var viewer := 0
+var seat_backs := {}                # seat -> the card back of its player, when it is not ours
 var hide_hands := false
 var replay_closed := false      # «Наблюдать»: a match watched live, both hands face down
 var watch_nicks: Array = []     # «Наблюдать»: the players' nicks by seat, on the hero panels instead of the heroes' names
@@ -1315,7 +1316,7 @@ func _build_world() -> void:
 		# stick out down and left like the drawn ones.
 		for i in 3:
 			var b := Sprite2D.new()
-			_set_back(b)
+			_set_back(b, side)
 			b.position = Vector2(-(2 - i) * 2.5, (2 - i) * 3.5)
 			pile.add_child(b)
 		world.add_child(pile)
@@ -2048,7 +2049,7 @@ func _view_for(c, spawn: Vector2):
 		return views[c.uid]
 	var v = CardView.new()
 	world.add_child(v)
-	v.setup(c.uid, c.id, false)
+	v.setup(c.uid, c.id, false, seat_backs.get(c.owner))
 	v.target_pos = spawn
 	v.target_scale = S_PILE
 	v.snap()
@@ -2128,16 +2129,27 @@ func _update_piles() -> void:
 
 
 ## A card of the deck piles: drawn as big as a card on the table, whatever back is picked.
-func _set_back(b: Sprite2D) -> void:
-	b.texture = CardBacks.texture()
+func _set_back(b: Sprite2D, side: int) -> void:
+	b.texture = seat_backs.get(side, CardBacks.texture())
 	b.scale = CardView.SIZE / b.texture.get_size() * S_PILE
 
 
 ## Another card back was picked in the settings.
 func refresh_back() -> void:
-	for pile: Node2D in piles:
-		for b: Sprite2D in pile.get_children():
-			_set_back(b)
+	for side in piles.size():
+		for b: Sprite2D in piles[side].get_children():
+			_set_back(b, side)
+
+
+## An online match: the cards of this seat (its deck, its hand) have the back its player picked.
+func set_seat_back(side: int, tex: Texture2D) -> void:
+	seat_backs[side] = tex
+	refresh_back()
+	for uid in views:
+		var c = game.card(uid) if game != null else null
+		if c != null and c.owner == side:
+			views[uid].back = tex
+			views[uid].refresh_back()
 
 
 # ================================================================ HUD

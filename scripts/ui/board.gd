@@ -37,6 +37,7 @@ const CardBacks = preload("res://scripts/ui/card_backs.gd")
 const HeroSkins = preload("res://scripts/ui/hero_skins.gd")
 const SandboxPanel = preload("res://scripts/ui/sandbox_panel.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
+const LiveTable = preload("res://scripts/ui/live_table.gd")
 
 const LANES := 4
 # The table is the whole playmat (assets/ui/playmat.webp, 1800x1263) at the left of
@@ -1287,6 +1288,7 @@ func _build_world() -> void:
 	table.z_index = -20
 	world.add_child(table)
 	_mat_nodes.append(table)
+	table.add_child(LiveTable.new(self))      # the things painted on it answer a click
 
 	for side in 4:
 		for lane in LANES:

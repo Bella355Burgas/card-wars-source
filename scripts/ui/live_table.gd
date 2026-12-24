@@ -26,6 +26,8 @@ const MAX_BITS := 90
 const IDLE := Vector2(9.0, 17.0)              # seconds between the things' own little moves
 const STRONG := 4                             # a hit on a hero that shakes the table
 const FOOD := {"chips": 3, "bite": 3, "gulp": 1, "rustle": 2, "fizz": 2, "mug": 2, "foam": 1}      # assets/table (tools/table_sounds.js), so many of each
+const HIT_DB := -9.0                          # in the seconds after a hit of the battle: the hit itself is the loud one
+const HIT_SECONDS := 2.5
 const HUSH := -5.0                            # what nobody clicked is quieter
 const INK := Color8(22, 14, 10)
 
@@ -51,6 +53,7 @@ var _next := 0
 var idle: Timer
 var cookies: Bag                              # CHIP COOKIES: shakes with the table, no click of its own
 var _hush := 0.0
+var _hit_until := 0                           # msec: till then the table answers a hit (HIT_DB)
 var _last_idle := ""
 
 
@@ -172,6 +175,7 @@ func _thing_at(p: Vector2) -> Thing:
 
 ## A click on a thing.
 func poke(thing: Thing, p: Vector2) -> void:
+	_hit_until = 0                   # a click sounds as always
 	var now := Time.get_ticks_msec() / 1000.0
 	thing.combo = thing.combo + 1 if now - thing.last < COMBO_SEC else 1
 	thing.last = now
@@ -241,6 +245,7 @@ func hero_hit(mine: bool, amount: int) -> void:
 	if amount <= 0 or not _awake():
 		return
 	idle.start(rnd(IDLE.x, IDLE.y))
+	_hit_until = Time.get_ticks_msec() + int(HIT_SECONDS * 1000)
 	var plan := [["eye", "hurt", 0.02], ["pig", "hurt", 0.12]] if mine else [["eye", "glad", 0.05], ["pig", "glad", 0.2], ["snail", "glad", 0.32]]
 	for p in plan:
 		create_tween().tween_callback(myself.bind(p[0], p[1], amount)).set_delay(p[2])
@@ -325,7 +330,7 @@ func sound(id: String, pitch := 1.0, db := 0.0) -> void:
 	pl.set_meta("id", id)
 	pl.stream = stream
 	pl.pitch_scale = pitch * rnd(0.96, 1.04)
-	pl.volume_db = SOUND_DB + db + _hush
+	pl.volume_db = SOUND_DB + db + _hush + (HIT_DB if Time.get_ticks_msec() < _hit_until else 0.0)
 	pl.play()
 
 

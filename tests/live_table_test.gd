@@ -1,8 +1,8 @@
 extends "res://tests/live_table_shots.gd"
 ## «Живой стол»: a click or a tap on every thing counts once; cards, piles, a choice, a drag and
 ## the windows win the click; nothing touches the game; at rest the table is the painted one.
-##   godot --path . --resolution 1920x1080 res://tests/live_table_test.tscn -- <output_dir> [phone] [self]
-## (self: only what the things do by themselves and in the battle)
+##   godot --path . --resolution 1920x1080 res://tests/live_table_test.tscn -- <output_dir> [phone] [self|pigs|pigs2]
+## (self: only what the things do by themselves and in the battle; pigs, pigs2: only the pig's runs to the cards with pigs)
 ## (a phone: --resolution 1200x540; the embedded window counts its events right only at these sizes)
 
 var SPOTS := {"eye": Vector2(1692, 485), "pig": Vector2(1685, 850), "snail": Vector2(330, 640), "soda": Vector2(130, 130),
@@ -40,6 +40,16 @@ func _go() -> void:
 		await wait(1.5)
 		expect(game.state_hash() == hash_before and game.rng.state == rng_before, "the game and its random numbers are untouched")
 		expect(same(before, await picture()), "at rest again the table is the painted one, pixel by pixel")
+		finish()
+		return
+
+	if OS.get_cmdline_user_args().has("pigs") or OS.get_cmdline_user_args().has("pigs2"):
+		live.parties = 1
+		await pigs(pigs_run if OS.get_cmdline_user_args().has("pigs") else pigs_busy)
+		expect(game.state_hash() == hash_before and game.rng.state == rng_before, "the game and its random numbers are untouched")
+		await wait(1.0)
+		expect(same(before, await picture()), "at rest again the table is the painted one, pixel by pixel")
+		await leave_while(func(): put(1, "the_pig", 0))
 		finish()
 		return
 
@@ -156,14 +166,19 @@ func _go() -> void:
 	expect(same(before, await picture()), "... and the same as without the live table")
 	live.visible = true
 
-	# Leaving in the middle.
-	live.party()
-	await wait(1.0)
+	await leave_while(live.party)
+	finish()
+
+
+## Leaving in the middle of something.
+func leave_while(what: Callable) -> void:
+	what.call()
+	await wait(1.4)
+	expect(live.is_processing(), "the table is busy")
 	var gone = weakref(live)
 	main.show_title()
 	await wait(1.5)
 	expect(gone.get_ref() == null, "leaving the battle in the middle leaves nothing behind")
-	finish()
 
 
 func finish() -> void:
@@ -196,6 +211,28 @@ func by_itself() -> void:
 		expect(not live.things[id].auto and live.things[id].visible, "... and it does what the click wants")
 		await settle()
 	expect(snail.state == 0 and pig.state == 0, "all at rest")
+	# The snail makes no sound by itself, only when it is clicked.
+	var box = main.get_node("/root/Sfx")
+	var table_was: bool = box.table_on
+	var vol: float = box.volume
+	box.volume = maxf(vol, 0.01)
+	box.table_on = true
+	for how in ["idle", "glad", "click"]:
+		live.silence()
+		if how == "click":
+			snail.plan = 1
+			await click(SPOTS["snail"])
+		else:
+			live.myself("snail", how)
+		var heard := 0
+		for i in 20:
+			await wait(0.1)
+			heard += live._players.filter(func(p): return p.playing).size()
+		expect((heard > 0) == (how == "click") and snail.state == snail.WAVE, "the snail waves (%s): %s" % [how, "with its sound" if how == "click" else "not a sound"])
+		await settle()
+	box.table_on = table_was
+	box.volume = vol
+	count("snail")
 
 	# My hero is hit: the pig drops, the eye burns red; a click wakes the pig.
 	live.hero_hit(true, 2)
@@ -258,6 +295,191 @@ func by_itself() -> void:
 	live.idle.stop()
 	for id in SPOTS:
 		count(id)
+
+
+## A card with a pig comes into play: the pig runs round the field to it, grunts and runs home.
+func pigs(part: Callable) -> void:
+	var game = main.game
+	var sfx = main.get_node("/root/Sfx")
+	var was: bool = sfx.table_on
+	var loud: float = sfx.volume
+	sfx.volume = maxf(loud, 0.01)
+	sfx.table_on = true
+	for id: String in live.PIGS:
+		expect(main.game.CardDB.has_def(id) and main.game.CardDB.get_def(id)["kind"] in ["creature", "building"], "%s is a card that lies on the table" % id)
+	var lanes: Array = []
+	for p in 2:
+		lanes.append([game.players[p].creatures.duplicate(), game.players[p].buildings.duplicate()])
+		for i in 4:
+			game.players[p].creatures[i] = null
+			game.players[p].buildings[i] = null
+	board.sync()
+	await part.call()
+	sfx.table_on = was
+	sfx.volume = loud
+	for p in 2:
+		for i in 4:
+			game.players[p].creatures[i] = lanes[p][0][i]
+			game.players[p].buildings[i] = lanes[p][1][i]
+	board.sync()
+	await settle()
+	for id in SPOTS:
+		count(id)
+
+
+func pigs_run() -> void:
+	var pig = live.things["pig"]
+	var game = main.game
+	# Both players, the first and the last lane, the building's place free and taken.
+	for v: Array in [[0, "the_pig", 0], [0, "the_pigsty", 3], [1, "the_big_pig", 0], [1, "farmhouse", 3]]:
+		var c = put(v[0], v[1], v[2])
+		var seen := await follow()
+		var name := "%s, player %d, lane %d" % [v[1], v[0], v[2] + 1]
+		expect(seen["legs"] == [pig.GO, pig.LOOK, pig.BACK, pig.HOME], "%s: there, a look, home (%s)" % [name, seen["legs"]])
+		expect(seen["grunts"] == 2, "... two grunts (%d)" % seen["grunts"])
+		expect(seen["over"] == 0, "... never over the lanes on the way (%d)" % seen["over"])
+		expect(seen["jump"] < 90.0, "... without a jerk (%d)" % seen["jump"])
+		var card = board.views[c.uid]
+		var to: Vector2 = live._root.get_global_transform_with_canvas().affine_inverse() * card.get_global_transform_with_canvas().origin
+		expect(absf(seen["at"].x - to.x) < 130.0 and ((seen["at"].y > to.y) if v[0] == 0 else (seen["at"].y - 90.0 < to.y)), "... and stands at the card's outer side (%s, the card %s)" % [seen["at"], to])
+		expect(seen["z"] < 0, "... under every card")
+		expect(pig.state == pig.REST and pig.walk == Vector2.ZERO and not pig.visible, "... and is home")
+
+	# Cards without a pig, a card face down, 2 на 2: it stays.
+	put(0, "cow", 1)
+	await wait(0.8)
+	expect(pig.state == pig.REST, "a card without a pig: it stays")
+	var hidden = game._make_card("the_pig", 1)
+	game.players[1].creatures[1] = hidden
+	board.sync()
+	board.views[hidden.uid].face_up = false
+	live.card_played({"p": 1, "uid": hidden.uid, "lane": 1})
+	await wait(0.8)
+	expect(pig.state == pig.REST, "a card face down is not given away")
+	board.views[hidden.uid].face_up = true
+	var teams: bool = board.teams
+	board.teams = true
+	live.card_played({"p": 1, "uid": hidden.uid, "lane": 1})
+	board.teams = teams
+	await wait(0.8)
+	expect(pig.state == pig.REST, "2 на 2 and на троих: it stays")
+
+	# Several in a row: the first and the last.
+	put(0, "the_pigs", 0)
+	await wait(0.7)
+	put(0, "the_pig", 1)
+	await wait(0.2)
+	put(1, "the_pig", 3)
+	var seen := await follow()
+	expect(seen["legs"] == [pig.GO, pig.LOOK, pig.GO, pig.LOOK, pig.BACK, pig.HOME], "three cards in a row: to the first and the last (%s)" % [seen["legs"]])
+	expect(seen["over"] == 0 and seen["jump"] < 90.0, "... round the lanes, without a jerk (%d, %d)" % [seen["over"], seen["jump"]])
+	# A creature and the next one on the same lane: it stands there and grunts for each.
+	game.players[0].buildings[1] = null
+	put(0, "the_pig", 1)
+	await wait(0.7)
+	put(0, "the_pigs", 1)
+	seen = await follow()
+	expect(seen["legs"] == [pig.GO, pig.LOOK, pig.BACK, pig.HOME] and seen["grunts"] == 4, "two on one lane: it stays there and grunts for both (%s, %d)" % [seen["legs"], seen["grunts"]])
+	# Another one on its way home: it turns round.
+	put(0, "the_pig", 0)
+	for i in 100:
+		await wait(0.05)
+		if pig.leg == pig.BACK and pig.walk.length() > 200.0 and pig.pace > 300.0:
+			break
+	put(1, "the_pig", 0)
+	seen = await follow()
+	expect(seen["legs"] == [pig.BACK, pig.GO, pig.LOOK, pig.BACK, pig.HOME] and seen["jump"] < 90.0, "one more on its way home: it turns round (%s, %d)" % [seen["legs"], seen["jump"]])
+
+
+## It is busy when the card comes, or a click comes while it runs; the table's sounds are off.
+func pigs_busy() -> void:
+	var pig = live.things["pig"]
+	var sfx = main.get_node("/root/Sfx")
+	# "Dead", then it goes; run away, it comes running from there; a hit on the way is not seen.
+	live.hero_hit(true, 2)
+	await wait(0.9)
+	put(0, "the_pig", 2)
+	await wait(0.6)
+	expect(pig.state == pig.FAINT, "\"dead\", it does not jump up at a card")
+	var seen := await follow(func(): return pig.state != pig.VISIT)
+	expect(seen["legs"].has(pig.LOOK) and seen["jump"] < 90.0, "... but goes when it is up (%s)" % [seen["legs"]])
+	count("pig")
+	pig.plan = 0
+	await click(SPOTS["pig"])
+	await wait(2.2)
+	expect(pig.state == pig.AWAY, "clicked, it ran away")
+	put(0, "the_pig", 3)
+	await wait(0.8)
+	live.hero_hit(true, 5)
+	await wait(0.2)
+	expect(pig.state == pig.VISIT, "it comes running for a card, and a hit does not stop it")
+	seen = await follow()
+	expect(seen["legs"].has(pig.LOOK) and pig.state == pig.REST, "... and stays at home after that")
+	await settle()
+
+	# A click on the way: a squeal and home. The card under the pointer wins, and the game does not wait.
+	count("pig")
+	var card = put(1, "the_big_pig", 2)
+	while not (pig.leg == pig.LOOK and pig.t > 0.3) or pig.state != pig.VISIT:
+		await get_tree().process_frame
+	expect(not board._busy or main.game.turn_player != 0, "the game does not wait for the pig")
+	await click(pig.FEET + pig.walk + Vector2(0, -45))
+	expect(count("pig") == 1 and pig.leg == pig.BACK, "a click on it: home, quick")
+	await follow()
+	card = put(0, "the_pig", 1)
+	await wait(1.0)
+	await click(live._root.get_global_transform_with_canvas().affine_inverse() * board.views[card.uid].get_global_transform_with_canvas().origin)
+	expect(count("pig") == 0, "a click on the card is the card's")
+	board.zoom_layer.get_children().map(func(n): n.queue_free())
+	board._close_inspect()
+	board.context_menu.visible = false
+	board._peek_view = null                  # (a phone shows the tapped card on the left)
+	board._update_preview()
+	board._clear_selection()
+	await follow()
+
+	# «Звуки стола: выкл».
+	sfx.table_on = false
+	live.silence()
+	put(0, "the_pigsty", 1)
+	seen = await follow()
+	expect(seen["legs"].has(pig.LOOK) and seen["noise"] == 0, "switched off in the settings it runs without a sound")
+
+
+## Watches a visit to its end (waits for its beginning): what the pig did.
+func follow(wait_for := Callable()) -> Dictionary:
+	var pig = live.things["pig"]
+	var out := {"legs": [], "grunts": 0, "over": 0, "jump": 0.0, "at": Vector2.ZERO, "z": -99, "noise": 0}
+	for i in 300:
+		if pig.state == pig.VISIT:
+			break
+		await get_tree().process_frame
+	if wait_for.is_valid():
+		while wait_for.call():
+			await get_tree().process_frame
+	var heard := {}
+	var last: Vector2 = pig.walk
+	var spot := Vector2.ZERO
+	while pig.state == pig.VISIT:
+		if out["legs"].is_empty() or out["legs"][-1] != pig.leg or (pig.leg == pig.GO and spot != pig.way[-1]):
+			out["legs"].append(pig.leg)
+			spot = pig.way[-1]
+		var feet: Vector2 = pig.FEET + pig.walk
+		if pig.leg == pig.LOOK:
+			out["at"] = feet
+			out["z"] = maxi(out["z"], pig.z_index + board._table.z_index)
+		elif Rect2(672, 343, 812, 570).has_point(feet) and feet.distance_to(pig.way[-1]) > 140.0 and feet.distance_to(pig.way[0]) > 140.0:
+			out["over"] += 1
+		out["jump"] = maxf(out["jump"], pig.walk.distance_to(last))
+		last = pig.walk
+		for p in live._players:
+			if p.playing:
+				out["noise"] += 1
+				if p.get_meta("id") == "oink" and not heard.has([p, p.pitch_scale]):
+					heard[[p, p.pitch_scale]] = true
+					out["grunts"] += 1
+		await get_tree().process_frame
+	return out
 
 
 ## Clicks a thing has got since the last count.

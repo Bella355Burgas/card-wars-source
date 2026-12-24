@@ -4996,6 +4996,7 @@ func play(ev: Dictionary) -> void:
 				UI.burst(world, v.target_pos + Vector2(0, 80), Color(0.85, 0.75, 0.55), 18, 260.0, 7.0)
 			UI.sfx("place")
 			shake_screen(0.22)
+			_live_table.card_played(ev)
 			_say(ev["p"], "building" if ev.get("kind", "") == "building" else "creature", 0.35)
 			await _wait(0.34)
 		"leave":

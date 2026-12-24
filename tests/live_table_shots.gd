@@ -89,6 +89,12 @@ func _go() -> void:
 			live.things["pig"].come_back()
 			await series("pig_back%d" % i, Vector2.INF, 0, [0.4, 0.9, 1.3, 2.0, 2.6, 3.4, 4.6, 5.6], Rect2(1580, 740, 200, 200))
 			await wait(1.5)
+	# A card with a pig comes into play: each lane of both players, the building's place free and taken.
+	for v: Array in [["visit_low", 0, 1, "the_pig"], ["visit_low_first", 0, 0, "the_pigs"], ["visit_low_side", 0, 3, "the_pigsty"],
+			["visit_top", 1, 1, "the_big_pig"], ["visit_top_last", 1, 3, "the_pigsty"], ["visit_top_first", 1, 0, "hampire_pig_of_the_night"]]:
+		await series(v[0], Vector2.INF, 0, [0.6, 0.85, 1.1, 1.4, 1.8, 2.2, 2.6, 3.0, 3.4, 3.9, 4.4, 5.0, 5.6, 6.2, 6.8, 7.4], Rect2(500, 780, 1273, 260) if v[1] == 0 else Rect2(500, 200, 1273, 800),
+			func(): put(v[1], v[3], v[2]))
+		await wait(1.0 if want(v[0]) else 0.0)
 	if want("party"):
 		live.party()
 		await series("party", Vector2.INF, 0, [0.4, 0.9, 1.4, 1.9, 2.4], Rect2(20, 24, 1760, 1210))
@@ -101,6 +107,14 @@ func _go() -> void:
 	print("LEFT things moving=%d process=%s bits=%d visible=%s" % [live._live.size(), live.is_processing(), live.bits.all.size(),
 		live.things.values().filter(func(t): return t.visible).map(func(t): return t.name)])
 	get_tree().quit()
+
+
+## A new card of a player comes into play on a lane, as the game shows it (its effects do not happen).
+func put(p: int, id: String, lane: int):
+	var c = main.game._make_card(id, p)
+	(main.game.players[p].buildings if c.kind() == "building" else main.game.players[p].creatures)[lane] = c
+	board.play({"type": "play", "p": p, "uid": c.uid, "kind": c.kind(), "lane": lane})
+	return c
 
 
 func show_hand(on: bool) -> void:

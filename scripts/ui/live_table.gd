@@ -6,6 +6,7 @@ extends Control
 ## It lives by itself too: now and then the snail waves, the pig grunts, the eye winks (a Timer, IDLE);
 ## and it follows the battle (hero_hit, called by board.gd): my hero is hit and the pig drops "dead",
 ## the eye burns red; I hit and they are glad; a hit of STRONG and more makes everything jump.
+## A card with a pig (PIGS) is played and the pig runs round the field to it, grunts at it and runs home (card_played).
 ## A click always wins over what a thing does by itself (Thing.auto), and what a click began is
 ## never cut short: a pig that ran away does not see the hit.
 ##
@@ -30,6 +31,14 @@ const HIT_DB := -9.0                          # in the seconds after a hit of th
 const HIT_SECONDS := 2.5
 const HUSH := -5.0                            # what nobody clicked is quieter
 const INK := Color8(22, 14, 10)
+## The cards with a pig in their name or picture: all 769 cards were looked through, one by one.
+const PIGS := {
+	"the_pig": 1, "the_pig_promo": 1, "the_pig_kickstarter": 1,      # Свинья, three pictures
+	"the_pigs": 1, "the_big_pig": 1, "the_pigsty": 1,                # Свиньи, Большая свинья, Свинарник
+	"hampire_pig_of_the_night": 1,                                   # Свампир, свин ночи
+	"farmhouse": 1,                                                  # Фермерский дом: a pig on the porch
+	"rotroot_rooter": 1,                                             # Гнилокорень: a wild boar
+}
 
 static var _hiss: AudioStreamWAV
 static var _oink: AudioStreamWAV
@@ -251,6 +260,31 @@ func hero_hit(mine: bool, amount: int) -> void:
 		create_tween().tween_callback(myself.bind(p[0], p[1], amount)).set_delay(p[2])
 	if amount >= STRONG:
 		rumble(clampf(0.75 + 0.05 * amount, 0.0, 1.3))
+
+
+## A card came into play (board.gd, "play"): the pig runs to a pig. Both players see the card, so each table does it by itself.
+func card_played(ev: Dictionary) -> void:
+	var view = board.views.get(ev["uid"])
+	if int(ev["lane"]) < 0 or view == null or not view.face_up or not PIGS.has(view.card_id) or not _awake():
+		return
+	idle.start(rnd(IDLE.x, IDLE.y))
+	create_tween().tween_callback(func():
+		if _awake() and board.game.phase != "over":
+			things["pig"].visit(pig_spot(ev["p"], ev["lane"]), board.is_bottom(ev["p"]))).set_delay(0.4)
+
+
+## Where the pig stands by a lane: at the outer edge of its land, in the building's place or, when a building lies there, right of it.
+func pig_spot(side: int, lane: int) -> Vector2:
+	var at: Vector2 = board._table.get_transform().affine_inverse() * board.building_pos(side, lane)
+	var more: int = board.game.players[side].extra_buildings[lane].size()
+	var beside: bool = board.game.slot(side, "building", lane) != null or more > 0
+	at.x += 98.0 + 28.0 * more if beside else 22.0
+	# (On a phone both hands reach over the edges of the field: a little further in.)
+	if board.is_bottom(side):
+		at.y = 905.0 if board._phone else (975.0 if beside else 968.0)
+	else:
+		at.y = 412.0 if board._phone else 385.0
+	return at
 
 
 ## The whole table jumps: the drinks slosh and boil, a snack may fall out, crumbs fly.
@@ -887,13 +921,17 @@ class Eye extends Thing:
 
 ## The pig: startled, it jumps and runs off the table, or plays dead first, or rolls away as a ball.
 ## After a while its snout looks in, and it trots home.
+## A card with a pig on it: visit(). It runs round the field, never over the cards: the lanes lie inside RING.
 class Pig extends Thing:
-	enum {REST, JUMP, DASH, FAINT, ROLL, AWAY, PEEK, TROT, UNROLL, JOY, OINK}
+	enum {REST, JUMP, DASH, FAINT, ROLL, AWAY, PEEK, TROT, UNROLL, JOY, OINK, VISIT}
+	enum {GO, LOOK, BACK, HOME}           # of a visit
 	enum {OPEN, SHUT, CROSS, HAPPY, HALF}
 	const FEET := Vector2(1682, 906)
 	const MID := Vector2(1683, 854)       # it is nearly a ball round this
 	const BALL := 50.0
 	const OUT := 178.0            # so far to the right it is off the table
+	const RING := Rect2(400, 318, 1138, 682)      # its feet run along the top, the right and the bottom side of this
+	const SMALL := 0.88           # by the cards it is a little smaller: there is less room
 	const EYES := [Vector2(1647.8, 829.8), Vector2(1669, 859.4)]
 	var state := REST
 	var then := DASH              # after the jump
@@ -914,12 +952,30 @@ class Pig extends Thing:
 	var step := 0
 	var hops := 0                 # jumps for joy still to come
 	var timer: Timer
+	# A visit to a card:
+	var leg := GO
+	var walk := Vector2.ZERO      # how far from home its feet are
+	var way := PackedVector2Array()
+	var gone := 0.0               # so much of the way is run
+	var pace := 0.0
+	var stride := 0.0             # its hops so far
+	var run := 0.0                # 0 stands .. 1 runs: how far the legs swing
+	var look := 1.0               # the side it wants to face
+	var low := true               # the card is the lower player's: it looks up at it
+	var after := []               # the card to go to after this one: [place, low]
+	var after_till := 0           # msec: no longer worth going
+	var fright := false           # clicked on the way: home, quick
+	var wood: Wood
 
 	func _init() -> void:
 		area = Self.points(Shapes.PIG)
+		wood = Wood.new()
+		wood.pig = self
+		wood.show_behind_parent = true
+		add_child(wood)
 
 	func hit(p: Vector2) -> bool:
-		return state != AWAY and Geometry2D.is_point_in_polygon(FEET + (p - FEET - Vector2(x, -y)) * Vector2(face, 1.0), area)
+		return state != AWAY and Geometry2D.is_point_in_polygon(FEET + (p - FEET - walk - Vector2(x, -y)) / _size() * Vector2(signf(face), 1.0), area)
 
 	func poke(_p: Vector2) -> void:
 		match state:
@@ -935,6 +991,15 @@ class Pig extends Thing:
 			PEEK, TROT, UNROLL:
 				# Caught on its way: a start, and off again.
 				_jump(DASH, 34.0)
+			VISIT:
+				# Squeals and runs home, whatever it was about.
+				after = []
+				sq.y += 6.0
+				table.sound("boop", table.rnd(1.8, 2.1))
+				table.bits.dust(FEET + walk, 3, face)
+				if leg != HOME and not fright:
+					fright = true
+					_set_out(FEET, BACK)
 
 	func _jump(p_then: int, p_high: float) -> void:
 		state = JUMP
@@ -956,7 +1021,7 @@ class Pig extends Thing:
 
 	## (Away, on its way or running from a click: it sees nothing of the battle.)
 	func ready_for() -> bool:
-		return auto or state == REST
+		return (auto or state == REST) and state != VISIT
 
 	func idle(_n: int) -> void:
 		state = OINK
@@ -982,6 +1047,234 @@ class Pig extends Thing:
 		else:
 			then = FAINT
 
+	## A card with a pig came into play: there (`place`: its feet), a look, a grunt, and home again.
+	## Busy with something else, it goes when that is over; of several cards it runs to the one it is on the way to and the last.
+	func visit(place: Vector2, p_low: bool) -> void:
+		if state == VISIT and leg in [BACK, HOME] and not fright:
+			low = p_low
+			_set_out(place, GO)
+		elif state == REST or state == AWAY:
+			var far := state == AWAY
+			if timer != null:
+				timer.stop()
+			state = VISIT
+			auto = true
+			fright = false
+			rolled = false
+			after = []
+			x = 0.0
+			y = 0.0
+			turn = 0.0
+			look = 1.0
+			face = 1.0
+			pace = 0.0
+			walk = Vector2(OUT, 0.0) if far else Vector2.ZERO      # (it ran away: it comes running from there)
+			low = p_low
+			_set_out(place, GO)
+			if not far:
+				t = -0.34             # hears it: a start
+				sq.y = 7.0
+		else:
+			after = [place, p_low]
+			after_till = Time.get_ticks_msec() + 7000
+		table.wake(self)
+
+	## Something is over: is there a card to go to?
+	func _next() -> bool:
+		if after.is_empty():
+			return false
+		var a := after
+		after = []
+		if Time.get_ticks_msec() > after_till:
+			return false
+		if state == VISIT:
+			low = a[1]
+			if a[0].distance_to(FEET + walk) < 30.0:
+				t = 0.5               # the same place: it grunts once more
+			else:
+				_set_out(a[0], GO)
+		else:
+			visit(a[0], a[1])
+		return true
+
+	func _set_out(to: Vector2, p_leg: int) -> void:
+		var had := _along(gone + 4.0) - _along(gone) if way.size() > 1 and pace > 0.0 else Vector2.ZERO
+		way = _round(_route(FEET + walk, to))
+		leg = p_leg
+		gone = 0.0
+		t = 0.0
+		if had.dot(_along(4.0) - way[0]) <= 0.0:
+			if pace > 200.0:
+				table.bits.dust(FEET + walk, 4, -look)      # stops short
+			pace = 0.0
+
+	## Along the ring the lanes lie in: `s` grows from its lower right corner up and then to the left, and falls to the left along the bottom.
+	static func _ring(s: float) -> Vector2:
+		if s < 0.0:
+			return RING.end + Vector2(s, 0.0)
+		if s < RING.size.y:
+			return RING.end - Vector2(0.0, s)
+		return Vector2(RING.end.x - (s - RING.size.y), RING.position.y)
+
+	static func _on_ring(p: Vector2) -> float:
+		var best := 0.0
+		var far := INF
+		for s: float in [minf(p.x - RING.end.x, 0.0), clampf(RING.end.y - p.y, 0.0, RING.size.y), RING.size.y + maxf(RING.end.x - p.x, 0.0)]:
+			var d := _ring(s).distance_to(p)
+			if d < far:
+				far = d
+				best = s
+		return best
+
+	## From the feet's place to another, round the lanes.
+	static func _route(from: Vector2, to: Vector2) -> PackedVector2Array:
+		var a := _on_ring(from)
+		var b := _on_ring(to)
+		# Between its home and the upper cards: slanting, but not over the amulet.
+		if from.x > RING.end.x + 60.0:
+			a = clampf(b, a, 290.0)
+		if to.x > RING.end.x + 60.0:
+			b = clampf(a, b, 290.0)
+		var pts := PackedVector2Array([from, _ring(a)])
+		var corners := [0.0, RING.size.y]
+		if a > b:
+			corners.reverse()
+		for c: float in corners:
+			if c > minf(a, b) and c < maxf(a, b):
+				pts.append(_ring(c))
+		pts.append(_ring(b))
+		pts.append(to)
+		# The turns it does not need: straight on where that is not over the lanes.
+		var inside := RING.grow(-6.0)
+		var lanes := PackedVector2Array([inside.position, Vector2(inside.end.x, inside.position.y), inside.end, Vector2(inside.position.x, inside.end.y)])
+		var amulet := PackedVector2Array([Vector2(1546, 340), Vector2(1800, 340), Vector2(1800, 690), Vector2(1546, 690)])
+		var i := 1
+		while i < pts.size() - 1:
+			var short := PackedVector2Array([pts[i - 1], pts[i + 1]])
+			if pts[i].distance_to(pts[i - 1]) < 24.0 or pts[i].distance_to(pts[i + 1]) < 24.0 \
+					or (Geometry2D.intersect_polyline_with_polygon(short, lanes).is_empty() and Geometry2D.intersect_polyline_with_polygon(short, amulet).is_empty()):
+				pts.remove_at(i)
+			else:
+				i += 1
+		return pts
+
+	## The same way with its corners rounded.
+	static func _round(pts: PackedVector2Array) -> PackedVector2Array:
+		var out := PackedVector2Array([pts[0]])
+		for i in range(1, pts.size() - 1):
+			var c := pts[i]
+			var r := minf(100.0, minf(c.distance_to(pts[i - 1]), c.distance_to(pts[i + 1])) * 0.48)
+			var a := c.move_toward(pts[i - 1], r)
+			var b := c.move_toward(pts[i + 1], r)
+			for k in 9:
+				out.append(a.lerp(c, k / 8.0).lerp(c.lerp(b, k / 8.0), k / 8.0))
+		out.append(pts[-1])
+		return out
+
+	func _long() -> float:
+		var sum := 0.0
+		for i in way.size() - 1:
+			sum += way[i].distance_to(way[i + 1])
+		return sum
+
+	func _along(far: float) -> Vector2:
+		for i in way.size() - 1:
+			var d := way[i].distance_to(way[i + 1])
+			if far <= d and d > 0.0:
+				return way[i].lerp(way[i + 1], far / d)
+			far -= d
+		return way[-1]
+
+	## Smaller by the cards.
+	func _size() -> float:
+		return lerpf(1.0, SMALL, smoothstep(0.0, 170.0, walk.length()))
+
+	## One frame of a visit; returns the height it springs to.
+	func _visiting(d: float, before: float) -> float:
+		var flat := 1.0
+		var tilt := 0.0
+		match leg:
+			GO, BACK:
+				if t < 0.0:
+					# Up with a start: a pig?
+					var k := t / 0.34 + 1.0
+					y = 18.0 * 4.0 * k * (1.0 - k)
+					turn = 0.1 * sin(k * PI)
+					return 1.08
+				if before < 0.0:
+					sq.y = -6.0
+					table.bits.dust(FEET + walk, 3, 1.0)
+					table.sound("felt", 1.3, -3.0)
+				var all := _long()
+				pace = minf(minf(pace + 2000.0 * d, 940.0 if fright else 760.0), sqrt(3000.0 * maxf(all - gone, 0.0)) + 50.0)
+				gone = minf(gone + pace * d, all)
+				var here := _along(gone)
+				var dir := (_along(gone + 6.0) - _along(maxf(gone - 6.0, 0.0))).normalized()
+				walk = here - FEET
+				if absf(dir.x) > 0.35:
+					look = -signf(dir.x)
+				var hop := stride
+				stride += pace * d / 108.0
+				run = lerpf(run, clampf(pace / 420.0, 0.0, 1.0), 1.0 - exp(-d * 18.0))
+				y = 12.0 * run * absf(sin(stride * PI))
+				tilt = (-0.05 - 0.1 * sin(stride * TAU)) * run * look
+				if int(stride) != int(hop):
+					sq.y -= 1.6 * run
+					table.bits.dust(FEET + walk + Vector2(26.0 * look, 0.0), 1, look)
+					if int(stride) % 2 == 0:
+						table.sound("felt", table.rnd(1.45, 1.7), -9.0)
+				if gone >= all - 0.5:
+					pace = 0.0
+					sq.y -= 3.5
+					table.bits.dust(FEET + walk + Vector2(-20.0 * look, 0.0), 2, -look)
+					t = 0.0
+					leg = LOOK if leg == GO else HOME
+			LOOK:
+				# It sniffs at the card, grunts twice and hops: one of us!
+				look = 1.0
+				tilt = (0.15 if low else -0.17) * smoothstep(0.0, 0.25, t) * (1.0 - smoothstep(1.35, 1.5, t))
+				if t > 0.2 and t < 0.62:
+					tilt += 0.035 * sin(t * 46.0)
+				for at: float in [0.66, 1.06]:
+					tilt += (0.14 if low else -0.12) * sin(clampf((t - at) / 0.3, 0.0, 1.0) * PI)
+					if before < at and t >= at:
+						sq.y += 3.0
+						table.sound("oink", 0.94 if at < 1.0 else 1.14, 8.0)
+						table.bits.dust(FEET + walk + Vector2(-58.0, -36.0 if low else -20.0), 1)
+				if t > 1.45 and t < 1.8:
+					var k := (t - 1.45) / 0.35
+					y = 22.0 * 4.0 * k * (1.0 - k)
+					flat = 1.1
+				elif y > 0.0:
+					y = 0.0
+					sq.y = -5.5
+					table.sound("felt", 1.3, -5.0)
+					table.bits.dust(FEET + walk, 2)
+				eyes = HAPPY if t > 1.38 and t < 2.0 else (SHUT if fmod(t - 0.66, 0.4) < 0.14 and t > 0.66 and t < 1.3 else OPEN)
+				if t > (1.36 if not after.is_empty() else 2.05):
+					y = 0.0
+					if not _next():
+						_set_out(FEET, BACK)
+			HOME:
+				# Round to its painted place with a last hop.
+				look = 1.0
+				walk = Vector2.ZERO
+				var k := minf(t / 0.3, 1.0)
+				y = 15.0 * 4.0 * k * (1.0 - k)
+				eyes = HAPPY if t > 0.3 and t < 0.75 else OPEN
+				if before < 0.3 and t >= 0.3:
+					sq.y = -5.0
+					table.sound("felt", 1.3, -6.0)
+					table.bits.dust(FEET, 2)
+				if t > 0.95:
+					state = REST
+					z_index = 0
+		if leg in [LOOK, HOME]:
+			run = lerpf(run, 0.0, 1.0 - exp(-d * 20.0))
+		turn = lerpf(turn, tilt, 1.0 - exp(-d * 26.0))
+		face = move_toward(face, look, d * 12.0)
+		return flat
+
 	func come_back() -> void:
 		if state != AWAY:
 			return
@@ -1003,6 +1296,10 @@ class Pig extends Thing:
 		var pull := 0.0
 		eyes = OPEN
 		match state:
+			VISIT:
+				z_index = 13          # over the lands (-10) and their icons, under every card
+				flat = _visiting(d, before)
+				pull = 0.1 * run
 			JUMP:
 				# Down, up with a stretch, round in the air, down with a squash.
 				if t < 0.13:
@@ -1169,6 +1466,10 @@ class Pig extends Thing:
 		if state == REST:
 			face = 1.0
 			x = 0.0
+			run = 0.0
+			fright = false
+			if _next():
+				return true
 			visible = false
 			return false
 		return true
@@ -1177,6 +1478,8 @@ class Pig extends Thing:
 		x = OUT
 		y = 0.0
 		state = AWAY
+		if not after.is_empty():
+			create_tween().tween_callback(func(): if state == AWAY: _next()).set_delay(0.7)
 		if timer == null:
 			timer = Timer.new()
 			timer.one_shot = true
@@ -1191,24 +1494,55 @@ class Pig extends Thing:
 			table.bits.dust(FEET + Vector2(x + dx, 0.0), 1)
 
 	func _draw() -> void:
-		# The wood left of the pig, mirrored and drawn wide: the boards go on.
-		draw_mesh(table.cut("pig_wood", Shapes.PIG, func(p): return Vector2(1616.0 - (p.x - 1616.0) * 0.14, p.y), 2.5), table.tex())
+		wood.z_index = -z_index
+		wood.queue_redraw()
 		if state == AWAY:
 			return
-		var air := clampf(maxf(y, absf(x)) / 10.0, 0.0, 1.0)
+		var size := _size()
+		var feet := FEET + walk
+		var air := clampf(maxf(maxf(y, absf(x)), walk.length()) / 10.0, 0.0, 1.0)
 		if air > 0.0:
-			var w := 46.0 * (1.0 - y / 190.0)
-			draw_colored_polygon(Self.oval(FEET + Vector2(x, -2), Vector2(w, 6.5)), Color(0.2, 0.12, 0.02, 0.24 * air * (1.0 - y / 130.0)))
+			var w := 46.0 * size * (1.0 - y / 190.0)
+			draw_colored_polygon(Self.oval(feet + Vector2(x, -2), Vector2(w, 6.5)), Color(0.2, 0.12, 0.02, 0.24 * air * (1.0 - y / 130.0)))
 		var tall := 0.72 + 0.28 * smoothstep(0.35, 1.0, sq.x) if sq.x < 1.0 else minf(sq.x, 1.25)
 		var sc := Vector2((1.0 / sqrt(tall)) * (1.0 + lean.x), tall * (1.0 - lean.x * 0.55))
 		# Squashed on its feet, turned round its middle.
-		var tr := Self.pose(FEET, Vector2(x, -y), 0.0, sc) * Self.pose(MID, Vector2.ZERO, turn, Vector2(face, 1.0))
-		draw_mesh(table.cut("pig", Shapes.PIG), table.tex(), tr)
+		var side := maxf(absf(face), 0.3) * (1.0 if face >= 0.0 else -1.0)      # (turning round it is never a mere line)
+		var tr := Self.pose(FEET, walk + Vector2(x, -y), 0.0, sc * size) * Self.pose(MID, Vector2.ZERO, turn, Vector2(side, 1.0))
+		if run > 0.02:
+			_running(tr)
+		else:
+			draw_mesh(table.cut("pig", Shapes.PIG), table.tex(), tr)
 		if eyes != OPEN:
 			for i in 2:
 				# (stiff on its back the crosses still stand upright)
 				draw_set_transform_matrix(tr * Transform2D(-turn if state == FAINT else 0.0, EYES[i]))
 				_eye(Vector2.ZERO, OPEN if eyes == HALF and i == 1 else (CROSS if eyes == HALF else eyes))
+
+	## The legs swing, the tail wags: the same cut-out, its rim pulled along.
+	func _running(tr: Transform2D) -> void:
+		var sheet := table.strips("pig_run", Shapes.PIG, 0.0, 5.0, 8.0)
+		var a := sin(stride * TAU) * run
+		var b := cos(stride * TAU) * run
+		var pts := PackedVector2Array()
+		for p: Vector2 in sheet[0]:
+			var front := smoothstep(884.0, 902.0, p.y) * (1.0 - smoothstep(1664.0, 1676.0, p.x))
+			var back := smoothstep(890.0, 907.0, p.y) * smoothstep(1674.0, 1684.0, p.x) * (1.0 - smoothstep(1712.0, 1722.0, p.x))
+			var far := smoothstep(862.0, 877.0, p.y) * (1.0 - smoothstep(1630.0, 1642.0, p.x)) * (1.0 - front)
+			var tail := maxf(p.x - 1729.0, 0.0)
+			pts.append(p + Vector2(12.0, 0.0) * a * (front - back * 0.9 - far * 0.7) \
+				- Vector2(0.0, 6.0) * (maxf(b, 0.0) * front + maxf(-b, 0.0) * (back + far)) + Vector2(0.0, 0.35 * tail * b))
+		draw_set_transform_matrix(tr)
+		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), sheet[3], pts, sheet[2], sheet[1], PackedInt32Array(), PackedFloat32Array(), table.tex().get_rid())
+		draw_set_transform_matrix(Transform2D.IDENTITY)
+
+	## The table where the pig is painted: the wood left of it, mirrored and drawn wide, so the boards go on.
+	class Wood extends Node2D:
+		var pig: Pig
+
+		func _draw() -> void:
+			var table = pig.table
+			draw_mesh(table.cut("pig_wood", Shapes.PIG, func(p): return Vector2(1616.0 - (p.x - 1616.0) * 0.14, p.y), 2.5), table.tex())
 
 	func _eye(c: Vector2, how: int) -> void:
 		if how == OPEN:
@@ -1241,6 +1575,7 @@ class Snail extends Thing:
 	const TALL := 176.0           # from the ground to the tips of the stalks
 	const EYES := [Vector2(383.4, 595.6), Vector2(403.4, 589.0)]
 	var state := REST
+	var asked := false            # a click on it began this: what it does by itself makes no sound
 	var plan := 0
 	var t := 0.0
 	var out := 2.0                # the time it comes out for good
@@ -1269,18 +1604,24 @@ class Snail extends Thing:
 	func hit(p: Vector2) -> bool:
 		return Geometry2D.is_point_in_polygon(p - Vector2(x, 0), area)
 
+	func _sound(id: String, pitch := 1.0, db := 0.0) -> void:
+		if asked:
+			table.sound(id, pitch, db)
+
 	func poke(_p: Vector2) -> void:
 		if state == HIDE and t > 0.5 and t < out:
 			# A knock on the shell: it rattles, the snail waits longer.
 			t = 0.5
+			asked = true
 			nervous = not nervous
 			_when_out()
 			rock.y += 3.2 * (1.0 if table.rnd(0, 1) < 0.5 else -1.0)
 			sq.y -= 2.5
-			table.sound("wood", table.rnd(1.1, 1.4))
+			_sound("wood", table.rnd(1.1, 1.4))
 			return
 		if state != REST and not auto:
 			return
+		asked = true
 		state = [HIDE, WAVE, WALK][plan % 3]
 		nervous = (plan / 3) % 2 == 1
 		plan += 1
@@ -1288,18 +1629,20 @@ class Snail extends Thing:
 		_when_out()
 		far = table.rnd(78, 98)
 		if state == HIDE:
-			table.sound("boop", 1.5, -4.0)
+			_sound("boop", 1.5, -4.0)
 		table.wake(self)
 
 	func ready_for() -> bool:
 		return auto or state == REST
 
 	func idle(_n: int) -> void:
+		asked = false
 		state = WAVE
 		t = 0.0
 		table.wake(self)
 
 	func glad(_n: int) -> void:
+		asked = false
 		if state == WAVE:
 			t = minf(t, 0.65)             # waves on
 		else:
@@ -1309,6 +1652,7 @@ class Snail extends Thing:
 	func scare() -> void:
 		if state == REST or auto:
 			auto = false
+			asked = false
 			state = HIDE
 			nervous = true
 			t = -0.35
@@ -1320,6 +1664,7 @@ class Snail extends Thing:
 
 	func party() -> void:
 		if state == REST:
+			asked = false
 			state = WAVE
 			t = 0.0
 			table.wake(self)
@@ -1361,7 +1706,7 @@ class Snail extends Thing:
 				if now.call(0.38) or (nervous and now.call(2.12)):
 					_slam(1.0 if t < 1.0 else 0.6)
 				if now.call(1.32) or (nervous and now.call(2.65)):
-					table.sound("drop", 1.35, -5.0)
+					_sound("drop", 1.35, -5.0)
 				if now.call(out):
 					_pop()
 				if t > out + 0.12 and t < out + 0.95:
@@ -1375,7 +1720,7 @@ class Snail extends Thing:
 				bend = -0.045 * on * (0.6 + 0.4 * sin((t - 0.2) * 13.0))
 				if now.call(0.12) or now.call(0.62) or now.call(1.1):
 					tuck.y -= 1.5
-					table.sound("kalimba", [1.26, 1.5, 1.89][clampi(int(t * 2.0), 0, 2)], -4.0)
+					_sound("kalimba", [1.26, 1.5, 1.89][clampi(int(t * 2.0), 0, 2)], -4.0)
 				if t > 0.1 and t < 1.95:
 					eyes = HAPPY
 				if t > 2.6:
@@ -1391,13 +1736,13 @@ class Snail extends Thing:
 					trail = x
 					trail_a = 1.0
 					if int(k * 5.0) != int(before / 3.2 * 5.0):
-						table.sound("felt", table.rnd(0.8, 1.0), -8.0)
+						_sound("felt", table.rnd(0.8, 1.0), -8.0)
 				elif t < 3.7:
 					trail = x
 					eyes = HAPPY if t > 3.25 else OPEN      # what a trail!
 					if now.call(3.3):
 						tuck.y -= 2.0
-						table.sound("kalimba", 1.89, -6.0)
+						_sound("kalimba", 1.89, -6.0)
 				elif t < 5.7:
 					to = -0.12 if t < 3.78 else 1.12
 					quick = 45.0 if t < 3.78 else 13.0
@@ -1410,7 +1755,7 @@ class Snail extends Thing:
 					elif t >= 4.6 and t < 5.15:
 						var k := (t - 4.6) / 0.55
 						if now.call(4.6):
-							table.sound("hiss", 1.5, -4.0)
+							_sound("hiss", 1.5, -4.0)
 						x = (far + 5.0) * (1.0 - k * k)
 						rock.x = 0.09 - 0.16 * k
 						if table.rnd(0, 1) < d * 12.0:
@@ -1420,7 +1765,7 @@ class Snail extends Thing:
 							slide = Vector2(0.0, -330.0)
 							rock.y = -4.5
 							sq.y -= 2.0
-							table.sound("wood", 0.85)
+							_sound("wood", 0.85)
 						slide = Self.spring(slide, 0.0, 19.0, 0.36, d)
 						x = slide.x
 				else:
@@ -1452,12 +1797,12 @@ class Snail extends Thing:
 	func _slam(k: float) -> void:
 		sq.y -= 7.0 * k
 		rock.y -= 2.6 * k
-		table.sound("wood", 1.0 + 0.2 * (1.0 - k), -1.0)
+		_sound("wood", 1.0 + 0.2 * (1.0 - k), -1.0)
 		table.bits.dust(BASE + Vector2(x - 40.0, 0), 2)
 		table.bits.dust(BASE + Vector2(x + 30.0, 0), 2)
 
 	func _pop() -> void:
-		table.sound("cork", 1.15, -1.0)
+		_sound("cork", 1.15, -1.0)
 		sq.y += 3.5
 		rock.y -= 1.6
 
@@ -2225,9 +2570,10 @@ class Bits extends Node2D:
 	func bubble(p: Vector2, r: float, fill: Color, line: Color, rise: float) -> void:
 		_put({"k": BUBBLE, "p": p, "v": Vector2(0, rise), "g": 0.0, "r": r, "fill": fill, "line": line, "life": table.rnd(0.45, 1.2), "rest": 0.12})
 
-	func dust(p: Vector2, n: int) -> void:
+	## (`to`: 1 flies to the right.)
+	func dust(p: Vector2, n: int, to := -1.0) -> void:
 		for i in n:
-			_put({"k": DUST, "p": p + Vector2(table.rnd(-14, 14), table.rnd(-5, 3)), "v": Vector2(table.rnd(-70, -10), table.rnd(-38, -8)), "g": 0.0,
+			_put({"k": DUST, "p": p + Vector2(table.rnd(-14, 14), table.rnd(-5, 3)), "v": Vector2(table.rnd(10, 70) * to, table.rnd(-38, -8)), "g": 0.0,
 				"r": table.rnd(8, 16), "fill": Color8(232, 208, 158), "line": Color8(150, 114, 58), "life": table.rnd(0.35, 0.6), "rest": 0.0})
 
 	## A spark of the angry eye, going up.

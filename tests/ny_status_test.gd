@@ -27,16 +27,17 @@ func _go() -> void:
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	await create_timer(1.5).timeout
+	var over := CanvasLayer.new()    # only the rows on the picture, over the menu
+	over.layer = 120
+	root.add_child(over)
 	var back := ColorRect.new()
 	back.color = Color(0.16, 0.24, 0.19)
 	back.size = root.get_visible_rect().size
-	back.z_index = 99
-	root.add_child(back)
+	over.add_child(back)
 	var list := VBoxContainer.new()
 	list.position = Vector2(560, 260)
 	list.custom_minimum_size.x = 800
-	list.z_index = 100
-	root.add_child(list)
+	over.add_child(list)
 	for r in [{"nick": "Финн", "st": "menu", "fr": "friend", "rk": 5, "ny": true}, {"nick": "Джейк", "st": "menu", "fr": "", "rk": 3, "ny": true},
 			{"nick": "Марселин", "st": "menu", "fr": "friend", "rk": 6}, {"nick": "Гантер", "st": "train", "fr": "friend", "rk": 1},
 			{"nick": "Лич", "st": "game", "fr": "", "rk": 9, "ny": true}]:

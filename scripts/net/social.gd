@@ -448,3 +448,10 @@ static func stage_name(st: int) -> String:
 static func status_text(st: String) -> String:
 	return {"menu": "в меню", "room": "ждёт в комнате", "room4": "собирает 2 на 2", "room3": "собирает игру на троих", "game": "в игре", "train": "в поезде",
 		"watch": "наблюдает", "off": "не в сети"}.get(st, "")
+
+
+## The same for a row or a profile of the server. "ny": true is a player in the New Year room: the server
+## knows it by itself (ny_room.gd), nobody sends it. Their "st" stays "menu" for the older games.
+static func row_status(r: Dictionary) -> String:
+	var st := String(r.get("st", "off"))
+	return "у ёлки" if st == "menu" and r.get("ny") == true else status_text(st)

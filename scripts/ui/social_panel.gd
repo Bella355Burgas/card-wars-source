@@ -465,7 +465,7 @@ func _row(r: Dictionary, request := false) -> Control:
 	NickStyle.apply(name_label, r.get("rb") == true, String(r.get("col", "")))
 	names.add_child(name_label)
 	var fr := String(r.get("fr", ""))
-	var under := "хочет дружить" if request else Social.status_text(st)
+	var under := "хочет дружить" if request else Social.row_status(r)
 	if fr == "friend" and not request:
 		under = "друг · " + under
 	if r.get("rk") is int and not request:
@@ -1176,7 +1176,7 @@ func _fill_profile(v: VBoxContainer, p: Dictionary) -> void:
 		tag.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		names.add_child(tag)
 	var on := st != "off"
-	names.add_child(WoodUI.label(("В сети · " + Social.status_text(st)) if on else "Не в сети", 22, GREEN if on else UI.CREAM, 5, UI.UI_FONT))
+	names.add_child(WoodUI.label(("В сети · " + Social.row_status(p)) if on else "Не в сети", 22, GREEN if on else UI.CREAM, 5, UI.UI_FONT))
 
 	var bio := String(p.get("bio", ""))
 	if bio != "":

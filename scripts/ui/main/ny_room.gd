@@ -572,6 +572,8 @@ func break_window(age := 0.0) -> void:
 ##   -> {"op": "ny_fire"}                       <- {"op": "ny_fire", "nick"}
 ##   A jump into the fire and back to the own place. "fire" in ny_room: how many seconds ago, -1 none.
 ##   -> {"op": "ny_snow", "to": nick}           <- {"op": "ny_snow", "from": nick, "to": nick}
+## The status «у ёлки»: the server adds "ny": true to the row (friends, players online) and to the profile
+## of everyone who is in the room (after ny_room, until ny_leave or a lost link); "st" does not change.
 ## The window (ny_window.gd): the hits of the whole room are counted together, the number is a secret of
 ## the server (WINDOW_HITS), it is never sent.
 ##   -> {"op": "ny_window"}                     <- {"op": "ny_window", "from": nick, "wear": 0.0..1.0}

@@ -16,6 +16,10 @@ func _go() -> void:
 	await open_battle()
 	live.idle.stop()                       # (its own little moves: below)
 	await wait(1.0)
+	for i in 80:                           # (the AI may have hit my hero on its first turn)
+		if not live.is_processing():
+			break
+		await wait(0.1)
 	if phone:
 		board._set_cam(1.0, (board._field_rect().size - board.FIELD_VIEW.size) * 0.5)
 		await wait(0.5)

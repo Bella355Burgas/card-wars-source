@@ -85,6 +85,7 @@ func _init(p_board) -> void:
 	_root.move_child(cookies, 0)
 	bits = Bits.new()
 	bits.table = self
+	bits.visible = false
 	bits.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_root.add_child(bits)
 	set_process(false)
@@ -808,12 +809,30 @@ class Eye extends Thing:
 		var thin := Vector2((1.0 - 0.5 * fury), 1.0 + 0.08 * fury) * clampf(wide.x, 0.6, 1.35)
 		var lean := Transform2D(0.73, MID)
 		var tr := Transform2D(0.0, at) * lean * Transform2D(0.0, thin, 0.0, Vector2.ZERO) * lean.affine_inverse()
-		draw_mesh(table.cut("eye_pupil", _flat(_px(PUPIL))), table.tex(), tr)
+		_pupil(tr)
 		var squint := fury * (0.4 + 0.02 * sin(t * 40.0)) * smoothstep(0.1, 0.4, fury)
 		var k := maxf(lids, squint)
 		if k > 0.01:
 			_lid(low, up, k * 0.3, 0.0)
 			_lid(up, low, maxf(lids * 0.7, squint * 0.75), 0.35 * fury * (1.0 - lids))
+
+	## The pupil goes under the lids: what would lie outside the opening is not drawn.
+	func _pupil(tr: Transform2D) -> void:
+		var shape := tr * _px(PUPIL)
+		var hole: PackedVector2Array = Self._widest(Geometry2D.offset_polygon(_almond(), -0.3))
+		if Geometry2D.clip_polygons(shape, hole).is_empty():
+			draw_mesh(table.cut("eye_pupil", _flat(_px(PUPIL))), table.tex(), tr)
+			return
+		var back := tr.affine_inverse()
+		var px := table.tex().get_size()
+		for part in Geometry2D.intersect_polygons(shape, hole):
+			var uvs := PackedVector2Array()
+			for p in part:
+				uvs.append(back * p / px)
+			piece(part, Color.WHITE, uvs, table.tex())
+		shape.append(shape[0])
+		for line in Geometry2D.intersect_polyline_with_polygon(shape, hole):
+			draw_polyline(line, Color8(28, 58, 34), 1.4, true)
 
 	func _almond() -> PackedVector2Array:
 		var back := low.slice(1, low.size() - 1)

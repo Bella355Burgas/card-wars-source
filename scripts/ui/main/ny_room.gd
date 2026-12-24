@@ -65,6 +65,7 @@ const FAR_D := 74.0
 const NEAR_D := 128.0
 const TOP_Z := 30                    # the buttons and the board: over the nicks and the snowballs
 const COOLDOWN := 10.0               # seconds between two snowballs of ours
+const SKY := 150.0                   # a snowball flies under this line of the screen: under the board, never over the edge
 const MIN_BALL := 7.0                # the least radius of a flying snowball, in pixels of the screen
 ## So many snowballs of the whole room break the window. A secret: nothing on the screen may tell it.
 const WINDOW_HITS := 100
@@ -484,7 +485,11 @@ func _fly(a: Vector2, b: Vector2, d: float, on_hit: Callable) -> Ball:
 	ball.r0 = maxf(diameter(a.y) * 0.15, least)
 	ball.r1 = maxf(d * 0.15, least)
 	ball.started = clock
+	ball.top = (SKY - room.position.y) / maxf(room.scale.y, 0.01)
 	ball.on_hit = on_hit
+	# As big as the room: a Control of no size is not drawn when its corner is off the screen, and the
+	# corner of the room is, in any window that is not 16:9 (the ball was never seen there, only its hit).
+	ball.size = room.size
 	room.add_child(ball)
 	return ball
 
@@ -1231,9 +1236,12 @@ class Ball extends Control:
 	var started := 0.0
 	var on_hit: Callable
 	var wall := false                  # at the window: its shadow stays on the floor
+	var top := 0.0                     # the arc stays under it (the picture's pixels)
 	var _t := 0.0
+	var _h := 0.0                      # how high the arc goes
 
 	func _ready() -> void:
+		_h = _height()
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		z_index = 20                   # over every avatar and nick
@@ -1247,10 +1255,17 @@ class Ball extends Control:
 			return
 		queue_redraw()
 
-	## The arc: high even between two near places, so the flight is seen.
-	func _at(t: float) -> Vector2:
+	## The arc: high even between two near places, so the flight is seen, but lower where it would leave the
+	## screen: from a far place, or on a wide window (the picture is cut at the top), it flew over the edge.
+	func _height() -> float:
 		var h := clampf(a.distance_to(b) * 0.5, 230.0, 520.0)
-		return a.lerp(b, t) - Vector2(0, sin(PI * t) * h)
+		for k in range(1, 20):
+			var t := k / 20.0
+			h = minf(h, (lerpf(a.y, b.y, t) - top) / sin(PI * t))
+		return maxf(h, 40.0)
+
+	func _at(t: float) -> Vector2:
+		return a.lerp(b, t) - Vector2(0, sin(PI * t) * _h)
 
 	func _draw() -> void:
 		var r := lerpf(r0, r1, _t) * (1.0 + sin(PI * _t) * 0.35)

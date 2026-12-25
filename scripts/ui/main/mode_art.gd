@@ -40,6 +40,7 @@ static var _lead = null              # the tile that watches the frames for all
 static var _built_at := -1           # the frame a scene was made in: one a frame, no long stop
 
 var mode := ""
+var data := {}                       # for the scene: see Scenes.make
 var small := false
 var seed := 0
 var scene: Scenes.Scene = null
@@ -59,17 +60,19 @@ var _still := false
 
 
 ## The whole look of a tile: the scene, its outline, the name on a paper tag over it.
-## `name_l`: the label of the name.
-static func dress(b: Button, text: String, name_l: Label, is_small: bool, line: Control = null) -> Control:
+## `name_l`: the label of the name. `scene_id`: the scene when it is not the one of the name, `what`:
+## the things it shows.
+static func dress(b: Button, text: String, name_l: Label, is_small: bool, line: Control = null, scene_id := "", what := {}) -> Control:
 	var a = load("res://scripts/ui/main/mode_art.gd").new()
-	a.mode = text
+	a.mode = text if scene_id == "" else scene_id
+	a.data = what
 	a.small = is_small
 	a.seed = text.hash() % 61
 	a.set_anchors_preset(Control.PRESET_FULL_RECT)
 	a.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	b.add_child(a)
 	a._make_tag(name_l, line)
-	b.mouse_entered.connect(func(): a.hot = true)
+	b.mouse_entered.connect(func(): a.hot = not b.disabled)
 	b.mouse_exited.connect(func(): a.hot = false)
 	b.button_down.connect(func(): a._kick = 1.0)
 	b.pressed.connect(func(): a._kick = 1.0)
@@ -126,11 +129,16 @@ func _make_tag(name_l: Label, line: Control) -> void:
 	resized.connect(_place)
 
 
+## A phone: the name is at the right end of a low tile, a higher one has it below as on a PC.
+func _side() -> bool:
+	return small and Phone.active and size.y < 88.0
+
+
 ## The tag: on the lower edge, in the middle; on a phone the low tiles have it at the right end.
 func _place() -> void:
 	var name_l: Label = _tag.get_child(0).get_child(0)
 	var pad: float = _tag.get_theme_stylebox("panel").get_minimum_size().x
-	var side := small and Phone.active
+	var side := _side()
 	if side and float(name_l.get_meta("room")) > size.x * 0.5 - pad:
 		name_l.text = name_l.text.replace("против ИИ", "против\nИИ").replace("одном ", "одном\n")
 		name_l.set_meta("room", WoodUI.text_width(name_l, name_l.text) + 2.0)
@@ -189,7 +197,7 @@ func _build() -> void:
 	_rect = Rect2()
 	scene = _next
 	_next = null
-	scene.setup(size, _tag.position.x if small and Phone.active else size.x, want.z, small, size.y < 74.0 and small, _mat)
+	scene.setup(size, _tag.position.x if _side() else size.x, want.z, small, size.y < 74.0 and small, _mat)
 	add_child(scene.root)
 	move_child(scene.root, 0)
 	if first:
@@ -250,9 +258,9 @@ func _process(delta: float) -> void:
 ## The sheet of the heroes is read in the background, once for all tiles.
 func _pictures_ready() -> bool:
 	if _next == null:
-		_next = Scenes.make(mode)
+		_next = Scenes.make(mode, data)
 	var ready := true
-	for path: String in [Scenes.HEROES, Scenes.MUGS]:
+	for path: String in Scenes.pictures(mode):
 		if ResourceLoader.has_cached(path):
 			continue
 		match ResourceLoader.load_threaded_get_status(path):

@@ -14,6 +14,7 @@ const RunScreen = preload("res://scripts/ui/run_screen.gd")
 const DailyBoard = preload("res://scripts/net/daily_board.gd")
 const DailyScreen = preload("res://scripts/ui/daily_screen.gd")
 const FitCenter = preload("res://scripts/ui/fit_center.gd")
+const Phone = preload("res://scripts/ui/phone.gd")
 const AlltimeScreen = preload("res://scripts/ui/train_alltime_screen.gd")
 
 const PROOF_PATH := "user://daily_proof.gz"
@@ -35,44 +36,71 @@ func open_run() -> void:
 	var saved = TrainRun.new()
 	var has_run: bool = saved.restore()
 	var state := _daily_state()
-	var root := m._message_overlay("Бесконечный поезд", "")
-	(root.get_meta("text") as Label).visible = false
+	var phone := Phone.active
+	var root := m._overlay_root(Color(0.02, 0.01, 0.05, 0.72))
+	var center := FitCenter.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(center)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", m._panel_box())
+	center.add_child(panel)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 14)
-	root.get_meta("box").add_child(v)
-	var go := WoodUI.button("Продолжить забег" if has_run else "Новый забег", Main.RUN_COLOR, 34, Vector2(520, 76))
-	go.pressed.connect(func():
+	v.add_theme_constant_override("separation", 14 if phone else 18)
+	panel.add_child(v)
+	var back := WoodUI.button("Назад", WoodUI.BACK, 28, Vector2(220, 62))
+	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	back.pressed.connect(func():
 		m._close_overlay(root)
+		m._back_to_play())
+	v.add_child(m._phone_header("Бесконечный поезд", back) if phone else m._title("Бесконечный поезд"))
+	var open := func(what: Callable):
+		m._close_overlay(root)
+		what.call()
+	var gap := 10 if phone else 18
+	var width := m.room_w(1130.0 if phone else 1360.0 * WoodUI.font_scale)
+	var high := 390.0 * WoodUI.font_scale
+	var low := 160.0 * WoodUI.font_scale
+	if phone:
+		# The two rows share the height the header leaves; the pictures of the low one need room too.
+		var room := FitCenter.safe_rect(m).size.y - 152.0
+		low = clampf(room * 0.34, Phone.TOUCH, 120.0)
+		high = clampf(room - low, 130.0, 300.0)
+	var add := func(row: HBoxContainer, tile: Button, part: float):
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tile.size_flags_stretch_ratio = part
+		row.add_child(tile)
+	var big := HBoxContainer.new()
+	big.custom_minimum_size = Vector2(width, high)
+	big.add_theme_constant_override("separation", gap)
+	v.add_child(big)
+	add.call(big, m._mode_tile("Продолжить забег" if has_run else "Новый забег", Main.RUN_COLOR, open.bind(func():
 		if has_run:
 			saved.note_load()
 			m.run = saved
 			show_run()
 		else:
-			m.show_hero_select("run"))
-	v.add_child(go)
-	var day_text: String = {"new": "Поезд дня · %s" % CardDB.hero(TrainRun.daily_deck(TrainRun.daily_date()))["name"],
+			m.show_hero_select("run")), false, "train:run", {"hero": saved.deck_id} if has_run else {}), 1.45)
+	var date := TrainRun.daily_date()
+	var hero := TrainRun.daily_deck(date)
+	var day_text: String = {"new": "Поезд дня · %s" % CardDB.hero(hero)["name"],
 		"continue": "Продолжить поезд дня", "done": "Поезд дня сыгран"}[state]
-	var day := WoodUI.button(day_text, UI.ORANGE, 32, Vector2(520, 70))
+	var day := m._mode_tile(day_text, UI.ORANGE, open.bind(start_daily), false, "train:day",
+		{"hero": hero, "color": "#" + CardDB.hero_color(hero).to_html(false), "day": int(date.get_slice("-", 2)), "done": state == "done"})
 	day.disabled = state == "done"
-	day.pressed.connect(func():
-		m._close_overlay(root)
-		start_daily())
-	v.add_child(day)
-	var board := WoodUI.button("Таблица дня", UI.BLUE, 32, Vector2(520, 70))
-	board.pressed.connect(func():
-		m._close_overlay(root)
-		show_daily_board())
-	v.add_child(board)
-	var records := WoodUI.button("Рекорды за всё время", Color(0.16, 0.6, 0.56), 30, Vector2(520, 70))
-	records.pressed.connect(func():
-		m._close_overlay(root)
-		show_alltime_board())
-	v.add_child(records)
-	var back := WoodUI.button("Назад", UI.PURPLE, 30, Vector2(520, 64))
-	back.pressed.connect(func():
-		m._close_overlay(root)
-		m._back_to_play())
-	v.add_child(back)
+	if day.disabled:
+		day.modulate = Color(0.8, 0.8, 0.8)
+	add.call(big, day, 1.0)
+	var small := HBoxContainer.new()
+	small.add_theme_constant_override("separation", gap)
+	v.add_child(small)
+	var tiles := [m._mode_tile("Таблица дня", UI.BLUE, open.bind(show_daily_board), true, "train:table"),
+		m._mode_tile("Рекорды за всё время", Color(0.16, 0.6, 0.56), open.bind(show_alltime_board), true, "train:records")]
+	for tile: Button in tiles:
+		tile.custom_minimum_size.y = low
+		add.call(small, tile, 1.0)
+	if not phone:
+		v.add_child(back)
+	m._pop_in(v)
 
 
 ## "new": not played today, "continue": a train of today is going on, "done": played (or its

@@ -745,13 +745,13 @@ func _back_to_play() -> void:
 
 
 ## A game of the «Играть» menu: its living scene over the whole tile (mode_art.gd) and its name on
-## a paper tag. `small`: a low one. Its width comes from its row.
-func _mode_tile(text: String, color: Color, on_press: Callable, small := false) -> Button:
+## a paper tag. `small`: a low one. Its width comes from its row. `scene`, `what`: see ModeArt.dress.
+func _mode_tile(text: String, color: Color, on_press: Callable, small := false, scene := "", what := {}) -> Button:
 	var b := Button.new()
 	b.custom_minimum_size.y = 0.0 if not small else (Phone.TOUCH if phone_layout else 128.0 * WoodUI.font_scale)
 	b.focus_mode = Control.FOCUS_NONE
 	var seed := text.hash() % 61
-	for st in ["normal", "hover", "pressed"]:
+	for st in ["normal", "hover", "pressed", "disabled"]:
 		var sb := WoodUI.card(WoodUI.PAPER.lightened(0.35) if st == "hover" else WoodUI.PAPER, 0.0, seed)
 		sb.radius = 16.0
 		if st == "pressed":
@@ -774,7 +774,7 @@ func _mode_tile(text: String, color: Color, on_press: Callable, small := false) 
 	if not small and not phone_layout:
 		line = ModeArt.wave(WoodUI.tone(color))
 		line.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	ModeArt.dress(b, text, name_l, small, line)
+	ModeArt.dress(b, text, name_l, small, line, scene, what)
 	b.set_meta("game", text)
 	Winter.cap(b, seed)
 	return b

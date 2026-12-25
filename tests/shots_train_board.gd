@@ -20,7 +20,7 @@ func _run() -> void:
 		await _wait(0.6)
 		await _check("train_menu")
 		for b: Button in main.overlay.find_children("*", "Button", true, false):
-			if b.text == "Рекорды за всё время":
+			if b.get_meta("game", "") == "Рекорды за всё время":
 				b.pressed.emit()
 		await _wait(0.5)
 		var screen: Control = null

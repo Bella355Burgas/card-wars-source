@@ -290,17 +290,24 @@ func show_quick() -> void:
 		return
 	var v := _window("Быстрая игра")
 	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 20)
+	row.custom_minimum_size.x = m.room_w(1130.0 if Phone.active else 1360.0 * WoodUI.font_scale)
+	row.add_theme_constant_override("separation", 10 if Phone.active else 18)
 	v.add_child(row)
-	for f: Array in [["1 на 1", 2, UI.GREEN], ["2 на 2", 4, UI.BLUE], ["На троих", 3, UI.ORANGE]]:
-		var b := WoodUI.button(f[0], f[2], 30, Vector2(240, 80))
-		b.pressed.connect(_find_quick.bind(f[1]))
+	# A phone: the height the header and the note leave.
+	var high := 430.0 * WoodUI.font_scale
+	if Phone.active:
+		high = clampf(FitCenter.safe_rect(m).size.y - 150.0 - 40.0 * WoodUI.font_scale, 150.0, 330.0)
+	for f: Array in [["1 на 1", 2, UI.GREEN, 1.18], ["2 на 2", 4, UI.BLUE, 1.0], ["На троих", 3, UI.ORANGE, 1.0]]:
+		var b: Button = m._mode_tile(f[0], f[2], _find_quick.bind(f[1]), false, "quick:%d" % f[1])
+		b.custom_minimum_size.y = high
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.size_flags_stretch_ratio = f[3]
 		row.add_child(b)
 	var note := WoodUI.label("Без рейтинга. Любые колоды, можно без героя", 22, UI.CREAM, 5, UI.UI_FONT)
 	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(note)
 	_back_button(v)
+	m._pop_in(v)
 
 
 func _find_quick(n: int) -> void:

@@ -11,6 +11,18 @@ extends RefCounted
 const CardBacks = preload("res://scripts/ui/card_backs.gd")
 const HEROES := "res://assets/modes/heroes.png"
 const MUGS := "res://assets/modes/mugs.jpg"
+const HEROES2 := "res://assets/modes/heroes2.png"      # the other heroes a train can have
+const ATLAS2 := {
+	"fionna": Rect2(4, 4, 229, 440),
+	"lemongrab": Rect2(241, 4, 345, 440),
+	"fern": Rect2(594, 4, 428, 440),
+	"magic_man": Rect2(1030, 4, 355, 440),
+	"jake_2x2": Rect2(1393, 4, 277, 440),
+	"charlie": Rect2(1678, 4, 319, 440),
+	"monica": Rect2(4, 452, 460, 440),
+	"grand_prix": Rect2(472, 452, 303, 440),
+	"rainicorn": Rect2(783, 452, 477, 440),
+}
 ## Where a hero is on the sheet.
 const ATLAS := {
 	"finn": Rect2(4, 4, 264, 485),
@@ -36,8 +48,28 @@ const INK := "#3b2921"
 const NS := " stroke='none'"
 const KEPT := 24                     # sheets kept for the next time the menu opens
 
-static func make(mode: String) -> Scene:
+static func make(mode: String, data := {}) -> Scene:
+	var s := _make(mode)
+	s.data = data
+	return s
+
+
+## The pictures a scene needs before it is made.
+static func pictures(mode: String) -> Array:
+	if mode.begins_with("train:"):
+		return [HEROES, HEROES2]
+	return [HEROES] if mode.begins_with("quick:") else [HEROES, MUGS]
+
+
+static func _make(mode: String) -> Scene:
 	match mode:
+		"quick:2": return Concert.new()
+		"quick:4": return Volley.new()
+		"quick:3": return Crown.new()
+		"train:run": return Ride.new()
+		"train:day": return Day.new()
+		"train:table": return Podium.new()
+		"train:records": return Forever.new()
 		"Рейтинг": return Rank.new()
 		"Быстрая игра": return Quick.new()
 		"Бесконечный поезд": return Train.new()
@@ -73,6 +105,7 @@ class Bit extends Node2D:
 class Scene:
 	static var _made := {}               # a scene at its size -> [its sheet, svg -> the part of it]
 	var _bits := []
+	var data := {}                       # what the window tells the scene (the hero, the day)
 
 	static func R(x: float, y: float, w: float, h: float, r: float, fill: String, more := "") -> String:
 		return "<rect x='%.2f' y='%.2f' width='%.2f' height='%.2f' rx='%.2f' fill='%s'%s/>" % [x, y, w, h, r, fill, more]
@@ -132,7 +165,7 @@ class Scene:
 		if lite:
 			main.position.y = 5.0            # the snow lies on the top edge
 		build()
-		_paint("%s %.3f %s" % [get_script().get_instance_id(), k, [size, free]])
+		_paint("%s %.3f %s" % [get_script().get_instance_id(), k, [size, free, data]])
 
 	func bit(x: float, y: float, w: float, h: float, body: String, at := Vector2.ZERO, where: Node = null) -> Bit:
 		var o := Bit.new()
@@ -232,15 +265,16 @@ class Scene:
 		return smoothstep(a, z, u)
 
 	## A hero of the sheet, `h` units high, over a soft shadow. 0,0 of the node: between the feet.
-	func hero(id: String, h: float, at: Vector2, where: Node = null) -> Node2D:
+	## `right`: turned round to look to the right (the ones drawn looking to the left).
+	func hero(id: String, h: float, at: Vector2, where: Node = null, right := false) -> Node2D:
 		var n := Node2D.new()
 		n.position = at
 		(where if where != null else main).add_child(n)
-		var from: Rect2 = ATLAS[id]
+		var from: Rect2 = ATLAS[id] if ATLAS.has(id) else ATLAS2[id]
 		var w := h * from.size.x / from.size.y
 		for i in 2:
 			var o := Bit.new()
-			o.tex = load(HEROES)
+			o.tex = load(HEROES if ATLAS.has(id) else HEROES2)
 			o.from = from
 			o.rect = Rect2(-w / 2, -h, w, h)
 			o.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -248,6 +282,8 @@ class Scene:
 			if i == 0:
 				o.position = Vector2(0.022, 0.018) * minf(h, tall)
 				o.modulate = Color(0.1, 0.04, 0.1, 0.34)
+			if right:
+				o.scale.x = -1.0
 			n.add_child(o)
 		return n
 
@@ -266,13 +302,15 @@ class Scene:
 		return n
 
 	## Rays of light round a point: they turn.
-	func sunburst(n: int, rad: float, light: float, at: Vector2, where: Node = null) -> Bit:
+	## `soft`: they fade out before their end.
+	func sunburst(n: int, rad: float, light: float, at: Vector2, where: Node = null, soft := false) -> Bit:
 		var s := ""
 		for i in n:
 			var p := Vector2.from_angle(i * TAU / n) * rad
 			var z := Vector2.from_angle((i + 0.5) * TAU / n) * rad
 			s += "M0,0 L%.1f,%.1f L%.1f,%.1f Z " % [p.x, p.y, z.x, z.y]
-		return bit(-rad, -rad, rad * 2, rad * 2, P(s, "#ffffff", " fill-opacity='%.2f'" % light + NS), at, where)
+		return bit(-rad, -rad, rad * 2, rad * 2, P(s, "#ffffff", " fill-opacity='%.2f'" % light + NS) if not soft else
+			"<defs><radialGradient id='r' gradientUnits='userSpaceOnUse' cx='0' cy='0' r='%.1f'><stop offset='.35' stop-color='#ffffff' stop-opacity='%.2f'/><stop offset='1' stop-color='#ffffff' stop-opacity='0'/></radialGradient></defs>" % [rad * 0.97, light] + P(s, "url(#r)", NS), at, where)
 
 	## A soft round light.
 	func glow(rad: float, col: String, at: Vector2, where: Node) -> Bit:
@@ -466,13 +504,14 @@ class Quick extends Scene:
 ## north).
 class Train extends Scene:
 	const WIDE := 520.0
-	const RAIL := 46.0
-	const TALL := 98.0
 	const NIGHT := [Color("#0b1033"), Color("#3a3f7c")]
 	const DAWN := [Color("#6f86d6"), Color("#ffc0a0")]
 	const DUSK := [Color("#5d439c"), Color("#ff9a6a")]
 	const DAY := [Color("#3b9be6"), Color("#cdeeff")]
 	static var fake_hour := -1.0          # for the tests
+	var rail := 46.0
+	var soft_beams := false
+	var high_car := 98.0
 	var hills := []
 	var ties := []
 	var cars := []
@@ -497,7 +536,7 @@ class Train extends Scene:
 		air = Node2D.new()
 		air.material = mat
 		air.draw.connect(func():
-			var y := RAIL + 4.0
+			var y := rail + 4.0
 			air.draw_polygon([Vector2(l - 3, t - 3), Vector2(r + 3, t - 3), Vector2(r + 3, y), Vector2(l - 3, y)], [colors[0], colors[0], colors[1], colors[1]]))
 		root.add_child(air)
 		var dots := ""
@@ -505,7 +544,7 @@ class Train extends Scene:
 			dots += C(lerpf(l, r, fposmod(i * 0.618, 1.0)), -96.0 + 110.0 * fposmod(i * 0.377, 1.0), 0.8 + 0.5 * (i % 3), "#ffffff", " fill-opacity='.85'" + NS)
 		sky_stars = bit(l, -98, r - l, 114, dots, Vector2.ZERO, root)
 		stars = motes(7, star(3.4, 0.35, 4, "#fff3cf", NS), 4, Rect2(l, -98, r - l, 60), sky_stars)
-		beams = sunburst(14, 210.0, 0.15, Vector2.ZERO, root)
+		beams = sunburst(14, 210.0, 0.15 if not soft_beams else 0.24, Vector2.ZERO, root, soft_beams)
 		sun = Node2D.new()
 		root.add_child(sun)
 		glow(62, "#fff0b0", Vector2.ZERO, sun)
@@ -536,27 +575,29 @@ class Train extends Scene:
 					var y: float = y_at.call(x)
 					s += R(x - 2.5, y - 13, 5, 16, 1, "#6b4a3a") + (P("M%.1f,%.1f l11,20 h-22 Z M%.1f,%.1f l14,20 h-28 Z" % [x, y - 40, x, y - 28], "#3f7a5a") if i % 2 == 0 else C(x, y - 21, 11, "#4f8a5e") + C(x - 3, y - 25, 5, "#6fae74", NS))
 			for n in 2:
-				hills.append([bit(0, -30, WIDE, 150, s, Vector2.ZERO, land), n, layer])
-		bit(l, RAIL + 9, r - l, b - RAIL - 9, R(l - 5, RAIL + 9, r - l + 10, b, 0, "#8f5f4c") + R(l - 5, RAIL + 9, r - l + 10, 7, 0, "#b98060", NS), Vector2.ZERO, land)
+				hills.append([bit(0, -30, WIDE, 150, s, Vector2(0, rail - 46.0), land), n, layer])
+		bit(l, rail + 9, r - l, b - rail - 9, R(l - 5, rail + 9, r - l + 10, b, 0, "#8f5f4c") + R(l - 5, rail + 9, r - l + 10, 7, 0, "#b98060", NS), Vector2.ZERO, land)
 		for i in int((r - l) / 26.0) + 2:
 			ties.append(bit(0, 0, 13, 6, R(0, 0, 13, 6, 2, "#5a3d30"), Vector2.ZERO, land))
-		bit(l, RAIL, r - l, 5, R(l - 5, RAIL, r - l + 10, 5, 0, "#a5a0ad"), Vector2.ZERO, land)
+		bit(l, rail, r - l, 5, R(l - 5, rail, r - l + 10, 5, 0, "#a5a0ad"), Vector2.ZERO, land)
 
 	func build() -> void:
 		for i in 6:
 			smoke.append(bit(-15, -15, 30, 30, C(0, 0, 14, "#fff0ea", " fill-opacity='.5'" + NS) + C(-1, -1, 10, "#ffffff", " fill-opacity='.55'" + NS)))
-		var w := TALL * 320.0 / 255.0
-		var part := TALL / 114.0
+		var w := high_car * 320.0 / 255.0
+		var part := high_car / 114.0
 		for n: int in [-2, 2, -1, 1, 0]:
 			if absf(n) * (w + 6.0) - w * 0.5 > r + 10.0:
 				continue
 			var car := Node2D.new()
 			main.add_child(car)
+			_aboard(car, n)
 			if n < 2:
 				bit(0, -3, 20, 6, R(0, -3, 20, 6, 2, "#5d5a63"), Vector2(w * 0.5 - 10, -16), car)
 			var o := Bit.new()
-			o.tex = load(WAGON) if ResourceLoader.exists(WAGON) else null
-			o.rect = Rect2(-w / 2, -TALL - 1, w, TALL)
+			var pic := _wagon(n)
+			o.tex = load(pic) if ResourceLoader.exists(pic) else null
+			o.rect = Rect2(-w / 2, -high_car - 1, w, high_car)
 			o.material = mat
 			o.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 			car.add_child(o)
@@ -564,6 +605,13 @@ class Train extends Scene:
 				var s := C(0, 0, 7.6, "#6d6a74") + C(0, 0, 2.6, "#d8d3c4") + P("M0,-6 V-3.4 M0,6 V3.4 M-6,0 H-3.4 M6,0 H3.4", "none", " stroke='#d8d3c4' stroke-width='1.8'")
 				wheels.append(bit(-7.6, -7.6, 15.2, 15.2, s, Vector2(x * part, -7.6), car))
 			cars.append([car, o, n * (w + 6.0), n])
+
+	func _wagon(_n: int) -> String:
+		return WAGON
+
+	## Who rides on a wagon, behind its picture.
+	func _aboard(_car: Node2D, _n: int) -> void:
+		pass
 
 	## The sun or the moon at its hour, the colours of the sky and of the land.
 	func _look_at_the_clock() -> void:
@@ -609,12 +657,12 @@ class Train extends Scene:
 		for m: Array in hills:
 			var o: Bit = m[0]
 			var x := fposmod(-u * float(m[2]) * WIDE - (WIDE * 0.5 * u if m[2] == 0 else 0.0) * 2.0, WIDE) - WIDE
-			o.position = Vector2(l + x + WIDE * int(m[1]), 0)
+			o.position = Vector2(l + x + WIDE * int(m[1]), rail - 46.0)
 		for i in ties.size():
-			(ties[i] as Bit).position = Vector2(l - 26.0 + 26.0 * i + 26.0 * fposmod(-u * 60.0, 1.0), RAIL + 6)
+			(ties[i] as Bit).position = Vector2(l - 26.0 + 26.0 * i + 26.0 * fposmod(-u * 60.0, 1.0), rail + 6)
 		for c: Array in cars:
 			var car: Node2D = c[0]
-			car.position = Vector2(c[2], RAIL)
+			car.position = Vector2(c[2], rail)
 			var o: Bit = c[1]
 			o.position.y = -1.3 * absf(sway(u, 6.0, 0.13 * int(c[3])))
 			o.rotation = 0.007 * sway(u, 6.0, 0.2 * int(c[3]))
@@ -1014,3 +1062,575 @@ class Sand extends Scene:
 		cake.scale = Vector2(1.0 + 0.012 * sway(u, 2.0), 1.0 - 0.018 * sway(u, 2.0))
 		for i in 2:
 			sea[i].position.x = 8.0 * sway(u, 1.0, 0.5 * i)
+
+
+# ================================================================ the window «Быстрая игра»
+
+## 1 на 1: Marceline's song against the green fire of the Lich.
+class Concert extends Scene:
+	const LEAN := 20.0
+	var singer: Node2D
+	var lich: Node2D
+	var moon: Bit
+	var bats := []
+	var waves := []
+	var notes := []
+	var fires := []
+	var wisps := []
+	var clash: Node2D
+	var burst: Bit
+	var ring: Bit
+	var portal: Bit
+	var eyes := []
+
+	func _init() -> void:
+		period = 8.0
+
+	func back() -> void:
+		var s := "<defs><linearGradient id='n' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#08180f'/><stop offset='.6' stop-color='#17512b'/><stop offset='1' stop-color='#4fae3c'/></linearGradient></defs>"
+		# Her side: hills and dead trees before a big moon.
+		s += E(l * 0.75, 112, 120, 46, "#3a1747", NS) + E(l * 0.1, 116, 90, 34, "#4b1d55", NS)
+		s += P("M%.1f,-110 H%.1f V110 H%.1f Z" % [LEAN * 1.1, r + 5, -LEAN * 1.1], "url(#n)", NS)
+		# His side: broken stones.
+		var d := "M%.1f,110 " % (-LEAN)
+		for i in 8:
+			d += "L%.1f,%.1f " % [lerpf(4, r + 5, i / 7.0), [86, 58, 78, 40, 66, 30, 62, 44][i]]
+		s += P(d + "V110 Z", "#0a1a12", " fill-opacity='.75'" + NS)
+		sky("#2a1458", "#c2447c", s)
+		moon = bit(-46, -46, 92, 92, C(0, 0, 44, "#ffe9c9", NS) + C(-14, -10, 9, "#f0cfae", NS) + C(12, 12, 12, "#f0cfae", NS) + C(17, -17, 5, "#f0cfae", NS), Vector2(l * 0.62, -44), root)
+		portal = sunburst(12, 165.0, 0.3, Vector2(r * 0.56, -20), root, true)
+		portal.modulate = Color(0.6, 1.0, 0.45)
+		for i in 3:
+			bats.append(bit(-12, -7, 24, 14, P("M0,3 C-3,-2 -6,-6 -12,-5 C-9,-2 -9,1 -8,4 C-5,1 -3,3 0,6 C3,3 5,1 8,4 C9,1 9,-2 12,-5 C6,-6 3,-2 0,3 Z", "#1d0d2c", NS), Vector2.ZERO, root))
+		for i in 7:
+			fires.append(bit(-15, -46, 30, 50, P("M-13,4 C-17,-14 -6,-16 -6,-32 C2,-24 2,-18 5,-26 C15,-14 15,-4 12,4 Z", "#53c93f", NS) + P("M-7,4 C-9,-7 -2,-9 -1,-19 C6,-10 8,-4 7,4 Z", "#d6ff8a", NS), Vector2(lerpf(26, r - 4, i / 6.0), 102), root))
+
+	func build() -> void:
+		var fit := minf(1.0, r / 128.0)
+		glow(86, "#9dff5a", Vector2(r * 0.56, -20), main).modulate.a = 0.5
+		lich = hero("lich", 158.0 * fit, Vector2(r * 0.55, 104))
+		for x in [-0.075, 0.095]:
+			eyes.append(glow(11, "#c9ff5a", Vector2(166.0 * x, -158.0 * 0.62) * fit, lich))
+		# Her guitar looks at him.
+		singer = hero("marceline", 156.0 * fit, Vector2(l * 0.55, 78), null, true)
+		clash = Node2D.new()
+		for i in 4:
+			# Her voice: arcs that grow on their way.
+			waves.append(bit(-30, -46, 60, 92, P("M-10,-40 Q22,0 -10,40", "none", " stroke='#ff7ac0' stroke-width='9' stroke-opacity='.45'") + P("M-10,-40 Q22,0 -10,40", "none", " stroke='#fff0fa' stroke-width='3.4'")))
+		for i in 5:
+			wisps.append(bit(-20, -12, 40, 24, P("M-15,0 C-11,-12 5,-11 19,-5 C11,-2 11,1 19,5 C5,11 -11,12 -15,0 Z", "#7be04f", NS) + C(-7, 0, 5, "#e9ffb8", NS)))
+		var g := P("M-3,12 V-12 L10,-16 V7", "none", " stroke-width='3.4'") + E(-7, 12, 6, 4.4, "%s") + E(6, 8, 6, 4.4, "%s")
+		for i in 4:
+			var col: String = ["#ffd34f", "#ff7ac0", "#8fd8ff", "#ffffff"][i]
+			notes.append(bit(-15, -18, 30, 36, g % [col, col]))
+		ring = glow(62, "#fff2b8", Vector2.ZERO, clash)
+		burst = bit(-34, -34, 68, 68, star(33, 0.5, 11, "#ffe26b") + star(22, 0.55, 11, "#fffbe6", NS), Vector2.ZERO, clash)
+		main.add_child(clash)
+
+	func tick(u: float, _e: float) -> void:
+		var push := 9.0 * sway(u) + 2.0 * sway(u, 4.0)
+		# She floats: she is a vampire.
+		singer.position = Vector2(l * 0.51 + 0.3 * push, 76.0 + 6.0 * sway(u, 2.0))
+		singer.rotation = 0.045 * sway(u, 4.0)
+		lich.position = Vector2(r * 0.55 + 0.3 * push, 106.0 + 2.5 * sway(u, 1.0, 0.3))
+		lich.scale = Vector2.ONE * (1.0 + 0.02 * sway(u, 1.0, 0.6))
+		clash.position = Vector2(push - 1.0, -10)
+		burst.rotation = u * TAU / 11.0 * 3.0
+		burst.scale = Vector2.ONE * (0.8 + 0.1 * sway(u, 8.0))
+		ring.modulate.a = 0.75 + 0.2 * sway(u, 8.0, 0.1)
+		portal.rotation = -u * TAU / 12.0
+		var from := l * 0.3
+		for i in waves.size():
+			var q := fposmod(u * 4.0 + float(i) / waves.size(), 1.0)
+			var o: Bit = waves[i]
+			o.position = Vector2(lerpf(from, clash.position.x - 10.0, q), lerpf(-26.0, -10.0, q))
+			o.scale = Vector2.ONE * lerpf(0.35, 0.95, q)
+			o.modulate.a = smoothstep(0.0, 0.2, q) * (1.0 - smoothstep(0.85, 1.0, q))
+		for i in wisps.size():
+			var q := fposmod(u * 4.0 + float(i) / wisps.size(), 1.0)
+			var o: Bit = wisps[i]
+			o.position = Vector2(lerpf(r * 0.44, clash.position.x + 16.0, q), -14.0 + 20.0 * sin((q + i * 0.4) * TAU) * (1.0 - q))
+			o.scale = Vector2.ONE * lerpf(1.0, 0.75, q)
+			o.modulate.a = smoothstep(0.0, 0.2, q) * (1.0 - smoothstep(0.88, 1.0, q))
+		for i in notes.size():
+			var q := fposmod(u * 2.0 + float(i) / notes.size(), 1.0)
+			var o: Bit = notes[i]
+			o.position = Vector2(lerpf(l * 0.42, 16.0, q) + 6.0 * sin((q + i * 0.3) * TAU), lerpf(-34.0, -90.0 + 22.0 * (i % 2), q))
+			o.rotation = 0.3 * sin((q * 2.0 + i * 0.3) * TAU)
+			o.scale = Vector2.ONE * (0.55 + 0.25 * q)
+			o.modulate.a = sin(q * PI)
+		for i in fires.size():
+			fires[i].scale = Vector2(1.0 + 0.1 * sway(u, 3.0, i * 0.3), 1.0 + 0.25 * sway(u, 4.0 + i % 2, i * 0.37))
+			fires[i].skew = 0.12 * sway(u, 3.0, i * 0.21)
+		for i in bats.size():
+			var q := fposmod(u + i * 0.31, 1.0)
+			bats[i].position = Vector2(lerpf(l - 14.0, 0.0, q), -66.0 + 15.0 * i + 7.0 * sin((q * 2.0 + i * 0.3) * TAU))
+			bats[i].scale = Vector2(0.9, 0.45 + 0.55 * absf(sway(u, 14.0, i * 0.2)))
+			bats[i].modulate.a = 1.0 - smoothstep(0.8, 1.0, q)
+		for o: Bit in eyes:
+			o.modulate.a = 0.55 + 0.4 * sway(u, 3.0)
+
+
+## 2 на 2: Finn and Jake against the Ice King and Gunter: a card flies from team to team.
+class Volley extends Scene:
+	var left := []
+	var right := []
+	var card: Node2D
+	var ghosts := []
+	var pops := []
+	var beams: Bit
+	var snow := []
+	var clouds := []
+
+	func _init() -> void:
+		period = 6.4
+
+	func back() -> void:
+		var s := "<defs><linearGradient id='i' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#2a4fae'/><stop offset='1' stop-color='#a5dcff'/></linearGradient></defs>"
+		s += P("M22,-110 H%.1f V110 H-22 Z" % (r + 5), "url(#i)", NS)
+		for i in 5:
+			var x := lerpf(18, r + 4, i / 4.0)
+			var y: float = [-6, -46, -20, -62, -16][i]
+			s += P("M%.1f,110 L%.1f,%.1f L%.1f,110 Z" % [x - 34, x, y, x + 36], ["#7fbdf0", "#5f9fe0"][i % 2], NS)
+			s += P("M%.1f,%.1f L%.1f,%.1f l-6,-5 l-5,6 l-5,-5 l-5,4 Z" % [x, y, x + 9.5, y + 28], "#f4fbff", NS)
+		s += P("M%.1f,68 Q%.1f,48 6,66 L-10,110 H%.1f Z" % [r + 5, r * 0.5, r + 5], "#eef8ff", NS)
+		# The land of grass with a tree house far away.
+		s += E(l * 0.8, 96, 100, 52, "#5fb04a", NS) + E(l * 0.2, 104, 92, 46, "#79c653", NS)
+		s += R(l * 0.62 - 4, 8, 8, 42, 2, "#8a5f3a", NS) + C(l * 0.62, -4, 19, "#3f8f45", NS) + C(l * 0.62 - 13, 6, 12, "#3f8f45", NS) + C(l * 0.62 + 13, 5, 13, "#4ba250", NS) + R(l * 0.62 - 6, -6, 12, 10, 2, "#f0c070", NS)
+		s += P("M%.1f,82 Q%.1f,68 -4,82 L-16,110 H%.1f Z" % [l - 5, l * 0.5, l - 5], "#8fd45f", NS)
+		sky("#ffb84a", "#fff0b8", s)
+		beams = sunburst(14, 125.0, 0.55, Vector2(l * 0.62, -62), root, true)
+		for i in 2:
+			clouds.append(bit(-34, -14, 68, 24, E(0, 2, 32, 8, "#ffffff", NS) + E(-8, -4, 14, 9, "#ffffff", NS) + E(11, -2, 11, 8, "#ffffff", NS), Vector2.ZERO, root))
+		bit(-32, -106, 64, 212, P("M22,-110 L-22,110", "none", " stroke='#fff6cf' stroke-width='6'"), Vector2.ZERO, root)
+
+	func build() -> void:
+		snow = motes(12, star(3.6, 0.35, 6, "#ffffff", NS), 4, Rect2(20, -98, r - 20, 170))
+		var fit := minf(1.0, r / 118.0)
+		left = [hero("finn", 146.0 * fit, Vector2(l * 0.71, 86)), hero("jake", 116.0 * fit, Vector2(l * 0.34, 84))]
+		right = [hero("ice_king", 138.0 * fit, Vector2(r * 0.66, 90)), hero("gunter", 88.0 * fit, Vector2(r * 0.29, 82))]
+		for i in 2:
+			pops.append(bit(-30, -30, 60, 60, star(29, 0.55, 10, ["#ffe26b", "#bfeaff"][i]) + star(18, 0.6, 10, "#ffffff", NS), Vector2([l * 0.3, r * 0.31][i], [-46.0, -34.0][i])))
+		for i in 4:
+			var g := bit(-9, -12, 18, 24, R(-8, -11, 16, 22, 2, "#fff6cf", NS))
+			g.modulate.a = 0.0
+			ghosts.append(g)
+		card = back_card(25.0, main)
+
+	func _way(u: float) -> Vector2:
+		var there := u < 0.5
+		var q := clampf((fposmod(u, 0.5) - 0.06) / 0.4, 0.0, 1.0)
+		var x := q if there else 1.0 - q
+		return Vector2(lerpf(l * 0.3, r * 0.31, x), lerpf(-46.0, -34.0, x) - 34.0 * sin(q * PI))
+
+	func tick(u: float, _e: float) -> void:
+		float_up(snow, 1.0 - u)
+		beams.rotation = u * TAU / 14.0
+		card.position = _way(u)
+		card.rotation = (u * 4.0) * TAU
+		for i in ghosts.size():
+			var v := fposmod(u - 0.014 * (i + 1), 1.0)
+			var g: Bit = ghosts[i]
+			g.position = _way(v)
+			g.rotation = v * 4.0 * TAU
+			g.modulate.a = 0.42 * (1.0 - i / 4.0) * minf(1.0, card.position.distance_to(g.position) / 6.0)
+		# A team jumps when the card is with it.
+		var home := maxf(hump(u, 0.9, 1.12), hump(u + 1.0, 0.9, 1.12))
+		var away := hump(u, 0.4, 0.62)
+		for i in 2:
+			left[i].position = Vector2(l * [0.71, 0.34][i], [86.0, 84.0][i] - 9.0 * home * [0.7, 1.0][i] - 2.0 * absf(sway(u, 3.0, 0.2 * i)))
+			left[i].rotation = 0.04 * sway(u, 2.0, 0.3 * i) + 0.05 * home
+			right[i].position = Vector2(r * [0.66, 0.29][i], [90.0, 82.0][i] - 9.0 * away * [0.7, 1.0][i] - 2.0 * absf(sway(u, 3.0, 0.1 + 0.2 * i)))
+			right[i].rotation = 0.04 * sway(u, 2.0, 0.5 + 0.3 * i) - 0.05 * away
+			var p: float = [home, away][i]
+			pops[i].scale = Vector2.ONE * (0.3 + 0.9 * p)
+			pops[i].modulate.a = 0.9 * p
+			pops[i].rotation = p
+			clouds[i].position = Vector2(lerpf(l - 40.0, r + 40.0, fposmod(u + i * 0.5, 1.0)), -80.0 + 22.0 * i)
+
+
+## На троих: everyone for themselves. The crown jumps from head to head.
+class Crown extends Scene:
+	const WHO := ["lsp", "bmo", "cake"]
+	const HIGH := [100.0, 112.0, 86.0]
+	var fit := 1.0
+	var pals := []
+	var lamps := []
+	var feet := []
+	var crown: Bit
+	var shine: Bit
+	var rays: Bit
+	var dots := []
+
+	func _init() -> void:
+		period = 7.5
+
+	func back() -> void:
+		var c := Vector2(0, 6)
+		var s := P("M0,6 L%.1f,-110 H%.1f Z" % [-r * 0.62, r * 0.62], "#2fa79a", NS)
+		s += P("M0,6 L%.1f,-110 H%.1f V110 H0 Z" % [r * 0.62, r + 5], "#ffa23c", NS)
+		s += P("M%.1f,-110 L%.1f,%.1f L%.1f,-110 M%.1f,%.1f V110" % [-r * 0.62, c.x, c.y, r * 0.62, c.x, c.y], "none", " stroke='#fff6e0' stroke-width='5'")
+		sky("#8a6ad8", "#5a3fae", s)
+		rays = sunburst(18, 260.0, 0.13, c, root)
+
+	func build() -> void:
+		fit = minf(1.0, r / 116.0)
+		feet = [Vector2(l * 0.55, 80), Vector2(0, 40), Vector2(r * 0.47, 88)]
+		for i in 3:
+			lamps.append(glow(74, ["#e6d2ff", "#c8fff0", "#fff0b0"][i], feet[i] + Vector2(0, -52), main))
+		dots = motes(12, star(4, 0.4, 4, "#ffffff", NS), 4, Rect2(l, -96, r - l, 180))
+		for i in 3:
+			var ground := E(0, 0, 46, 9, "#2a1636", " fill-opacity='.28'" + NS)
+			bit(-46, -9, 92, 18, ground, feet[i] + Vector2(0, -1))
+		for i in 3:
+			pals.append(hero(WHO[i], HIGH[i] * fit, feet[i]))
+		shine = glow(34, "#fff3b0", Vector2.ZERO, main)
+		var s := P("M-19,11 L-22,-9 L-10,1 L0,-15 L10,1 L22,-9 L19,11 Z", "#ffcf3f") + P("M-19,11 H19 V16 H-19 Z", "#f0a92c")
+		crown = bit(-24, -20, 48, 38, s + C(-22, -10, 2.8, "#ff6a7a") + C(0, -16, 2.8, "#6fd0ff") + C(22, -10, 2.8, "#ff6a7a") + C(0, 6, 3, "#ff6a7a"))
+
+	func _head(i: int) -> Vector2:
+		return feet[i] + Vector2([-8.0, -7.0, 24.0][i], -HIGH[i] - [6.0, 7.0, 4.0][i]) * fit
+
+	func tick(u: float, _e: float) -> void:
+		float_up(dots, u)
+		rays.rotation = u * TAU / 18.0
+		var turn := u * 3.0
+		var i := int(turn) % 3
+		var next := (i + 1) % 3
+		var q := smoothstep(0.55, 0.95, fposmod(turn, 1.0))
+		for n in 3:
+			var on := (1.0 - q) if n == i else (q if n == next else 0.0)
+			lamps[n].modulate.a = 0.2 + 0.75 * on
+			# The one who waits for the crown stretches to it, the king sits proud.
+			var reach := sin(q * PI) if n == next else 0.0
+			pals[n].scale = Vector2(1.0 - 0.03 * reach, 0.97 + 0.05 * on + 0.03 * reach)
+			pals[n].rotation = 0.03 * sway(u, 3.0, n * 0.33)
+			pals[n].position = feet[n] + Vector2(0, -1.5 * absf(sway(u, 3.0, n * 0.4)) - 5.0 * reach)
+		var a := _head(i)
+		var z := _head(next)
+		crown.position = a.lerp(z, q) + Vector2(0, -16.0 * sin(q * PI) + 1.5 * sway(u, 6.0))
+		crown.position.y = maxf(crown.position.y, t + 20.0)
+		crown.rotation = 0.05 * sway(u, 3.0) + 0.5 * sin(q * PI) * signf(z.x - a.x)
+		shine.position = crown.position
+		shine.modulate.a = 0.75 + 0.2 * sway(u, 6.0)
+
+
+# ================================================================ the window «Бесконечный поезд»
+
+## The run: the hero of the saved run rides on the roof (a new run: Finn, with his friends), the red
+## wagon of a boss is ahead. The hills, the wheels and the sky by the clock are the Train's.
+class Ride extends Train:
+	var riders := []
+	var wind := []
+	var flying := []
+	var bush := []
+	var halo: Bit
+
+	func _init() -> void:
+		super()
+		rail = 70.0
+		high_car = 100.0
+		soft_beams = true
+
+	func _wagon(n: int) -> String:
+		return "res://assets/run/wagon_boss.png" if n == 2 else WAGON
+
+	func _aboard(car: Node2D, n: int) -> void:
+		if absi(n) > 1:
+			return
+		var who := String(data.get("hero", "finn"))
+		if not (ATLAS.has(who) or ATLAS2.has(who)):
+			who = "finn"
+		var id := who
+		if n != 0:
+			var pals := ["jake", "bmo", "gunter"].filter(func(x): return x != who)
+			id = pals[0 if n < 0 else 1]
+		else:
+			halo = glow(60, "#fff3b8", Vector2(0, -high_car - 14.0), car)
+		var h := 80.0 if n == 0 else 58.0
+		var from: Rect2 = ATLAS[id] if ATLAS.has(id) else ATLAS2[id]
+		h = minf(h, 100.0 * from.size.y / from.size.x)
+		# On the upper roof; the bow of the wagon is before the feet.
+		var o := hero(id, h, Vector2(0, -high_car * 0.8), car, id in ["monica", "rainicorn"])
+		riders.append([o, n, o.position])
+
+	func build() -> void:
+		for i in 6:
+			wind.append(bit(-30, -2, 60, 4, P("M-28,0 H28", "none", " stroke='#ffffff' stroke-opacity='.55' stroke-width='2.4'")))
+		for i in 3:
+			flying.append(back_card(15.0, main))
+		super()
+		# Bushes close to the eye go by the fastest.
+		for i in 5:
+			var s := ""
+			for j in 5:
+				s += C(-32.0 + 16.0 * j, 8.0 - 9.0 * sin((j + 0.7) / 5.4 * PI), 14, "#3f7a4a", NS)
+			bush.append(bit(-48, -18, 96, 44, s + R(-46, 8, 92, 20, 8, "#3f7a4a", NS)))
+
+	func tick(u: float, e: float) -> void:
+		super(u, e)
+		halo.modulate.a = 0.55 + 0.2 * sway(u, 3.0)
+		for m: Array in riders:
+			var o: Node2D = m[0]
+			var n: int = m[1]
+			var hop := absf(sway(u, 6.0, 0.13 * n))
+			o.position = m[2] + Vector2(0, -2.6 * hop)
+			o.rotation = -0.04 + 0.035 * sway(u, 6.0, 0.2 * n + 0.1)
+			o.scale = Vector2(1.0 + 0.015 * hop, 1.0 - 0.02 * hop)
+		for i in wind.size():
+			var q := fposmod(u * 7.0 + i * 0.377, 1.0)
+			wind[i].position = Vector2(lerpf(r + 40.0, l - 40.0, q), -92.0 + 118.0 * fposmod(i * 0.618, 1.0))
+			wind[i].modulate.a = 0.7 * sin(q * PI)
+		for i in flying.size():
+			# Cards the wind takes from the wagons.
+			var q := fposmod(u * 2.0 + i / 3.0, 1.0)
+			var o: Node2D = flying[i]
+			o.position = Vector2(lerpf(r * 0.5, l - 20.0, q), -58.0 - 26.0 * sin(q * PI + i) + 10.0 * sin((q * 3.0 + i * 0.3) * TAU))
+			o.rotation = 1.2 * sin((q * 2.0 + i * 0.4) * TAU)
+			o.scale.x = cos((q * 3.0 + i * 0.2) * TAU)
+			o.modulate.a = smoothstep(0.0, 0.12, q)
+		var span := r - l + 130.0
+		for i in bush.size():
+			bush[i].position = Vector2(l - 60.0 + fposmod(i * span / 5.0 - u * 5.0 * span, span), b - 5.0)
+
+
+## The train of the day: its hero in a spotlight before the wagon, and today's page of a calendar.
+## Any hero fits. When the train is played, the page has a green tick.
+class Day extends Scene:
+	var star_: Node2D
+	var car: Node2D
+	var page: Node2D
+	var rays: Bit
+	var flags := []
+	var bits_ := []
+	var ring: Bit
+
+	func _init() -> void:
+		period = 8.0
+
+	func back() -> void:
+		var c := Color(String(data.get("color", "#ffb03a")))
+		# Bright whatever the hero's colour is.
+		var top := Color.from_hsv(c.h, clampf(c.s, 0.35, 0.72), 0.78)
+		var low := Color.from_hsv(c.h, clampf(c.s * 0.6, 0.2, 0.5), 0.98)
+		sky("#" + top.to_html(false), "#" + low.to_html(false))
+		rays = sunburst(16, 270.0, 0.24, Vector2(l * 0.4, -10), root)
+		bit(l, 70, r - l, b - 70, R(l - 5, 72, r - l + 10, 60, 0, "#a56a48") + R(l - 5, 72, r - l + 10, 8, 0, "#d49a6a", NS), Vector2.ZERO, root)
+
+	func build() -> void:
+		car = Node2D.new()
+		main.add_child(car)
+		var w := 150.0
+		var h := w * 264.0 / 320.0
+		var o := Bit.new()
+		o.tex = load(WAGON) if ResourceLoader.exists(WAGON) else null
+		o.rect = Rect2(-w / 2, -h, w, h)
+		o.material = mat
+		o.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		car.add_child(o)
+		for x in [-56.0, -32.0, 32.0, 56.0]:
+			bit(-9, -9, 18, 18, C(0, 0, 9, "#6d6a74") + C(0, 0, 3, "#d8d3c4"), Vector2(x, -8), car)
+		ring = glow(88, "#fffbe0", Vector2(l * 0.4, -14), main)
+		var who := String(data.get("hero", "finn"))
+		star_ = Node2D.new()
+		star_.position = Vector2(l * 0.4, 88)
+		main.add_child(star_)
+		if ATLAS.has(who) or ATLAS2.has(who):
+			var from: Rect2 = ATLAS[who] if ATLAS.has(who) else ATLAS2[who]
+			hero(who, minf(166.0, 176.0 * from.size.y / from.size.x), Vector2.ZERO, star_, who in ["monica", "rainicorn"])
+		else:
+			_portrait(who)
+		# The calendar.
+		page = Node2D.new()
+		page.position = Vector2(r * 0.55, -74)
+		main.add_child(page)
+		var s := R(-37, 0, 74, 84, 5, "#fffaf0") + P("M-37,22 V5 Q-37,0 -32,0 H32 Q37,0 37,5 V22 Z", "#e2483f")
+		s += R(-22, -7, 6, 14, 3, "#d8d3c4") + R(16, -7, 6, 14, 3, "#d8d3c4") + P("M37,70 L23,84 H32 Q37,84 37,79 Z", "#e2d6bd")
+		bit(-37, -8, 74, 94, s, Vector2.ZERO, page)
+		var num := Node2D.new()
+		num.material = mat
+		var text := str(int(data.get("day", 1)))
+		var font: Font = load("res://assets/fonts/display_font.tres")
+		num.draw.connect(func():
+			# Drawn big and made small: the letters stay sharp on any screen.
+			num.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE * 0.25)
+			var wide := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 188).x
+			num.draw_string(font, Vector2(-wide * 0.5, 272), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 188, Color(INK)))
+		num.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		page.add_child(num)
+		if data.get("done", false):
+			bit(-34, -30, 72, 62, P("M-24,2 L-7,20 L28,-20", "none", " stroke='#24592c' stroke-width='17'") + P("M-24,2 L-7,20 L28,-20", "none", " stroke='#63cf5a' stroke-width='10'"), Vector2(2, 54), page)
+		# Flags over all.
+		for i in 11:
+			var q := (i + 0.5) / 11.0
+			var f := bit(-9, 0, 18, 20, P("M-8,0 H8 L0,18 Z", ["#ff6a5a", "#ffd34f", "#5fc4ff", "#8fe07a"][i % 4]), Vector2(lerpf(l, r, q), t + 5.0 + 11.0 * sin(q * PI * 3.0) * sin(q * PI * 3.0)))
+			flags.append(f)
+		for i in 12:
+			bits_.append(bit(-4, -3, 8, 6, R(-3.5, -2.5, 7, 5, 1, ["#ff6a5a", "#ffd34f", "#5fc4ff", "#8fe07a", "#ffffff"][i % 5], NS)))
+
+	## A hero without a cut out picture: the picture of the card, in a frame.
+	func _portrait(id: String) -> void:
+		var path: String = load("res://scripts/core/card_db.gd").hero_image(id)
+		var o := Bit.new()
+		o.tex = load(path) if ResourceLoader.exists(path) else null
+		if o.tex != null:
+			var z := o.tex.get_size()
+			o.from = Rect2(z * Vector2(0.032, 0.137), z * Vector2(0.936, 0.608))
+		o.rect = Rect2(-74, -146, 148, 132)
+		o.material = mat
+		o.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		bit(-80, -152, 160, 144, R(-80, -152, 160, 144, 6, "#f7eeda"), Vector2.ZERO, star_)
+		star_.add_child(o)
+
+	func tick(u: float, _e: float) -> void:
+		var calm := 0.4 if data.get("done", false) else 1.0
+		rays.rotation = u * TAU / 16.0
+		ring.modulate.a = 0.5 + 0.2 * sway(u, 2.0)
+		car.position = Vector2(r * 0.12, 74.0 - 1.4 * absf(sway(u, 6.0)))
+		star_.position.y = 88.0 - 5.0 * calm * absf(sway(u, 3.0))
+		star_.rotation = 0.035 * calm * sway(u, 1.0)
+		star_.scale = Vector2(1.0 + 0.012 * sway(u, 6.0), 1.0 - 0.012 * sway(u, 6.0))
+		page.rotation = 0.07 * sway(u, 2.0) + 0.05
+		for i in flags.size():
+			flags[i].rotation = 0.16 * sway(u, 3.0, i * 0.13)
+		for i in bits_.size():
+			var q := fposmod(u + i * 0.29, 1.0)
+			var o: Bit = bits_[i]
+			o.position = Vector2(lerpf(l, r, fposmod(i * 0.618, 1.0)) + 8.0 * sin((q * 2.0 + i * 0.2) * TAU), lerpf(t - 6.0, 90.0, q))
+			o.rotation = q * TAU * 2.0
+			o.scale.y = cos((q * 4.0 + i * 0.1) * TAU)
+
+
+## The table of the day: three heroes on the steps, a list with bars beside them.
+class Podium extends Scene:
+	var pals := []
+	var bars := []
+	var rays: Bit
+	var paper_: Node2D
+	var conf := []
+	var home := []
+
+	func _init() -> void:
+		period = 8.0
+
+	func back() -> void:
+		sky("#4fa8f0", "#bfe6ff")
+		rays = sunburst(18, minf(half * 1.5, 190.0), 0.45, Vector2(-half * 0.5, -4), root, true)
+
+	func build() -> void:
+		var x := -half * 0.5
+		for i in 12:
+			conf.append(bit(-3, -2.5, 6, 5, R(-2.6, -2, 5.2, 4, 1, ["#ff6a5a", "#ffd34f", "#ffffff", "#8fe07a"][i % 4], NS)))
+		var step := minf(52.0, half * 0.27)
+		home = [Vector2(x, 15), Vector2(x - step, 23), Vector2(x + step, 28)]
+		for i in [1, 2, 0]:
+			var p: Vector2 = home[i]
+			var col: String = ["#ffcf3f", "#d5dbe6", "#e0975a"][i]
+			bit(-step * 0.5, 0, step, 60, R(-step * 0.5, 0, step, 70, 2, col) + R(-step * 0.5 + 2, 2, step - 4, 4, 1, "#ffffff", " fill-opacity='.55'" + NS), p)
+		for i in 3:
+			pals.append(hero(["fionna", "lemongrab", "magic_man"][i], [55.0, 50.0, 50.0][i], home[i]))
+		paper_ = Node2D.new()
+		paper_.position = Vector2(half * 0.5, -6)
+		main.add_child(paper_)
+		var w := minf(half * 0.62, 130.0)
+		bit(-w / 2, -36, w, 82, R(-w / 2, -36, w, 82, 4, "#fff8e6") + R(-14, -41, 28, 9, 2, "#e8dcae", " fill-opacity='.9'" + NS), Vector2.ZERO, paper_)
+		for i in 4:
+			var y := -24.0 + 14.5 * i
+			bit(-6, -6, 12, 12, C(0, 0, 5, ["#ffcf3f", "#d5dbe6", "#e0975a", "#a9cfa0"][i], " stroke-width='1.6'"), Vector2(-w / 2 + 11, y), paper_)
+			var long: float = (w - 30.0) * [1.0, 0.8, 0.62, 0.45][i]
+			var o := bit(0, -3.4, long, 6.8, R(0, -3.4, long, 6.8, 3.4, ["#f0a92c", "#8fa3c4", "#c9794a", "#7fb574"][i], NS), Vector2(-w / 2 + 21, y), paper_)
+			bars.append(o)
+
+	func tick(u: float, _e: float) -> void:
+		rays.rotation = u * TAU / 18.0
+		paper_.rotation = 0.03 * sway(u, 1.0)
+		for i in 3:
+			pals[i].position = home[i] + Vector2(0, -3.0 * absf(sway(u, 4.0, i * 0.17)) * (1.0 if i == 0 else 0.6))
+			pals[i].rotation = 0.04 * sway(u, 2.0, i * 0.3)
+		for i in bars.size():
+			# The results grow a little, one after the other.
+			bars[i].scale.x = 0.9 + 0.1 * sway(u, 2.0, -0.1 * i)
+		for i in conf.size():
+			var q := fposmod(u * 1.0 + i * 0.29, 1.0)
+			conf[i].position = Vector2(lerpf(l, r, fposmod(i * 0.618, 1.0)) + 5.0 * sin((q * 2.0 + i * 0.2) * TAU), lerpf(-56.0, 50.0, q))
+			conf[i].rotation = q * TAU * 2.0
+			conf[i].scale.y = cos((q * 3.0 + i * 0.1) * TAU)
+
+
+## The records of all time: Prismo in his room outside time, a gold cup, and a small wagon that runs
+## round and round the rails of infinity.
+class Forever extends Scene:
+	var prismo: Node2D
+	var cup: Node2D
+	var cars := []
+	var stars := []
+	var rays: Bit
+	var loop := Vector2.ZERO
+	var at := Vector2.ZERO
+
+	func _init() -> void:
+		period = 9.0
+
+	func back() -> void:
+		var s := ""
+		for i in 9:
+			s += P("M%.1f,-55 V55" % lerpf(l, r, i / 8.0), "none", " stroke='#ffffff' stroke-opacity='.1' stroke-width='1.4'")
+		for i in 4:
+			s += P("M%.1f,%.1f H%.1f" % [l - 5, -36.0 + 26.0 * i, r + 5], "none", " stroke='#ffffff' stroke-opacity='.1' stroke-width='1.4'")
+		sky("#4a2a8c", "#e0689c", s)
+		rays = sunburst(16, minf(half * 1.3, 190.0), 0.34, Vector2(-half * 0.02, -8), root, true)
+
+	func _rail(q: float) -> Vector2:
+		var a := q * TAU
+		return at + Vector2(loop.x * sin(a), loop.y * sin(a * 2.0))
+
+	func build() -> void:
+		at = Vector2(half * 0.56, -12)
+		loop = Vector2(minf(half * 0.36, 88.0), 23.0)
+		stars = motes(9, star(3.6, 0.38, 4, "#fff3cf", NS), 4, Rect2(l, -48, r - l, 90))
+		prismo = hero("prismo", 100.0, Vector2(-half * 0.6, 54))
+		prismo.modulate = Color(1.25, 1.12, 1.16)
+		var d := ""
+		for i in 65:
+			var p := _rail(i / 64.0) - at
+			d += "%s%.2f,%.2f " % ["M" if i == 0 else "L", p.x, p.y]
+		var tie := ""
+		for i in 36:
+			var p := _rail(i / 36.0) - at
+			var n := (_rail(i / 36.0 + 0.004) - _rail(i / 36.0)).normalized().orthogonal() * 5.4
+			tie += "M%.2f,%.2f L%.2f,%.2f " % [p.x - n.x, p.y - n.y, p.x + n.x, p.y + n.y]
+		var m := loop + Vector2(9, 9)
+		bit(-m.x, -m.y, m.x * 2, m.y * 2, P(tie, "none", " stroke='#7a4a34' stroke-width='3'") + P(d, "none", " stroke='#3b2921' stroke-width='6.6'") + P(d, "none", " stroke='#ffd34f' stroke-width='3.4'"), at)
+		for i in 3:
+			var n := Node2D.new()
+			main.add_child(n)
+			var o := Bit.new()
+			var pic := "res://assets/run/wagon_boss.png" if i == 0 else WAGON
+			o.tex = load(pic) if ResourceLoader.exists(pic) else null
+			o.rect = Rect2(-11, -16.5, 22, 18.2)
+			o.material = mat
+			o.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+			n.add_child(o)
+			cars.append(n)
+		cup = Node2D.new()
+		cup.position = Vector2(-half * 0.02, 4)
+		main.add_child(cup)
+		glow(40, "#fff0a8", Vector2(0, -14), cup)
+		var s := P("M-15,-30 C-31,-30 -29,-7 -11,-8 M15,-30 C31,-30 29,-7 11,-8", "none", " stroke='%s' stroke-width='6.4'" % INK) + P("M-15,-30 C-31,-30 -29,-7 -11,-8 M15,-30 C31,-30 29,-7 11,-8", "none", " stroke='#ffcf3f' stroke-width='3'")
+		s += P("M-17,-35 H17 C17,-12 10,-1 3,1 V9 H11 V16 H-11 V9 H-3 V1 C-10,-1 -17,-12 -17,-35 Z", "#ffcf3f") + P("M-12,-31 C-12,-17 -9,-10 -6,-6", "none", " stroke='#fff6cf' stroke-width='3.4'")
+		bit(-30, -38, 60, 56, s + "<g transform='translate(1,-19)'>%s</g>" % star(8, 0.45, 5, "#fff6cf", " stroke-width='1.6'"), Vector2.ZERO, cup)
+
+	func tick(u: float, _e: float) -> void:
+		float_up(stars, u)
+		rays.rotation = u * TAU / 16.0
+		prismo.position.y = 54.0 + 2.5 * sway(u, 2.0)
+		prismo.rotation = 0.03 * sway(u, 1.0)
+		cup.position.y = 4.0 + 3.0 * sway(u, 2.0, 0.3)
+		cup.rotation = 0.05 * sway(u, 1.0, 0.2)
+		for i in cars.size():
+			var q := fposmod(u * 2.0 - 0.062 * i * 84.0 / loop.x, 1.0)
+			var p := _rail(q)
+			var v := _rail(q + 0.004) - p
+			cars[i].position = p
+			# It never stands on its head: it leans with the rail and goes back turned round.
+			cars[i].rotation = clampf(atan2(v.y, absf(v.x)), -0.9, 0.9) * (1.0 if v.x >= 0.0 else -1.0)

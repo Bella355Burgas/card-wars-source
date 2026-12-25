@@ -11,7 +11,7 @@ extends RefCounted
 ##     (PolicyAgent.agrees_*, whose decisions depend on the game's state only, see seed_base) and must
 ##     be what it plays. The fight's end is the engine's: fight_won takes the HP the check has left.
 ## check() answers {"err": "" or what went wrong, "score", "wins", "hero", "deck", "restarts": fights
-## started over after the game was closed}.
+## started over after the game was closed, "ongoing": an ordinary run that is not over yet}.
 
 const TrainRun = preload("res://scripts/train/train_run.gd")
 const CardDB = preload("res://scripts/core/card_db.gd")
@@ -104,9 +104,13 @@ static func _check(lines: Array, date: String, train_rules: int) -> Dictionary:
 		if why != "":
 			out["err"] = "step %d, wagon %d: %s" % [i, run.passed + 1, why]
 			return out
-	if run.phase != "over":
+	# The train of the day counts when it is over. An ordinary run may go on: its record grows wagon by
+	# wagon (train_menu.gd _on_wagon_passed sends the journal after every wagon above the old record),
+	# and the wagons it has passed so far are its score. A fight begun and not ended adds nothing.
+	if run.phase != "over" and date != "":
 		out["err"] = "the run is not over"
 		return out
+	out["ongoing"] = run.phase != "over"
 	out.merge({"score": run.passed, "wins": run.wins, "hero": run.deck_id, "deck": run.deck_code(),
 		"restarts": maxi(started - played, 0)}, true)
 	return out

@@ -77,6 +77,9 @@ extends RefCounted
 ## Save FORMAT 9; saves of formats 2-8 load, what they lack is empty (difficulty 0, a chronicle
 ## made from the train going on, a shop without the curse sale).
 
+## A wagon is passed (`passed` went up): train_menu.gd raises the record with it, not only at the end.
+signal wagon_passed
+
 const CardDB = preload("res://scripts/core/card_db.gd")
 const Game = preload("res://scripts/core/game.gd")
 const Replay = preload("res://scripts/core/replay.gd")
@@ -1292,6 +1295,7 @@ func _finish_wagon() -> void:
 		wagons = []
 	_make_doors()
 	save()
+	wagon_passed.emit()       # after the save: the record goes with this wagon in the journal
 
 
 # ---------------------------------------------------------------- generation

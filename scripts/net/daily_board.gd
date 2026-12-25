@@ -38,6 +38,21 @@ static func top(tree: SceneTree, url: String, date: String, token: String) -> Di
 	return await request(tree, url, {"op": "daily_top", "date": date, "token": token})
 
 
+## The all-time board of the «Бесконечный поезд» (scripts/ui/train_alltime_screen.gd): the best run of
+## every player, with the place of the account of the token.
+# TODO(server): the room server has no "train_top" yet. Expected exchange (var_to_bytes, like the rest):
+#   -> {"op": "train_top", "token": <account token or "">, "n": 100}
+#   <- {"op": "train_top", "total": <players with a run>,
+#       "rows": [{"place": 1, "nick": "Gunter", "av": <avatar id, as in daily_top>,
+#                 "tag": <clan or title shown as a badge, "" if none>, "rb": <rainbow nick, bool>,
+#                 "col": <nick colour "#rrggbb" or "">, "wagons": <best run, wagons passed>,
+#                 "hero": <hero id of that run>}, ...]  (sorted by wagons, best first),
+#       "me": {the same row for the token's account, with its "place"} (absent for a guest / no run)}
+#   or {"op": "train_top_error", "r": <reason>}. Until then the screen shows «Пока нет данных».
+static func alltime(tree: SceneTree, url: String, token: String, n := 100) -> Dictionary:
+	return await request(tree, url, {"op": "train_top", "token": token, "n": n})
+
+
 ## before: messages sent first (one at a time, as the link takes them), the answer is msg's.
 static func request(tree: SceneTree, url: String, msg: Dictionary, timeout_ms := TIMEOUT_MS, before: Array = []) -> Dictionary:
 	var ws := WebSocketPeer.new()
@@ -72,7 +87,7 @@ static func request(tree: SceneTree, url: String, msg: Dictionary, timeout_ms :=
 					if op == "status":
 						ws.close()
 						return data
-					if op.begins_with("daily_") or op.begins_with("acc_"):
+					if op.begins_with("daily_") or op.begins_with("acc_") or op.begins_with("train_"):
 						ws.close()
 						if op.ends_with("_error"):
 							return {"ok": false, "r": String(data.get("r", "bad"))}

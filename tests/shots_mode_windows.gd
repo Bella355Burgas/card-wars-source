@@ -7,12 +7,13 @@ extends SceneTree
 ## look (the «Играть» menu for a person to click in, as a logged in player with a saved run).
 ## Nothing goes to a server; the saves are made up in user://, so give it its own APPDATA.
 
-const MainScene := preload("res://scenes/main.tscn")
-const CardDB = preload("res://scripts/core/card_db.gd")
-const Phone = preload("res://scripts/ui/phone.gd")
-const Winter = preload("res://scripts/ui/winter.gd")
-const WoodUI = preload("res://scripts/ui/wood_ui.gd")
-const TrainRun = preload("res://scripts/train/train_run.gd")
+# Loaded in _initialize, not preloaded: a preloaded script reads its pictures (the wagons and the doors of
+# run_screen.gd) before the pack of the installed game is there, and they stay empty.
+var CardDB
+var Phone
+var Winter
+var WoodUI
+var TrainRun
 
 var out_dir := ""
 var what := "shots"
@@ -23,6 +24,12 @@ var fails := 0
 
 
 func _initialize() -> void:
+	await process_frame
+	CardDB = load("res://scripts/core/card_db.gd")
+	Phone = load("res://scripts/ui/phone.gd")
+	Winter = load("res://scripts/ui/winter.gd")
+	WoodUI = load("res://scripts/ui/wood_ui.gd")
+	TrainRun = load("res://scripts/train/train_run.gd")
 	var args := OS.get_cmdline_user_args()
 	out_dir = args[0]
 	phone = args.size() > 1 and args[1] == "phone"
@@ -37,7 +44,7 @@ func _initialize() -> void:
 	if phone:
 		var w := DisplayServer.window_get_size()
 		Phone.fake_insets = Vector4(roundf(w.x * 0.035), 0.0, 0.0, roundf(w.y * 0.03))
-	main = MainScene.instantiate()
+	main = load("res://scenes/main.tscn").instantiate()
 	main.phone_layout = phone
 	root.add_child(main)
 	_run()
@@ -307,4 +314,6 @@ func _open() -> void:
 					if l.is_visible_in_tree() and l.text.length() > 3 and not (l.text in txt):
 						txt.append(l.text.replace("\n", " "))
 				_say(hit[0], "%s by %s -> run=%s %s" % [name, way, main.run != null, str(txt.slice(-4)).left(130)])
+				if name.begins_with("Поезд дня"):
+					await _shot("opened_%s" % way)
 				await _close()

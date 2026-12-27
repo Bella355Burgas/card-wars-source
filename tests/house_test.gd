@@ -2,7 +2,7 @@ extends "res://tests/zoom_test.gd"
 ## The whole walk by real clicks (and by touches with "phone"): the street → the store → the kitchen → the living room
 ## → the bedroom → BMO → the main menu → the arrow back, then all the way down to the street. It checks the places,
 ## every thing to sit on, a click off the floor, that no avatar stands where it cannot, the phrase, and the frames.
-##   godot --path . --resolution 1600x900 -s res://tests/house_test.gd -- <output_dir> 1 1 [phone] [--part=up|seats|down|jake] --relay ws://127.0.0.1:9
+##   godot --path . --resolution 1600x900 -s res://tests/house_test.gd -- <output_dir> 1 1 [phone] [--part=up|seats|down|jake|die] --relay ws://127.0.0.1:9
 
 const Places = preload("res://scripts/ui/house/house_places.gd")
 const Walk = preload("res://scripts/ui/house/house_walk.gd")
@@ -129,6 +129,7 @@ func _run() -> void:
 		"seats": await _seats()
 		"down": await _down()
 		"jake": await _jake()
+		"die": await _die()
 	_frames()
 	print("HOUSE %s %s fails=%d" % [part, root.size, fails])
 	quit(1 if fails > 0 else 0)
@@ -270,6 +271,39 @@ func _trunk() -> void:
 	for a in all:
 		h.others.erase(a.nick.to_lower())
 		a.queue_free()
+
+
+## The die: every jump gives a number of its own; who sits on it makes room.
+func _die() -> void:
+	h._change("living", "boards")
+	await _wait(0.6)
+	await _rest()
+	what = "die"
+	await _see(Vector2(349, 680))
+	for i in 4:
+		await _tap(Vector2(349, 680))
+		await _until(func(): return h.scene.rolled.size() == i + 1)
+		_ok("jump %d: a number" % (i + 1), h.scene.rolled.size() == i + 1 and h.scene.rolled[-1] in range(1, 101), str(h.scene.rolled))
+		if i == 0:
+			await _wait(0.3)
+			await _shot("die")
+	_ok("not the same number again and again", h.scene.rolled.any(func(n): return n != h.scene.rolled[0]), str(h.scene.rolled))
+	h.scene.rock(h.clock, 100)
+	await _wait(1.15)
+	await _shot("die_100")
+	h.fakes = true
+	var a = h._avatar("Друг", null, false)
+	h.others["друг"] = a
+	h._bots["Друг"] = INF
+	h._enter(a, "living")
+	h.go({"k": "go", "zone": "floor", "p": Vector2(700, 680)})
+	await _rest()
+	a.start(Walk.still("living", "", Vector2.ZERO, "die"), h.clock)
+	await _see(Vector2(349, 680))
+	h.go(h.goal_at(Vector2(349, 700)))
+	await _wait(0.1)
+	await _rest()
+	_ok("the one who sat there made room for us", h.me.walk.end["seat"] == "die" and a.walk.end["seat"] == "", str(a.walk.end))
 
 
 func _down() -> void:

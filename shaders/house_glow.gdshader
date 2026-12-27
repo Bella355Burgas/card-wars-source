@@ -23,15 +23,17 @@ void fragment() {
 	if (masked) {
 		vec2 px = TEXTURE_PIXEL_SIZE * wide;
 		float in_ = texture(TEXTURE, UV).r;
-		float line = 0.0;
+		float near = in_;
 		float halo = 0.0;
-		for (int i = 0; i < 12; i++) {
-			vec2 d = vec2(cos(float(i) * 0.5236), sin(float(i) * 0.5236)) * px;
-			line = max(line, texture(TEXTURE, UV + d * 1.7).r);
-			halo += texture(TEXTURE, UV + d * 4.0).r + texture(TEXTURE, UV + d * 7.0).r;
+		for (int i = 0; i < 16; i++) {
+			vec2 d = vec2(cos(float(i) * 0.3927), sin(float(i) * 0.3927)) * px;
+			near += texture(TEXTURE, UV + d * 1.5).r + texture(TEXTURE, UV + d * 3.0).r;
+			halo += texture(TEXTURE, UV + d * 5.0).r + texture(TEXTURE, UV + d * 8.0).r;
 		}
-		line *= 1.0 - in_;
-		halo *= (1.0 - in_) / 24.0;
+		// the share of the thing round this point: its edge without the teeth of the wood
+		near /= 33.0;
+		float line = smoothstep(0.02, 0.2, near) * (1.0 - in_);
+		halo *= (1.0 - in_) / 32.0;
 		COLOR = vec4(1.0, 0.93, 0.55, clamp(line * 0.95 + halo * 0.8, 0.0, 1.0));
 	}
 	COLOR.a *= power;

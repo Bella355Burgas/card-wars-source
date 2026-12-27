@@ -22,6 +22,7 @@ var length := 0.0
 var legs: Array = []                 # {"t", "s", "kind", ..., "end": the state after it, "locked"}
 var end := {}                        # {"zone", "p", "lift", "seat"}: where it stands after it
 var exit := ""                       # it goes out through this exit
+var roll := 0                        # what the die shows when it lands on it (1..100), 0: not known yet
 var begin := {}                      # where it stood before it
 var _now := {}                       # while it is made: where the avatar is
 
@@ -34,6 +35,16 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 	w.place = p_place
 	w._now = {"zone": from["zone"], "p": from["p"], "lift": from["lift"], "seat": ""}
 	w.begin = w._now.duplicate()
+	w.roll = int(goal.get("n", 0))
+	if goal["k"] == "seat" and from.get("seat", "") == goal["id"]:
+		# one more jump on the thing it sits on
+		var on := Places.seat_of(p_place, goal["id"])
+		w._jump(on["at"], on["lift"], 1.0, w._over(on), 1.0, 0.55)
+		w._now["seat"] = goal["id"]
+		w.legs[-1]["end"] = w._now.duplicate()
+		w.legs[-1]["seat"] = goal["id"]
+		w.end = w._now
+		return w
 	if from.get("seat", "") != "" and goal["k"] == "exit" and Places.exit_of(p_place, goal["id"]).get("trunk", false) and Places.seat_of(p_place, from["seat"]).has("step"):
 		# from a board of the trunk on, up or down
 		var step: int = Places.seat_of(p_place, from["seat"])["step"]

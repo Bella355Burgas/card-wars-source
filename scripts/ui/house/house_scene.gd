@@ -5,6 +5,7 @@ extends Node2D
 
 const Places = preload("res://scripts/ui/house/house_places.gd")
 const S_GLOW := preload("res://shaders/house_glow.gdshader")
+const S_ARROW := preload("res://shaders/house_arrow.gdshader")
 const S_PART := preload("res://shaders/house_part.gdshader")
 const Masks = preload("res://scripts/ui/house/house_masks.gd")
 const Jake = preload("res://scripts/ui/house/house_jake.gd")
@@ -21,6 +22,8 @@ const SCREEN := [Vector2(330, 172), Vector2(335, 157), Vector2(346, 149), Vector
 const BMO_W := 768.0
 const SCREEN_AT := Vector2(287, 258)      # its middle, mirrored
 const SCREEN_SIZE := Vector2(302, 238)
+
+signal settled(number: int)          # the die has stopped
 
 var place := ""
 var data: Dictionary = {}
@@ -46,6 +49,10 @@ var _gap: Node2D = null
 var _die: Node2D = null
 var _toy_at := -9.0
 var _number: Label = null
+var _result := 0
+var _run_at := 0.0
+var _running := false
+var rolled: Array = []               # what the die has shown here (tests)
 var _screen: ShaderMaterial = null
 
 
@@ -225,10 +232,11 @@ func ask_way(up: Vector2, down: Vector2, unit: float) -> void:
 	if arrows.is_empty():
 		for id: String in ["up", "boards"]:
 			var way := -1.0 if id == "up" else 1.0
-			var n := _layer(func(on: Node2D):
-				var line := PackedVector2Array([Vector2(-34, -13 * way), Vector2(0, 13 * way), Vector2(34, -13 * way)])
-				for k in 4:
-					on.draw_polyline(line, Color(1.0, 0.93, 0.55, [0.12, 0.18, 0.35, 0.95][k]), [22.0, 14.0, 8.5, 4.0][k], true), TOP + 40)
+			var n := _layer(func(on: Node2D): on.draw_rect(Rect2(-70, -52, 140, 104), Color.WHITE), TOP + 40)
+			var look := ShaderMaterial.new()
+			look.shader = S_ARROW
+			look.set_shader_parameter("way", way)
+			n.material = look
 			n.modulate.a = 0.0
 			arrows[id] = n
 		_arrow_at = -1.0
@@ -318,28 +326,95 @@ func _draw_die_floor(on: Node2D, poly: PackedVector2Array) -> void:
 	on.draw_colored_polygon(poly, Color.WHITE, uv, tex)
 
 
-## Somebody has jumped on the die: it rocks and shows a number.
+## Somebody has jumped on the die (D100): it rocks, the numbers run and stop at `number`; 0: it is not known yet, it
+## comes by result().
 func rock(now: float, number: int) -> void:
 	if _die == null:
 		return
 	_toy_at = now
+	_result = number
+	_run_at = now
+	_running = true
 	if _number != null and is_instance_valid(_number):
 		_number.queue_free()
 	_number = Label.new()
-	_number.text = str(number)
 	_number.add_theme_font_override("font", preload("res://assets/fonts/BalsamiqSans-Bold.ttf"))
-	_number.add_theme_font_size_override("font_size", 46)
-	_number.add_theme_color_override("font_color", Color(0.75, 0.88, 1.0) if number != 100 else Color(1.0, 0.84, 0.36))
+	_number.add_theme_font_size_override("font_size", 52)
 	_number.add_theme_color_override("font_outline_color", Color(0.06, 0.09, 0.3))
-	_number.add_theme_constant_override("outline_size", 12)
+	_number.add_theme_constant_override("outline_size", 13)
+	_number.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_number.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_number.size = Vector2(160, 70)
+	_number.pivot_offset = _number.size * 0.5
+	_number.position = Vector2(349, 505) - _number.size * 0.5
 	_number.z_index = TOP
 	add_child(_number)
-	_number.reset_size()
-	_number.position = Vector2(349, 560) - _number.size * 0.5
-	var tw := _number.create_tween()
-	tw.tween_property(_number, "position:y", _number.position.y - 60.0, 1.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_property(_number, "modulate:a", 0.0, 0.5).set_delay(1.0)
-	tw.tween_callback(_number.queue_free)
+	_show_number(randi_range(1, 100), Color(0.62, 0.74, 0.95))
+
+
+func result(number: int) -> void:
+	if _running and _result == 0:
+		_result = number
+
+
+func _show_number(n: int, c: Color) -> void:
+	_number.text = str(n)
+	_number.add_theme_color_override("font_color", c)
+
+
+## A round gold coin with a dark rim.
+static func _coin() -> Texture2D:
+	var img := Image.create_empty(32, 32, false, Image.FORMAT_RGBA8)
+	for y in 32:
+		for x in 32:
+			var r := Vector2(x - 15.5, y - 15.5).length()
+			var c := Color(1.0, 0.84, 0.16).lerp(Color(0.62, 0.35, 0.05), smoothstep(10.5, 12.0, r))
+			c.a = 1.0 - smoothstep(14.0, 15.5, r)
+			img.set_pixel(x, y, c)
+	return ImageTexture.create_from_image(img)
+
+
+func _run_numbers(now: float) -> void:
+	var t := now - _toy_at
+	if _result == 0 and t > 2.0:
+		_result = randi_range(1, 100)        # the server is silent
+	if t < 0.7 or _result == 0:
+		# slower and slower
+		if now - _run_at > 0.035 + 0.11 * minf(t, 0.7):
+			_run_at = now
+			_show_number(randi_range(1, 100), Color(0.62, 0.74, 0.95))
+		return
+	_running = false
+	rolled.append(_result)
+	var best := _result == 100
+	_show_number(_result, Color(1.0, 0.82, 0.25) if best else Color(1.0, 0.5, 0.42) if _result == 1 else Color(1.0, 1.0, 1.0))
+	var l := _number
+	var tw := l.create_tween()
+	tw.tween_property(l, "scale", Vector2.ONE * (1.9 if best else 1.4), 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(l, "scale", Vector2.ONE * (1.4 if best else 1.1), 0.2)
+	tw.tween_interval(2.4 if best else 1.5)
+	tw.tween_property(l, "modulate:a", 0.0, 0.4)
+	tw.tween_callback(l.queue_free)
+	if best:
+		var gold := CPUParticles2D.new()
+		gold.position = Vector2(349, 560)
+		gold.z_index = TOP - 1
+		gold.one_shot = true
+		gold.explosiveness = 0.95
+		gold.amount = 40
+		gold.lifetime = 1.3
+		gold.direction = Vector2.UP
+		gold.spread = 60.0
+		gold.gravity = Vector2(0, 620)
+		gold.initial_velocity_min = 220.0
+		gold.initial_velocity_max = 420.0
+		gold.texture = _coin()
+		gold.scale_amount_min = 0.3
+		gold.scale_amount_max = 0.55
+		add_child(gold)
+		gold.emitting = true
+		gold.finished.connect(gold.queue_free)
+	settled.emit(_result)
 
 
 func tick(now: float, delta := 0.0) -> void:
@@ -359,6 +434,8 @@ func tick(now: float, delta := 0.0) -> void:
 			n.position = n.get_meta("at")
 			n.scale = Vector2.ONE * _arrow_unit * (1.2 if over else 1.0)
 			n.modulate.a = smoothstep(0.0, 0.25, t2) * (1.0 if over else 0.8 + 0.2 * cos(t2 * 3.0))
+	if _running:
+		_run_numbers(now)
 	var t := now - _toy_at
 	if _die != null and t < 1.4:
 		var base := Vector2(349, 716)

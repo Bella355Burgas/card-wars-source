@@ -16,6 +16,7 @@ const GO := 250                      # ms between two ways of a player that are 
 const SAY := 1000                    # ms between two phrases
 const ENTER := 400                   # ms between two places
 const SAY_MAX := 60
+const DIE := "die"                   # the D100 of the living room
 
 var send := Callable()
 var avatar := Callable()
@@ -83,8 +84,16 @@ func _go(nick: String, now: int) -> void:
 		for other: String in players:
 			var o: Dictionary = players[other]
 			if other != nick and o["p"] == p["p"] and o["at"].get("k", "") == "seat" and o["at"]["i"] == go["i"]:
+				if go["i"] == DIE:
+					# the die is for all: who sits on it makes room for the next one
+					send.call(other, {"op": "h_go", "r": "taken", "i": DIE})
+					continue
 				send.call(nick, {"op": "h_go", "r": "taken", "i": go["i"]})
 				return
+		if go["i"] == DIE:
+			# the server throws it: the same number for all
+			go["n"] = randi_range(1, 100)
+			send.call(nick, {"op": "h_go", "r": "roll", "i": DIE, "n": go["n"]})
 	p["at"] = go
 	var d := go.duplicate()
 	d["nick"] = nick

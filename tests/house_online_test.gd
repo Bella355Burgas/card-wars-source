@@ -68,6 +68,20 @@ func _play() -> void:
 			await process_frame
 		print("JAKE %s: in %s, the other one %s" % [nick, h.place, "went before" if other != null and other.rides != null else "waits" if other != null and other.walk.exit == "jake" else "is not here"])
 		return
+	if OS.get_cmdline_user_args().has("--die"):
+		h._change("living", "boards")
+		await _wait(4.0)
+		var scene = h.scene
+		if _arg("role") == "a":
+			for i in 3:
+				h.go({"k": "seat", "id": "die"})
+				await _wait(3.4)
+		elif _arg("role") == "b":
+			await _wait(11.0)
+			h.go(h.goal_at(Vector2(349, 680)))    # somebody sits there
+		await _wait({"a": 6.0, "b": 6.0, "c": 17.0}[_arg("role")])
+		print("DIE %s saw %s, sits on %s" % [nick, scene.rolled, h.me.walk.end["seat"]])
+		return
 	match _arg("role"):
 		"a":
 			h.go({"k": "seat", "id": seat})

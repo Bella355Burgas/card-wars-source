@@ -392,7 +392,7 @@ func goal_at(at: Vector2) -> Dictionary:
 			if d < float(s["round"]) and d < near:
 				near = d
 				best = {"k": "seat", "id": s["id"]}
-	if not best.is_empty() and _taken(best["id"]) == null:
+	if not best.is_empty() and (_taken(best["id"]) == null or Places.seat_of(place, best["id"]).has("toy")):
 		return best
 	for e: Dictionary in scene.data["exits"]:
 		for poly: Array in e["click"]:
@@ -455,13 +455,7 @@ func go(goal: Dictionary) -> void:
 
 ## A click on the thing we sit on: one more jump on the spot.
 func _again(seat: String) -> void:
-	var s := Places.seat_of(place, seat)
-	var w = Walk.still(place, "", Vector2.ZERO, seat)
-	w._jump(s["at"], s["lift"], 1.0, "over:" + s["on"] if s.has("on") else "", 1.0, 0.55)
-	w._now["seat"] = seat
-	w.legs[-1]["seat"] = seat
-	w.end = w._now
-	me.start(w, clock)
+	me.start(Walk.plan(place, me.walk.end, {"k": "seat", "id": seat}), clock)
 	_tell({"k": "seat", "id": seat})
 
 
@@ -472,6 +466,18 @@ func _do_next() -> void:
 	_next = {}
 	me.start(Walk.plan(place, n["from"], _by_jake(n["goal"], me)), clock)
 	_tell(n["goal"])
+	if fakes and n["goal"]["k"] == "seat":
+		# as the server does it: the die is for all, who sits on it makes room for the next one
+		var sits := _taken(n["goal"]["id"])
+		if sits != null:
+			_send_to(sits, _off(n["goal"]["id"]))
+
+
+## The floor beside a thing, for the one who makes room on it.
+func _off(seat: String) -> Dictionary:
+	var s := Places.seat_of(place, seat)
+	var by := Vector2(110, -14) if s.has("toy") else Vector2.ZERO
+	return {"k": "go", "zone": s["zone"], "p": Walk.nearest(place, s["zone"], s["from"] + by).round()}
 
 
 ## What glows and whose nick shows under the pointer.
@@ -515,7 +521,11 @@ func _landed(leg: Dictionary, a: HouseAvatar) -> void:
 		return
 	var quiet := 0.0 if a == me else -8.0
 	if leg.get("seat", "") == "die":
-		scene.rock(clock, [randi_range(1, 12), 100][int(randf() < 0.12)])
+		# online the server throws the die, so all see the same number; ours may still be on its way
+		var number: int = a.walk.roll
+		if number == 0 and not _joined:
+			number = randi_range(1, 100)
+		scene.rock(clock, number)
 		UI.sfx("coin_tick", 0.08, quiet)
 	elif not leg.has("suck"):
 		UI.sfx("place", 0.08, -10.0 + quiet)
@@ -794,6 +804,9 @@ func _gone(a: HouseAvatar) -> void:
 ##        <- to the others there: the same with "nick". Each game works the way out by itself (house_walk.gd), the
 ##           same way: from where it shows the player to the point. No message is sent on the way.
 ##        <- to us alone, when the seat is not free: {"op": "h_go", "r": "taken", "i": id}
+##   The die ("i": "die") is thrown by the server at every h_go to it: the others get "n" (1..100) in that h_go, we get
+##        <- {"op": "h_go", "r": "roll", "i": "die", "n"}. It is never "taken" for the one who comes: the one who sits
+##           on it gets "taken" and makes room.
 ##   -> {"op": "h_say", "text": up to 60 characters}   <- to the others there: {"op": "h_say", "nick", "text"}
 ##   -> {"op": "h_leave"}  (the menu; a lost link too)  <- to the others there: {"op": "h_out", "nick"}
 ## A message is 40-90 bytes. The client sends h_go not more often than once in SEND_EVERY (the last click wins),
@@ -880,8 +893,13 @@ func on_server(d: Dictionary) -> void:
 		"h_go":
 			if str(d.get("r", "")) == "taken":
 				if me.walk != null and me.walk.end["seat"] == str(d.get("i", "")):
-					var s := Places.seat_of(place, str(d["i"]))
-					go({"k": "go", "zone": s["zone"], "p": s["from"]})
+					go(_off(str(d["i"])))
+				return
+			if str(d.get("r", "")) == "roll":
+				if me.walk != null and me.walk.end["seat"] == str(d.get("i", "")):
+					me.walk.roll = clampi(int(d.get("n", 0)), 1, 100)
+					if not me.moving(clock):
+						scene.result(me.walk.roll)
 				return
 			var a: HouseAvatar = others.get(nick.to_lower())
 			var goal := _goal(d)
@@ -901,7 +919,7 @@ func _goal(d: Dictionary) -> Dictionary:
 		if scene.data["zones"].has(zone):
 			return {"k": "go", "zone": zone, "p": Walk.nearest(place, zone, Vector2(float(d.get("x", 0)), float(d.get("y", 0))))}
 	elif k == "seat" and not Places.seat_of(place, str(d.get("i", ""))).is_empty():
-		return {"k": "seat", "id": str(d["i"])}
+		return {"k": "seat", "id": str(d["i"]), "n": clampi(int(d.get("n", 0)), 0, 100)}
 	elif k == "exit" and not Places.exit_of(place, str(d.get("i", ""))).is_empty():
 		return {"k": "exit", "id": str(d["i"])}
 	return {}

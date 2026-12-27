@@ -685,6 +685,22 @@ func _bots() -> void:
 			_ok("ice of another player throws us back", h.me.position.distance_to(was) > 60.0, str(h.me.position))
 		else:
 			_ok("Jake covers us at the table, they fall in", h.me.walk.end["seat"] == seat and a.walk.end["seat"] == "cold", str(a.walk.end))
+			# they knock twice, we see the lid go up a little; then they are out
+			h._bots[a.nick] = 0.0
+			var tops := []
+			var up := [false]
+			await _until(func():
+				var lid: float = h.scene.fridge.lid
+				if a.walk.end["seat"] == "cold" and h._bots[a.nick] > 0.0:
+					if lid > 0.05 and not up[0]:
+						tops.append(0.0)
+					up[0] = lid > 0.05
+					if up[0]:
+						tops[-1] = maxf(tops[-1], lid)
+				return a.walk.end["seat"] != "cold", 9.0)
+			h._bots[a.nick] = INF
+			_ok("they knock at the lid from inside, twice, then they are out", tops.size() == 2 and tops.all(func(x): return x > 0.2 and x < 0.4), str(tops))
+			await _until(func(): return not a.moving(h.clock))
 	h._bots[a.nick] = 0.0
 	await _until(func(): return a.walk.end["seat"] == "")
 	h._change("store", "door")

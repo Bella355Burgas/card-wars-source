@@ -1710,6 +1710,14 @@ func _bot_tick() -> void:
 		_jake_reaches()
 	for a: HouseAvatar in others.values():
 		if a.place == place and a.walk != null and a.walk.end["seat"] == "cold" and clock >= _bots.get(a.nick, INF) and not a.moving(clock):
+			# as a player does it: two knocks at the lid, the third opens it; at once when somebody holds it open
+			var knocks: int = a.get_meta("knocks", 0) + 1
+			if knocks < KNOCKS and _edge() == null:
+				a.set_meta("knocks", knocks)
+				_bots[a.nick] = clock + randf_range(0.7, 1.4)
+				_send_to(a, {"k": "seat", "id": "cold"})
+				continue
+			a.set_meta("knocks", 0)
 			_bots[a.nick] = clock + 4.0
 			_send_to(a, {"k": "go", "zone": "floor", "p": Vector2(420, 660)})
 			continue

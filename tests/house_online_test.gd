@@ -156,7 +156,15 @@ func _play() -> void:
 				h.go({"k": "seat", "id": "sofa6"})
 				await _wait(13.8)
 				print("ICE c: a is on %s, b on the %s" % [h.others["аня"].walk.end["seat"], h.others["боря"].walk.end["zone"]])
-				await _wait(3.6)
+				var knocks := 0
+				var up := false
+				for i in 220:
+					var open_: float = h.scene.fridge.lid
+					if not up and open_ > 0.15 and h.others["аня"].walk.end["seat"] == "cold":
+						knocks += 1
+					up = open_ > (0.05 if up else 0.15)
+					await _wait(0.016)
+				print("ICE c: we have seen a knock at the lid %d times before the last one" % knocks)
 				print("ICE c: a out at %s, ice %s" % [h.others["аня"].walk.end["p"], h.others["аня"]._mat.get_shader_parameter("frost")])
 		return
 	match _arg("role"):

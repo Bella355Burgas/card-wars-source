@@ -29,9 +29,10 @@ var players: Node2D = null
 var bmo: Node2D = null
 var jake: Jake = null
 var snail: Snail = null
-var arrows := {}                     # "up", "boards" -> the arrow by the avatar on the trunk
+var arrows := {}                     # "up", "boards" -> the arrow in the corner while we are on the trunk
 var _arrow_at := 0.0
 var _arrow_over := ""
+var _arrow_unit := 1.0
 var door := 0.0:                     # how far the door is open, 0..1
 	set(v):
 		if v != door:
@@ -218,40 +219,34 @@ func _glow(e: Dictionary) -> void:
 	_glows[e["id"]] = mats
 
 
-## The arrows over and under our avatar on a board of the trunk (its foot, its size); without them: take them away.
-func ask_way(foot := Vector2.INF, d := 0.0) -> void:
-	if foot == Vector2.INF:
-		if not arrows.is_empty():
-			for n: Node2D in arrows.values():
-				n.queue_free()
-			arrows.clear()
-			_arrow_over = ""
-		return
-	if not arrows.is_empty():
-		return
-	for id: String in ["up", "boards"]:
-		var way := -1.0 if id == "up" else 1.0
-		var n := _layer(func(on: Node2D):
-			var pts := PackedVector2Array([Vector2(0, 27), Vector2(30, -3), Vector2(13, -3), Vector2(13, -24), Vector2(-13, -24), Vector2(-13, -3), Vector2(-30, -3)])
-			for i in pts.size():
-				pts[i].y *= way
-			var line := pts.duplicate()
-			line.append(pts[0])
-			line.append(pts[1])
-			on.draw_polyline(line, Color(1.0, 0.93, 0.55, 0.25), 17.0, true)
-			on.draw_polyline(line, Color(0.12, 0.07, 0.04), 8.0, true)
-			on.draw_colored_polygon(pts, Color(1.0, 0.85, 0.3)), TOP + 40)
-		n.position = foot + (Vector2(0, -d - 40.0) if id == "up" else Vector2(0, 48.0))
-		n.set_meta("at", n.position)
-		n.set_meta("way", way)
-		n.scale = Vector2.ZERO
-		arrows[id] = n
-	_arrow_at = -1.0
+## The arrows up and down while we stand on a board of the trunk: they glow like the boards, in the right corners of
+## the screen (`up`, `down`: these points in the picture, they move with the camera; `unit`: a unit of the screen).
+func ask_way(up: Vector2, down: Vector2, unit: float) -> void:
+	if arrows.is_empty():
+		for id: String in ["up", "boards"]:
+			var way := -1.0 if id == "up" else 1.0
+			var n := _layer(func(on: Node2D):
+				var line := PackedVector2Array([Vector2(-34, -13 * way), Vector2(0, 13 * way), Vector2(34, -13 * way)])
+				for k in 4:
+					on.draw_polyline(line, Color(1.0, 0.93, 0.55, [0.12, 0.18, 0.35, 0.95][k]), [22.0, 14.0, 8.5, 4.0][k], true), TOP + 40)
+			n.modulate.a = 0.0
+			arrows[id] = n
+		_arrow_at = -1.0
+	arrows["up"].set_meta("at", up)
+	arrows["boards"].set_meta("at", down)
+	_arrow_unit = unit
+
+
+func no_arrows() -> void:
+	for n: Node2D in arrows.values():
+		n.queue_free()
+	arrows.clear()
+	_arrow_over = ""
 
 
 func arrow_hit(p: Vector2) -> String:
 	for id: String in arrows:
-		if p.distance_to(arrows[id].get_meta("at")) < 46.0:
+		if p.distance_to(arrows[id].get_meta("at")) < 62.0 * _arrow_unit:
 			return id
 	return ""
 
@@ -360,9 +355,10 @@ func tick(now: float, delta := 0.0) -> void:
 		var t2 := now - _arrow_at
 		for id: String in arrows:
 			var n: Node2D = arrows[id]
-			var big := smoothstep(0.0, 0.18, t2) * (1.18 if id == _arrow_over else 1.0)
-			n.scale = Vector2(big, big)
-			n.position = n.get_meta("at") + Vector2(0, float(n.get_meta("way")) * 5.0 * sin(t2 * 4.0))
+			var over := id == _arrow_over
+			n.position = n.get_meta("at")
+			n.scale = Vector2.ONE * _arrow_unit * (1.2 if over else 1.0)
+			n.modulate.a = smoothstep(0.0, 0.25, t2) * (1.0 if over else 0.8 + 0.2 * cos(t2 * 3.0))
 	var t := now - _toy_at
 	if _die != null and t < 1.4:
 		var base := Vector2(349, 716)

@@ -403,7 +403,7 @@ func goal_at(at: Vector2) -> Dictionary:
 
 
 ## A click on the trunk that leads both up and down: first onto a free board of it; from there over us is up, under
-## us is down (the arrows of house_scene.gd show it).
+## us is down (the arrows in the corners do the same).
 func _on_trunk(at: Vector2) -> Dictionary:
 	var seat: String = me.walk.end["seat"]
 	if seat != "" and Places.seat_of(place, seat).has("step"):
@@ -420,9 +420,10 @@ func _on_trunk(at: Vector2) -> Dictionary:
 func _ask_way() -> void:
 	var on: bool = not busy and me.walk != null and me.walk.end["seat"] != "" and not me.moving(clock) and Places.seat_of(place, me.walk.end["seat"]).has("step")
 	if on:
-		scene.ask_way(me.position, me.d)
+		var by := Vector2(62, 38)
+		scene.ask_way(_to_picture(Vector2(root.size.x - by.x, by.y)), _to_picture(root.size - by), _unit())
 	elif not scene.arrows.is_empty():
-		scene.ask_way()
+		scene.no_arrows()
 
 
 ## Who sits there (or is on the way there).
@@ -1030,10 +1031,10 @@ class Ticker extends Node:
 				a.tick(h.clock)
 		if h.me.walk != null:
 			h.me.tick(h.clock)
-		h._ask_way()
 		h._doors()
 		h.scene.tick(h.clock, delta)
 		h._camera(delta)
+		h._ask_way()
 		h._take_loaded()
 		if h.fakes:
 			h._bot_tick()

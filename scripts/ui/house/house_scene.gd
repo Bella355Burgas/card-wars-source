@@ -29,6 +29,9 @@ var players: Node2D = null
 var bmo: Node2D = null
 var jake: Jake = null
 var snail: Snail = null
+var arrows := {}                     # "up", "boards" -> the arrow by the avatar on the trunk
+var _arrow_at := 0.0
+var _arrow_over := ""
 var door := 0.0:                     # how far the door is open, 0..1
 	set(v):
 		if v != door:
@@ -215,7 +218,50 @@ func _glow(e: Dictionary) -> void:
 	_glows[e["id"]] = mats
 
 
+## The arrows over and under our avatar on a board of the trunk (its foot, its size); without them: take them away.
+func ask_way(foot := Vector2.INF, d := 0.0) -> void:
+	if foot == Vector2.INF:
+		if not arrows.is_empty():
+			for n: Node2D in arrows.values():
+				n.queue_free()
+			arrows.clear()
+			_arrow_over = ""
+		return
+	if not arrows.is_empty():
+		return
+	for id: String in ["up", "boards"]:
+		var way := -1.0 if id == "up" else 1.0
+		var n := _layer(func(on: Node2D):
+			var pts := PackedVector2Array([Vector2(0, 27), Vector2(30, -3), Vector2(13, -3), Vector2(13, -24), Vector2(-13, -24), Vector2(-13, -3), Vector2(-30, -3)])
+			for i in pts.size():
+				pts[i].y *= way
+			var line := pts.duplicate()
+			line.append(pts[0])
+			line.append(pts[1])
+			on.draw_polyline(line, Color(1.0, 0.93, 0.55, 0.25), 17.0, true)
+			on.draw_polyline(line, Color(0.12, 0.07, 0.04), 8.0, true)
+			on.draw_colored_polygon(pts, Color(1.0, 0.85, 0.3)), TOP + 40)
+		n.position = foot + (Vector2(0, -d - 40.0) if id == "up" else Vector2(0, 48.0))
+		n.set_meta("at", n.position)
+		n.set_meta("way", way)
+		n.scale = Vector2.ZERO
+		arrows[id] = n
+	_arrow_at = -1.0
+
+
+func arrow_hit(p: Vector2) -> String:
+	for id: String in arrows:
+		if p.distance_to(arrows[id].get_meta("at")) < 46.0:
+			return id
+	return ""
+
+
 func hover(exit_id: String) -> void:
+	_arrow_over = exit_id if not arrows.is_empty() else ""
+	if not arrows.is_empty():
+		exit_id = ""
+	elif exit_id == "boards" and place == "living":
+		exit_id = "up"                   # the same trunk
 	if jake != null:
 		jake.peeks = exit_id == "jake"
 	for id: String in _glows:
@@ -308,6 +354,15 @@ func tick(now: float, delta := 0.0) -> void:
 		jake.z_index = _z_of("hatch") - BAND + 1 if Jake.stretch(now - jake.at) > 0.04 else _z_of("jake")
 	if snail != null:
 		snail.tick(now, delta)
+	if not arrows.is_empty():
+		if _arrow_at < 0.0:
+			_arrow_at = now
+		var t2 := now - _arrow_at
+		for id: String in arrows:
+			var n: Node2D = arrows[id]
+			var big := smoothstep(0.0, 0.18, t2) * (1.18 if id == _arrow_over else 1.0)
+			n.scale = Vector2(big, big)
+			n.position = n.get_meta("at") + Vector2(0, float(n.get_meta("way")) * 5.0 * sin(t2 * 4.0))
 	var t := now - _toy_at
 	if _die != null and t < 1.4:
 		var base := Vector2(349, 716)

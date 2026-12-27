@@ -34,6 +34,17 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 	w.place = p_place
 	w._now = {"zone": from["zone"], "p": from["p"], "lift": from["lift"], "seat": ""}
 	w.begin = w._now.duplicate()
+	if from.get("seat", "") != "" and goal["k"] == "exit" and Places.exit_of(p_place, goal["id"]).get("trunk", false) and Places.seat_of(p_place, from["seat"]).has("step"):
+		# from a board of the trunk on, up or down
+		var step: int = Places.seat_of(p_place, from["seat"])["step"]
+		var all: Array = Places.exit_of(p_place, "up")["rungs"]
+		var way: Array = all.slice(step + 1)
+		if goal["id"] != "up":
+			way = all.slice(0, step)
+			way.reverse()
+		w._leave(Places.exit_of(p_place, goal["id"]), way)
+		w.end = w._now
+		return w
 	if from.get("seat", "") != "":
 		w._leave_seat(Places.seat_of(p_place, from["seat"]))
 	var turn: float = from.get("turn", 0.0)
@@ -102,11 +113,16 @@ func _add(leg: Dictionary, seconds: float) -> void:
 	length += seconds
 
 
+## What it is drawn over when it jumps on a thing or off it.
+func _over(s: Dictionary) -> String:
+	return "top" if s.has("step") else "over:" + s["on"] if s.has("on") else ""
+
+
 func _take_seat(s: Dictionary) -> void:
 	for r: Array in s.get("rungs", []):
-		_jump(Vector2(r[0], r[1]), float(r[2]) - float(r[1]), 1.2, "over:" + s["on"] if s.has("on") else "", 1.0, 0.2)
+		_jump(Vector2(r[0], r[1]), float(r[2]) - float(r[1]), 1.2, _over(s), 1.0, 0.2)
 		legs[-1]["locked"] = true
-	_jump(s["at"], s["lift"], 1.0, "over:" + s["on"] if s.has("on") else "", 1.0, CLEAR)
+	_jump(s["at"], s["lift"], 1.0, _over(s), 1.0, CLEAR if not s.has("step") else 0.2)
 	_now["seat"] = s["id"]
 	legs[-1]["end"] = _now.duplicate()
 	legs[-1]["seat"] = s["id"]
@@ -114,7 +130,7 @@ func _take_seat(s: Dictionary) -> void:
 
 func _leave_seat(s: Dictionary) -> void:
 	_now["zone"] = s["zone"]
-	var over: String = "over:" + s["on"] if s.has("on") else ""
+	var over := _over(s)
 	var rungs: Array = s.get("rungs", []).duplicate()
 	rungs.reverse()
 	for r: Array in rungs:
@@ -123,7 +139,7 @@ func _leave_seat(s: Dictionary) -> void:
 	_jump(s["from"], Places.lift(place, s["zone"]), 1.0, over, 1.0 if not rungs.is_empty() else 0.7, CLEAR * 0.7)
 
 
-func _leave(e: Dictionary) -> void:
+func _leave(e: Dictionary, rungs: Array = e.get("rungs", [])) -> void:
 	exit = e["id"]
 	if e.get("door", false):
 		_jump(Vector2(e["out"][0], e["out"][1]), 0.0, 1.0, e["under"], 1.0, 0.1)
@@ -138,7 +154,7 @@ func _leave(e: Dictionary) -> void:
 		legs[-2]["locked"] = true
 		return
 	else:
-		for r: Array in e.get("rungs", []):
+		for r: Array in rungs:
 			_jump(Vector2(r[0], r[1]), float(r[2]) - float(r[1]), e.get("quick", 1.0), e.get("under", ""), 1.0, 0.16)
 		var o: Array = e["out"]
 		var small: bool = e["kind"] == "bmo"
@@ -146,7 +162,7 @@ func _leave(e: Dictionary) -> void:
 		if small:
 			legs[-1]["suck"] = true
 	# from the first jump of the way out there is no way back
-	var i: int = legs.size() - 1 - (0 if e.get("door", false) else e.get("rungs", []).size())
+	var i: int = legs.size() - 1 - (0 if e.get("door", false) else rungs.size())
 	for k in range(maxi(i, 0), legs.size()):
 		legs[k]["locked"] = true
 
@@ -269,7 +285,7 @@ func at(t: float) -> Dictionary:
 		var s: Dictionary = Places.seat_of(place, e["seat"]) if e["seat"] != "" else {}
 		var on: String = s["on"] if s.has("on") else (Places.ALL[place]["zones"][e["zone"]].get("on", "") if s.is_empty() else "")
 		var g: float = e["p"].y + e["lift"]
-		return {"p": e["p"], "g": g, "h": 0.0, "d": Places.diameter(place, g), "turn": 0.0, "squash": 0.0, "z": "over:" + on if on != "" else "", "leg": legs.size()}
+		return {"p": e["p"], "g": g, "h": 0.0, "d": Places.diameter(place, g), "turn": 0.0, "squash": 0.0, "z": "top" if s.has("step") else "over:" + on if on != "" else "", "leg": legs.size()}
 	var i := _leg(t)
 	var l: Dictionary = legs[i]
 	var k := clampf((t - l["t"]) / l["s"], 0.0, 1.0)

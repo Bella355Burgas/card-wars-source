@@ -164,17 +164,23 @@ const LIVING := {
 			"click": [Vector2(300, 690), Vector2(312, 645), Vector2(350, 625), Vector2(385, 645), Vector2(396, 690), Vector2(372, 720), Vector2(325, 722)]},
 		{"id": "table", "at": Vector2(655, 545), "lift": 50.0, "zone": "floor", "from": Vector2(700, 640), "on": "table",
 			"click": [Vector2(588, 545), Vector2(605, 515), Vector2(700, 515), Vector2(722, 545), Vector2(738, 600), Vector2(640, 618), Vector2(588, 602)]},
-		{"id": "stove", "at": Vector2(935, 432), "lift": 94.0, "zone": "floor", "from": Vector2(930, 590), "click": [Vector2(874, 430), Vector2(930, 400), Vector2(1020, 430), Vector2(1015, 515), Vector2(975, 535), Vector2(880, 512)]}],
+		{"id": "stove", "at": Vector2(935, 432), "lift": 94.0, "zone": "floor", "from": Vector2(930, 590), "click": [Vector2(874, 430), Vector2(930, 400), Vector2(1020, 430), Vector2(1015, 515), Vector2(975, 535), Vector2(880, 512)]},
+		# the boards of the trunk: a click on the trunk leads to a free one of them (house.gd _on_trunk), there two arrows
+		# ask up or down; "step" is its number from below
+		{"id": "step1", "step": 1, "at": Vector2(1141, 536), "lift": 464.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r", "rungs": [[1095, 672, 985]]},
+		{"id": "step2", "step": 2, "at": Vector2(1249, 400), "lift": 615.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r", "rungs": [[1095, 672, 985], [1141, 536, 1000]]},
+		{"id": "step0", "step": 0, "at": Vector2(1095, 672), "lift": 313.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r"},
+		{"id": "step3", "step": 3, "at": Vector2(1264, 244), "lift": 786.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r", "rungs": [[1095, 672, 985], [1141, 536, 1000], [1249, 400, 1015]]}],
 	"exits": [
 		{"id": "up", "to": "bedroom", "at": "boards", "kind": "up", "zone": "floor", "foot": Vector2(930, 690), "under": "top", "quick": 1.15,
 			"rungs": [[1095, 672, 985], [1141, 536, 1000], [1249, 400, 1015], [1264, 244, 1030], [1190, 113, 1045]], "out": [1235, -190, 1060],
 			"click": [[Vector2(1040, 630), Vector2(1075, 500), Vector2(1110, 380), Vector2(1110, 70), Vector2(1340, 70), Vector2(1340, 700), Vector2(1020, 700)]],
 			"glow": [[Vector2(1040, 636), Vector2(1050, 634), Vector2(1161, 670), Vector2(1155, 717), Vector2(1028, 681)], [Vector2(1088, 503), Vector2(1204, 531), Vector2(1200, 574), Vector2(1079, 543)],
 				[Vector2(1191, 373), Vector2(1314, 383), Vector2(1308, 433), Vector2(1185, 418)], [Vector2(1202, 229), Vector2(1325, 219), Vector2(1328, 262), Vector2(1207, 274)], [Vector2(1125, 103), Vector2(1249, 84), Vector2(1254, 127), Vector2(1131, 146)]],
-			"way": 1.0, "land": Vector2(830, 680)},
+			"way": 0.0, "trunk": true, "land": Vector2(830, 680)},
 		# the trunk goes on down under the lowest board
 		{"id": "boards", "to": "kitchen", "at": "trunk", "kind": "down", "zone": "floor", "foot": Vector2(930, 700), "under": "top", "quick": 1.15, "rungs": [[1095, 672, 985]], "out": [1130, 960, 985],
-			"click": [[Vector2(1000, 700), Vector2(1344, 700), Vector2(1344, 756), Vector2(973, 756)]], "arrow": Vector2(1172, 736), "way": -1.0, "land": Vector2(780, 690)}],
+			"click": [[Vector2(1000, 700), Vector2(1344, 700), Vector2(1344, 756), Vector2(973, 756)]], "way": -1.0, "trunk": true, "land": Vector2(780, 690)}],
 	"fronts": [
 		{"id": "sofa", "base": [432.0, 600.0, 612.0, 530.0], "poly": []},
 		{"id": "table", "base": 604.0, "poly": [Vector2(590, 546), Vector2(597, 531), Vector2(625, 522), Vector2(627, 503), Vector2(641, 502), Vector2(640, 520), Vector2(670, 519), Vector2(703, 525), Vector2(719, 538), Vector2(720, 552),

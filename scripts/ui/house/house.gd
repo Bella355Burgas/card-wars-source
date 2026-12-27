@@ -356,7 +356,7 @@ func _input(e: InputEvent) -> void:
 		return
 	if me.hit(at):
 		return
-	if TouchInput.finger:
+	if TouchInput.finger and scene.arrow_hit(at) == "":
 		# a finger does not hover: a tap on a player shows the nick for a while
 		for a: HouseAvatar in _here():
 			a.hover(a != me and a.hit(at))
@@ -377,7 +377,12 @@ func goal_at(at: Vector2) -> Dictionary:
 		return {"k": "exit", "id": "jake"}
 	var best := {}
 	var near := INF
+	var way := scene.arrow_hit(at)
+	if way != "":
+		return {"k": "exit", "id": way}
 	for s: Dictionary in scene.data["seats"]:
+		if s.has("step"):
+			continue
 		if s.has("click"):
 			if Places.inside(s["click"], at) and near == INF:
 				best = {"k": "seat", "id": s["id"]}
@@ -392,9 +397,32 @@ func goal_at(at: Vector2) -> Dictionary:
 	for e: Dictionary in scene.data["exits"]:
 		for poly: Array in e["click"]:
 			if Places.inside(poly, at):
-				return {"k": "exit", "id": e["id"]}
+				return _on_trunk(at) if e.get("trunk", false) else {"k": "exit", "id": e["id"]}
 	var p := Walk.pick(place, at)
 	return {"k": "go", "zone": p["zone"], "p": p["p"].round()}
+
+
+## A click on the trunk that leads both up and down: first onto a free board of it; from there over us is up, under
+## us is down (the arrows of house_scene.gd show it).
+func _on_trunk(at: Vector2) -> Dictionary:
+	var seat: String = me.walk.end["seat"]
+	if seat != "" and Places.seat_of(place, seat).has("step"):
+		if me.moving(clock):
+			return {"k": "seat", "id": seat}
+		return {"k": "exit", "id": "up" if at.y < me.middle().y else "boards"}
+	for s: Dictionary in scene.data["seats"]:
+		if s.has("step") and _taken(s["id"]) == null:
+			return {"k": "seat", "id": s["id"]}
+	return {"k": "go", "zone": "floor", "p": Places.exit_of(place, "up")["foot"]}
+
+
+## The arrows are there while we stand on a board of the trunk.
+func _ask_way() -> void:
+	var on: bool = not busy and me.walk != null and me.walk.end["seat"] != "" and not me.moving(clock) and Places.seat_of(place, me.walk.end["seat"]).has("step")
+	if on:
+		scene.ask_way(me.position, me.d)
+	elif not scene.arrows.is_empty():
+		scene.ask_way()
 
 
 ## Who sits there (or is on the way there).
@@ -467,6 +495,11 @@ func _point() -> void:
 				if Places.inside(poly, at):
 					id = e["id"]
 					hand = true
+					if not scene.arrows.is_empty() and e.get("trunk", false):
+						id = _on_trunk(at)["id"]
+		if scene.arrow_hit(at) != "":
+			id = scene.arrow_hit(at)
+			hand = true
 		if scene.jake != null and scene.jake.hit(at):
 			id = "jake"
 			hand = true
@@ -997,6 +1030,7 @@ class Ticker extends Node:
 				a.tick(h.clock)
 		if h.me.walk != null:
 			h.me.tick(h.clock)
+		h._ask_way()
 		h._doors()
 		h.scene.tick(h.clock, delta)
 		h._camera(delta)

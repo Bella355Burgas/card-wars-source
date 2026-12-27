@@ -90,6 +90,16 @@ func _through(id: String, at: Vector2, to: String) -> void:
 	await _see(at)
 	var from: String = h.place
 	what = "%s > %s" % [from, to]
+	if from == "living":
+		# first onto the trunk, where two arrows ask up or down
+		await _tap(at)
+		await _wait(0.1)
+		await _tap(at)                            # one more click on the way: it still stops
+		await _rest()
+		await _wait(0.3)
+		_ok("living: it waits on a board", h.place == "living" and h.me.walk.end["seat"] == "step1" and h.scene.arrows.size() == 2, str(h.me.walk.end))
+		await _shot("trunk_" + id)
+		at = h.scene.arrows[id].get_meta("at")
 	await _tap(at)
 	_ok("%s: a click on %s goes out" % [from, id], h.me.walk.exit == id, h.me.walk.exit)
 	await _until(func(): return h.place == to and not h.busy)
@@ -191,7 +201,11 @@ func _seats() -> void:
 		what = place
 		await _wait(0.4)
 		await _rest()
+		if place == "living":
+			await _trunk()
 		for s: Dictionary in Places.ALL[place]["seats"]:
+			if s.has("step"):
+				continue
 			var at: Vector2 = s["at"] - Vector2(0, float(s.get("round", 8.0)) * 0.5)
 			await _see(at)
 			if h.me.hit(at):
@@ -224,6 +238,38 @@ func _seats() -> void:
 		_ok("%s: the bubble" % place, h._say == null and h.me._said != "")
 		await _shot("say_" + place)
 		await _wait(1.3)
+
+
+## Four on the trunk at once, each on a board of its own; ours goes down to the floor again.
+func _trunk() -> void:
+	var all := []
+	for i in 3:
+		var a = h._avatar("Друг%d" % i, null, false)
+		h.others[a.nick.to_lower()] = a
+		h._enter(a, "living")
+		a.start(Walk.still("living", "", Vector2.ZERO, ["step1", "step2", "step0"][i]), h.clock)
+		all.append(a)
+	await _see(Vector2(1320, 230))
+	await _tap(Vector2(1320, 230))
+	await _rest()
+	await _wait(0.3)
+	_ok("the fourth takes the free board", h.me.walk.end["seat"] == "step3", str(h.me.walk.end))
+	for n in h.scene.arrows.values():
+		_ok_on_screen(n.get_meta("at"), h.world.transform * n.get_meta("at"))
+	await _shot("trunk_4")
+	h._send_to(all[0], {"k": "exit", "id": "up"})
+	h._send_to(all[1], {"k": "exit", "id": "boards"})
+	await _until(func(): return all[0].get_parent() == null and all[1].get_parent() == null)
+	_ok("others go up and down from their boards", all[0].get_parent() == null and all[1].get_parent() == null)
+	await _see(Places.LIVING["start"])
+	if h.me.walk.end["seat"] != "":
+		await _tap(Places.LIVING["start"])
+	await _wait(0.1)
+	await _rest()
+	_ok("off the trunk to the floor, no arrows", h.me.walk.end["seat"] == "" and h.scene.arrows.is_empty(), str(h.me.walk.end))
+	for a in all:
+		h.others.erase(a.nick.to_lower())
+		a.queue_free()
 
 
 func _down() -> void:

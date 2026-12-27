@@ -4,7 +4,7 @@ extends SceneTree
 ##   godot --headless --path . -s res://tests/house_online_server.gd -- <games at the start>
 
 const Room := preload("res://tests/house_room.gd")
-const PORT := 18978
+var port := 18978                    # --port=
 var tcp := TCPServer.new()
 var links: Array = []                # {"ws", "nick", "lag", "out": [[at, bytes]]}
 var room := Room.new()
@@ -18,6 +18,12 @@ var seen := 0
 
 
 func _initialize() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--port="):
+			port = int(a.get_slice("=", 1))
+	if OS.get_cmdline_user_args().has("--ice"):
+		dumps[0] = 10.0                  # at 6.0 they are still on their way into the kitchen
+		dumps.sort()
 	games = int(OS.get_cmdline_user_args()[0])
 	room.avatar = func(_nick): return ""
 	room.send = func(nick: String, d: Dictionary):
@@ -27,7 +33,7 @@ func _initialize() -> void:
 				bytes += b.size()
 				sent += 1
 				l["out"].append([Time.get_ticks_msec() + l["lag"], b])
-	print("SERVER ", tcp.listen(PORT, "127.0.0.1"))
+	print("SERVER ", tcp.listen(port, "127.0.0.1"))
 
 
 func _process(_delta: float) -> bool:
@@ -108,11 +114,11 @@ func _compare(nick: String, d: Dictionary) -> void:
 			good = false
 		elif a.get("k", "") == "seat":
 			good = good and b["seat"] == a["i"]
-		elif a.get("k", "") == "go":
+		elif a.get("k", "") in ["go", "hit"]:
 			good = good and b["seat"] == "" and Vector2(b["x"], b["y"]).distance_to(Vector2(a["x"], a["y"])) < 4.0
-	if d["n"] == 6.0 and nick != "Гоша" and OS.get_cmdline_user_args().size() == 1:
+	if d["n"] == 6.0 and nick != "Гоша" and OS.get_cmdline_user_args().size() == 2:
 		var on: Array = d["who"].values().filter(func(b): return b["seat"] != "")
 		_ok(where + ": one of the two got the seat", on.size() == 1)
 	_ok(where, good, str(d["who"]) + ("" if good else "  WANT " + str(want)))
-	if d["n"] == 8.2 and nick != "Вася" and not OS.get_cmdline_user_args().has("--die"):
+	if d["n"] == 8.2 and nick != "Вася" and not OS.get_cmdline_user_args().has("--die") and not OS.get_cmdline_user_args().has("--ice"):
 		_ok(where + ": the phrase", d["who"].has("Вася") and d["who"]["Вася"]["said"] == "Привет, дом!")

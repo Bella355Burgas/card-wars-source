@@ -29,6 +29,8 @@ func _run() -> void:
 			var g: Dictionary = Walk.pick(place, p)
 			walks.append(Walk.still(place, g["zone"], g["p"]))
 		for s: Dictionary in Places.ALL[place]["seats"]:
+			if s.has("hidden"):
+				continue
 			walks.append(Walk.still(place, "", Vector2.ZERO, s["id"]))
 		if Places.ALL[place]["zones"].has("loft"):
 			walks.append(Walk.still(place, "loft", Vector2(262, 268)))

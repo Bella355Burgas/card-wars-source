@@ -6,6 +6,10 @@ extends Node2D
 
 const ASLEEP := preload("res://assets/house/jake_asleep.png")
 const AWAKE := preload("res://assets/house/jake.png")
+const REACHES := preload("res://assets/house/jake_reach.png")      # without the arm that he stretches
+const Arm = preload("res://scripts/ui/house/house_arm.gd")
+const SHOULDER := Vector2(436, 300)  # of that arm in his picture
+const HAND := Vector2(212, 362)      # ... and its hand when he lies
 const SIZE := Vector2(560, 800)      # of the picture
 const K := 0.36                      # pixels of the place in one of the picture
 const AXIS := 262.0                  # x of the middle of his body in it
@@ -31,10 +35,15 @@ const WOBBLE := 0.9
 const BUSY := RIDE + HOLD + DOWN + 0.15      # the next one can jump then
 
 var at := -99.0                      # clock of the house when somebody landed on his head
+var arm_at := -99.0                  # clock of the house when his arm goes up to the kitchen: ice is thrown there
+const ARM_UP := 0.5                  # seconds to the hatch
+const ARM_BACK := 1.5                # he pulls it back then
+const ARM := 2.15                    # and has it on his belly again
 var peeks := false                   # the pointer is on him: he opens an eye
 var _tex: Texture2D = ASLEEP
 var _drawn := -1.0
 var _gold: Node2D = null
+var _now := 0.0
 
 
 # ---------------------------------------------------------------- where he is
@@ -98,7 +107,7 @@ func _init() -> void:
 
 func _draw_gold() -> void:
 	var line := Curve2D.new()
-	for p: Array in [[Vector2(1128, 676), Vector2(18, -10)], [Vector2(1186, 652), Vector2(24, -6)], [Vector2(1238, 628), Vector2(22, -8)], [Vector2(1296, 624), Vector2(22, 4)], [Vector2(1340, 652), Vector2(14, 14)], [Vector2(1372, 690), Vector2(4, 8)], [Vector2(1330, 702), Vector2(-30, 3)], [Vector2(1240, 700), Vector2(-36, -2)], [Vector2(1160, 692), Vector2(-20, -3)], [Vector2(1128, 676), Vector2(-4, -8)]]:
+	for p: Array in [[Vector2(1128, 676), Vector2(18, -10)], [Vector2(1186, 652), Vector2(24, -6)], [Vector2(1238, 628), Vector2(22, -8)], [Vector2(1282, 628), Vector2(16, 4)], [Vector2(1312, 654), Vector2(10, 14)], [Vector2(1330, 688), Vector2(3, 8)], [Vector2(1300, 700), Vector2(-24, 3)], [Vector2(1240, 700), Vector2(-36, -2)], [Vector2(1160, 692), Vector2(-20, -3)], [Vector2(1128, 676), Vector2(-4, -8)]]:
 		line.add_point(p[0], -p[1], p[1])
 	var pts := line.tessellate(4, 3)
 	pts.remove_at(pts.size() - 1)
@@ -106,7 +115,7 @@ func _draw_gold() -> void:
 	var low := PackedVector2Array([Vector2(1100, 684), Vector2(1190, 684), Vector2(1290, 690), Vector2(1400, 676), Vector2(1400, 720), Vector2(1100, 720)])
 	for p in Geometry2D.intersect_polygons(pts, low):
 		_gold.draw_colored_polygon(p, Color8(222, 136, 10))
-	for c: Vector2 in [Vector2(1180, 670), Vector2(1222, 652), Vector2(1262, 676), Vector2(1290, 644), Vector2(1322, 672), Vector2(1156, 682)]:
+	for c: Vector2 in [Vector2(1180, 670), Vector2(1222, 652), Vector2(1250, 677), Vector2(1278, 648), Vector2(1300, 676), Vector2(1156, 682)]:
 		for k: Array in [[8.0, Color8(176, 100, 14)], [6.4, Color8(255, 212, 26)]]:
 			_gold.draw_set_transform(c, -0.1, Vector2(1.0, 0.64))
 			_gold.draw_circle(Vector2.ZERO, k[0], k[1], true, -1.0, true)
@@ -126,18 +135,32 @@ func _hull() -> PackedVector2Array:
 	return r
 
 
+## His arm goes up now. One at a time.
+func reach_up(now: float) -> void:
+	if now - arm_at > ARM:
+		arm_at = now
+
+
+## While his arm is up he takes nobody on his head: the next one waits till then.
+func free_at() -> float:
+	return maxf(at + BUSY, arm_at + ARM)
+
+
 func moving(now: float) -> bool:
-	return now - at < RIDE + HOLD + DOWN + WOBBLE
+	return now - arm_at < ARM + 0.2 or now - at < RIDE + HOLD + DOWN + WOBBLE
 
 
 func tick(now: float) -> void:
 	var t := now - at
 	var tex := AWAKE if t < RIDE + HOLD + DOWN + 0.6 or peeks or fmod(now, 8.0) > 7.2 else ASLEEP      # now and then he looks who is here
+	_now = now
+	if now - arm_at < ARM:
+		tex = REACHES
 	if tex != _tex:
 		_tex = tex
 		queue_redraw()
 	if moving(now):
-		_drawn = t
+		_drawn = t if t < 90.0 else 90.0
 		queue_redraw()
 	elif _drawn >= 0.0:
 		_drawn = -1.0
@@ -202,6 +225,31 @@ func _draw() -> void:
 	for l: PackedVector2Array in ink:
 		if l.size() > 1:
 			draw_polyline(l, INK, 2.8, true)
+	if _now - arm_at < ARM:
+		_draw_arm(c[0], c[1], k1)
+
+
+## His arm from the shoulder up into the hatch: the hand leaves his belly, the arm gets longer and longer behind it;
+## up there it bats the ice (it jerks), then it comes back.
+func _draw_arm(chest: Vector2, turn: float, k: float) -> void:
+	var t := _now - arm_at
+	var up := smoothstep(0.0, ARM_UP, t) - smoothstep(ARM_BACK, ARM, t)
+	var from := chest + ((SHOULDER - Vector2(AXIS, BAND_TOP)) * k).rotated(turn)
+	var lay := chest + ((HAND - Vector2(AXIS, BAND_TOP)) * k).rotated(turn)
+	var top := Vector2(1532, 96)
+	var jerk := sin((t - 0.85) * 34.0) * exp(-(t - 0.85) * 5.0) * 16.0 if t > 0.85 else 0.0
+	# the way of the hand, and the bow of the arm behind it
+	var out := from + Vector2(-34, -120)
+	var hand := lay.bezier_interpolate(out + Vector2(-60, 0), Vector2(1440, 380), top, up)
+	var far := from.distance_to(hand)
+	var a := from + Vector2(-6, -1).normalized().lerp(Vector2(0.15, -1), up) * far * 0.36
+	var b := hand + Vector2(-0.35 + 0.1 * up, 1.0).normalized() * far * 0.34 + Vector2(jerk, jerk * 0.4)
+	if up < 0.3:
+		b = b.lerp(hand + Vector2(20, -40), 1.0 - up / 0.3)
+	var line := PackedVector2Array()
+	for i in 37:
+		line.append(from.bezier_interpolate(a, b, hand, i / 36.0))
+	Arm.draw(self, line, k * 1.04, 0.0)
 
 
 ## The point of a row at this x of the picture.

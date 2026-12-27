@@ -17,6 +17,7 @@ const Places = preload("res://scripts/ui/house/house_places.gd")
 const Walk = preload("res://scripts/ui/house/house_walk.gd")
 const Scene = preload("res://scripts/ui/house/house_scene.gd")
 const Jake = preload("res://scripts/ui/house/house_jake.gd")
+const Swing = preload("res://scripts/ui/house/house_swing.gd")
 const HouseAvatar = preload("res://scripts/ui/house/house_avatar.gd")
 const Avatar = preload("res://scripts/net/avatar.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
@@ -27,6 +28,8 @@ const TouchInput = preload("res://scripts/ui/touch_input.gd")
 const LAYER := 40                    # over the menu, the windows and the players online
 const SAY_MAX := 60                  # characters of a phrase
 const SAY_EVERY := 1.5               # seconds between two phrases of ours
+const ICE_EVERY := 0.9                # seconds between two pieces of ice of ours
+const KNOCKS := 3                    # so often one knocks at the lid of the fridge from inside before it opens
 const SEND_EVERY := 0.3              # seconds between two messages about where we go: the last one goes
 const BAND_SECONDS := 0.42           # the black band covers the screen, and so long it leaves it
 const MENU_SHOT := "res://assets/house/menu.jpg"
@@ -64,6 +67,9 @@ var _to_send := {}
 var _said_at := -9.0
 var _bots := {}                      # nick -> clock when it does something next
 var _shake := 0.0
+var _ice_at := -9.0
+var _held := 0.0                     # till then we stay on the fridge: our ice is on its way
+var _knocks := 0
 var _snail_in := ""                   # the place where the snail hides this time
 
 
@@ -356,6 +362,10 @@ func _input(e: InputEvent) -> void:
 		return
 	if me.hit(at):
 		return
+	if me.walk != null and me.walk.shows(clock - me.walk_at):
+		return
+	if _throw(at):
+		return
 	if TouchInput.finger and scene.arrow_hit(at) == "":
 		# a finger does not hover: a tap on a player shows the nick for a while
 		for a: HouseAvatar in _here():
@@ -381,7 +391,7 @@ func goal_at(at: Vector2) -> Dictionary:
 	if way != "":
 		return {"k": "exit", "id": way}
 	for s: Dictionary in scene.data["seats"]:
-		if s.has("step"):
+		if s.has("step") or s.has("hidden"):
 			continue
 		if s.has("click"):
 			if Places.inside(s["click"], at) and near == INF:
@@ -429,7 +439,7 @@ func _ask_way() -> void:
 ## Who sits there (or is on the way there).
 func _taken(seat: String) -> HouseAvatar:
 	for a: HouseAvatar in _here():
-		if a != me and a.walk != null and a.walk.end["seat"] == seat:
+		if a != me and a.walk != null and (a.walk.end["seat"] == seat or seat == "fridge" and a.walk.end["seat"] == "cold"):
 			return a
 	return null
 
@@ -440,8 +450,19 @@ func _here() -> Array:
 
 ## Our avatar goes there: at once, or when the jump it is in is over.
 func go(goal: Dictionary) -> void:
-	if busy or me.walk == null:
+	if busy or me.walk == null or clock < _held:
 		return
+	if me.walk.end["seat"] == "cold":
+		# whatever is clicked, it is a knock at the lid; the last one opens it
+		if me.moving(clock):
+			return
+		_knocks += 1
+		if _knocks < KNOCKS:
+			me.start(Walk.plan(place, me.walk.end, {"k": "seat", "id": "cold"}), clock)
+			_tell({"k": "seat", "id": "cold"})
+			return
+		var from := Places.seat_of(place, "cold")
+		goal = {"k": "go", "zone": "floor", "p": Walk.nearest(place, "floor", from["from"] + Vector2(75, 40)).round()}
 	if goal["k"] == "seat" and me.walk.end["seat"] == goal["id"] and _next.is_empty():
 		if not me.moving(clock):
 			_again(goal["id"])
@@ -494,6 +515,8 @@ func _point() -> void:
 			a.hover(a == top)
 	var id := ""
 	var hand := false
+	if top != null and top != me and me.walk != null and me.walk.end["seat"] == "fridge":
+		hand = true                      # ice at them
 	if top == null:
 		if scene.on_bmo(at) or scene.snail != null and scene.snail.hit(at):
 			hand = true
@@ -520,6 +543,18 @@ func _landed(leg: Dictionary, a: HouseAvatar) -> void:
 	if a.place != place:
 		return
 	var quiet := 0.0 if a == me else -8.0
+	if leg.has("into"):
+		match leg["into"]:
+			"pond":
+				scene.splash(leg["b"], a.d)
+				UI.sfx("land", 0.1, quiet)
+			"well":
+				scene.splash(Vector2(Walk.WELL.x, 908), 62.0, 2.0)
+				UI.sfx("land", 0.05, quiet)
+				UI.sfx("floop", 0.05, quiet - 4.0)
+			"swing":
+				UI.sfx("place", 0.08, quiet - 6.0)
+		return
 	if leg.get("seat", "") == "die":
 		# online the server throws the die, so all see the same number; ours may still be on its way
 		var number: int = a.walk.roll
@@ -542,15 +577,129 @@ func _on_arrived(a: HouseAvatar) -> void:
 		_gone(a)
 
 
-## Jake carries one at a time: who comes to him while he is busy waits before the jump; then they go one by one.
-func _jake_line(delta: float) -> void:
-	if scene.jake == null:
+# ================================================================ the fridge and the ice
+
+## The one who comes out of the fridge, and the lid: as those on their way have it.
+func _lid(delta: float) -> void:
+	if scene.fridge == null:
 		return
+	var open_ := -1.0
+	for a: HouseAvatar in _here():
+		if a.walk != null:
+			open_ = maxf(open_, a.walk.lid(clock - a.walk_at))
+	if open_ < 0.0:
+		open_ = maxf(0.0, scene.fridge.lid - delta * 6.0)
+	scene.fridge.open(open_)
+
+
+## A click while we stand on the edge of the fridge: on a player or on a place at the table: ice flies there.
+func _throw(at: Vector2) -> bool:
+	if scene.fridge == null or me.walk == null or me.walk.end["seat"] != "fridge" or me.moving(clock) or not _next.is_empty():
+		return false
+	var who: HouseAvatar = null
+	for a: HouseAvatar in _here():
+		if a != me and a.hit(at, 30.0 * _unit()) and (who == null or a.z_index > who.z_index):
+			who = a
+	var seat := ""
+	if who == null:
+		for s: Dictionary in scene.data["seats"]:
+			if s.has("round") and at.distance_to(s["at"] - Vector2(0, float(s["round"]) * 0.5)) < float(s["round"]):
+				seat = s["id"]
+	elif who.walk != null and who.walk.end["seat"].begins_with("sofa"):
+		seat = who.walk.end["seat"]
+	if who == null and seat == "":
+		return false
+	if clock - _ice_at < ICE_EVERY or clock < _held:
+		return true
+	_ice_at = clock
+	_held = clock + (3.0 if seat != "" else 0.5)       # till the ice comes back
+	if _joined:
+		_send({"op": "h_ice", "i": seat} if seat != "" else {"op": "h_ice", "to": who.nick})
+	else:
+		_ice(me, who, seat)
+	return true
+
+
+## Down in the store: somebody throws ice in the kitchen, Jake's arm goes up through the hatch.
+func _jake_reaches() -> void:
+	if scene.jake != null:
+		scene.jake.reach_up(clock)
+		UI.sfx("floop", 0.05, -8.0)
+
+
+func _ice(by: HouseAvatar, to: HouseAvatar, seat: String) -> void:
+	var spot := Vector2.ZERO
+	if seat != "":
+		var s := Places.seat_of(place, seat)
+		if s.is_empty():
+			return
+		spot = s["at"] - Vector2(0, Places.diameter(place, s["at"].y + s["lift"]) * 0.5)
+	if by == me and seat != "":
+		_held = clock + 3.0
+	if not scene.fridge.hit.is_connected(_ice_hits):
+		scene.fridge.hit.connect(_ice_hits)
+	by.bounce(clock)
+	scene.fridge.throw(by, to, seat, spot, clock)
+	UI.sfx("attack", 0.08, 0.0 if by == me else -8.0)
+
+
+## The ice is where it flew: a player on the table or on the floor is thrown back (their own game tells the others
+## where to), Jake's hand bats it away, or it comes back to the one who threw it.
+func _ice_hits(d: Dictionary) -> void:
+	var by: HouseAvatar = d["by"] if is_instance_valid(d["by"]) else null
+	if d.has("swat"):
+		UI.sfx("hit", 0.05)
+		if by == me:
+			m.get_node("/root/Sfx").hero_voice("jake", "floop", 1.0, true)
+		return
+	UI.sfx("glass_break" if d["back"] else "glass_crack", 0.05, -3.0)
+	if d["back"]:
+		if by == me:
+			_held = 0.0
+		if by == null or by.walk == null or by.place != place or by.walk.end["seat"] != "fridge":
+			return
+		if by == me:
+			_knocks = 0
+			_next = {}
+			me.start(Walk.plan(place, me.walk.end, {"k": "seat", "id": "cold"}), clock)
+		else:
+			_send_to(by, {"k": "seat", "id": "cold"})
+		return
+	var to: HouseAvatar = d["to"] if is_instance_valid(d["to"]) else null
+	if to == null or to.walk == null or to.place != place or to.walk.end["seat"] != "" or to.walk.exit != "":
+		return
+	to.bounce(clock)
+	if to == me:
+		_held = 0.0
+		var turn: Dictionary = me.walk.turn_off(clock - me.walk_at)
+		if not turn.is_empty():
+			_next = {"at": clock + turn["wait"], "goal": _knock(me), "from": turn["from"]}
+			_do_next()
+	elif not _joined:
+		_send_to(to, _knock(to))
+
+
+## Where ice from the fridge throws the one it hits: away from it, down on the floor.
+func _knock(a: HouseAvatar) -> Dictionary:
+	var zone: String = a.walk.end["zone"]
+	var on_floor: Vector2 = a.position + Vector2(0, Places.lift(place, zone))
+	var away: Vector2 = (on_floor - Vector2(300, 575)).normalized()
+	var far := 1.5 if Places.lift(place, zone) == 0.0 else 2.6
+	var p := Walk.nearest(place, "floor", on_floor + away * a.d * far)
+	return {"k": "hit", "zone": "floor", "p": p.round()}
+
+
+## Jake and the swing carry one at a time: who comes while they are busy waits before the jump; then they go one by one.
+func _line(delta: float) -> void:
+	var carrier: Node2D = scene.jake if scene.jake != null else scene.swing
+	if carrier == null:
+		return
+	var free_at: float = scene.jake.free_at() if scene.jake != null else scene.swing.at + Swing.BUSY
 	var line := []
 	for a: HouseAvatar in _here():
-		if a.walk == null or a.walk.exit != "jake" or a.rides == a.walk:
+		if a.walk == null or a.walk.queue == "" or a.rides == a.walk:
 			continue
-		if clock - a.walk_at + delta < a.walk.legs[-2]["t"]:
+		if clock - a.walk_at + delta < a.walk.legs[a.walk.queue_leg]["t"]:
 			continue
 		if a.waits != a.walk:
 			a.waits = a.walk
@@ -559,14 +708,19 @@ func _jake_line(delta: float) -> void:
 	if line.size() > 1:
 		line.sort_custom(func(x, y): return x.waits_at < y.waits_at)
 	for a: HouseAvatar in line:
-		var hop: Dictionary = a.walk.legs[-2]
-		var lands: float = clock + hop["s"]
-		if lands < scene.jake.at + Jake.BUSY:
+		var hop: Dictionary = a.walk.legs[a.walk.queue_leg]
+		# when it is on it: after this jump, or after the next one (over the bench)
+		var on: Dictionary = a.walk.legs[a.walk.legs.find_custom(func(l): return l["kind"] in ["ride", "swing"])]
+		var lands: float = clock + on["t"] - hop["t"]
+		if lands < free_at:
 			a.walk_at = clock - hop["t"] + 0.001
 			continue
 		a.rides = a.walk
 		a.walk_at = clock - hop["t"]
-		scene.jake.at = lands
+		carrier.at = lands
+		free_at = INF
+		if scene.jake == null:
+			continue
 		if a == me:
 			m.get_node("/root/Sfx").hero_voice("jake", "floop", 1.0, true)
 		UI.sfx("floop", 0.05, 0.0 if a == me else -8.0)
@@ -574,13 +728,14 @@ func _jake_line(delta: float) -> void:
 
 ## Those who come to Jake while others are there stop beside them, not on them.
 func _by_jake(goal: Dictionary, who: HouseAvatar) -> Dictionary:
-	if goal["k"] == "exit" and goal["id"] == "jake":
-		var foot: Vector2 = Places.exit_of(place, "jake")["foot"]
+	if goal["k"] == "exit" and goal["id"] in ["jake", "swing"]:
+		var foot: Vector2 = Places.exit_of(place, goal["id"])["foot"]
+		var k := 1.0 if goal["id"] == "jake" else 0.4
 		var free := func(p: Vector2) -> bool:
-			return not _here().any(func(a): return a != who and a.walk != null and a.rides != a.walk and a.walk.exit == "jake" and a.foot.distance_to(p) < 60.0)
-		for by: Vector2 in [Vector2.ZERO, Vector2(-70, 65), Vector2(75, 85), Vector2(-115, -20), Vector2(-15, 150), Vector2(-170, 90), Vector2(150, 130)]:
-			if free.call(foot + by):
-				foot += by
+			return not _here().any(func(a): return a != who and a.walk != null and a.rides != a.walk and a.walk.queue != "" and a.foot.distance_to(p) < 60.0 * k)
+		for by: Vector2 in [Vector2.ZERO, Vector2(-70, 65), Vector2(75, 85), Vector2(-115, -20), Vector2(-15, 150), Vector2(-170, 90), Vector2(150, 130)] if k == 1.0 else [Vector2.ZERO, Vector2(-75, -4), Vector2(-150, 0), Vector2(-225, 8), Vector2(-300, 16)]:
+			if free.call(foot + by * k):
+				foot += by * k
 				break
 		who.foot = foot
 		goal = goal.duplicate()
@@ -807,6 +962,14 @@ func _gone(a: HouseAvatar) -> void:
 ##   The die ("i": "die") is thrown by the server at every h_go to it: the others get "n" (1..100) in that h_go, we get
 ##        <- {"op": "h_go", "r": "roll", "i": "die", "n"}. It is never "taken" for the one who comes: the one who sits
 ##           on it gets "taken" and makes room.
+##   The fridge of the kitchen: "fridge" is its edge, "cold" is in it; who is on either has both. From the edge one throws:
+##   -> {"op": "h_ice", "to": nick} at a player | {"op": "h_ice", "i": seat} at a place at the table (free or not)
+##        <- to all there, us too: {"op": "h_ice", "nick": who threw, "to": nick} it hits: the game of the one who is hit
+##           sends {"op": "h_go", "k": "hit", "z", "x", "y"}, where it falls: it is a "go" that is drawn as a fall
+##        <- or {"op": "h_ice", "nick", "i": seat}: Jake bats it back. The server writes that the thrower is on "cold" now,
+##           each game draws it by itself. In it every h_go to "cold" is a knock at the lid; the way out is a usual "go".
+##        <- to those in the store then: {"op": "h_arm"}: they see Jake's arm go up through the hatch
+##   The swing of the street ("exit", "swing") is a way that ends in the same place, at the well.
 ##   -> {"op": "h_say", "text": up to 60 characters}   <- to the others there: {"op": "h_say", "nick", "text"}
 ##   -> {"op": "h_leave"}  (the menu; a lost link too)  <- to the others there: {"op": "h_out", "nick"}
 ## A message is 40-90 bytes. The client sends h_go not more often than once in SEND_EVERY (the last click wins),
@@ -821,7 +984,7 @@ func _send(op: Dictionary) -> void:
 ## Where we go, not more often than SEND_EVERY; what was sent too early goes later (_flush).
 func _tell(goal: Dictionary) -> void:
 	var op := {"op": "h_go", "k": goal["k"]}
-	if goal["k"] == "go":
+	if goal["k"] in ["go", "hit"]:
 		op["z"] = goal["zone"]
 		op["x"] = int(goal["p"].x)
 		op["y"] = int(goal["p"].y)
@@ -905,6 +1068,17 @@ func on_server(d: Dictionary) -> void:
 			var goal := _goal(d)
 			if a != null and a.place == place and a.walk != null and not goal.is_empty():
 				_send_to(a, goal)
+		"h_ice":
+			var by: HouseAvatar = me if nick.to_lower() == me.nick.to_lower() else others.get(nick.to_lower())
+			if scene.fridge == null or by == null or by.place != place:
+				return
+			var seat := str(d.get("i", ""))
+			var at := str(d.get("to", "")).to_lower()
+			var to: HouseAvatar = me if at == me.nick.to_lower() else others.get(at)
+			if seat != "" or to != null and to.place == place:
+				_ice(by, to, seat)
+		"h_arm":
+			_jake_reaches()
 		"h_say":
 			var a: HouseAvatar = others.get(nick.to_lower())
 			if a != null:
@@ -914,10 +1088,10 @@ func on_server(d: Dictionary) -> void:
 ## What a message says about where a player goes; {} when it is not of this place.
 func _goal(d: Dictionary) -> Dictionary:
 	var k := str(d.get("k", ""))
-	if k == "go":
+	if k in ["go", "hit"]:
 		var zone := str(d.get("z", ""))
 		if scene.data["zones"].has(zone):
-			return {"k": "go", "zone": zone, "p": Walk.nearest(place, zone, Vector2(float(d.get("x", 0)), float(d.get("y", 0))))}
+			return {"k": k, "zone": zone, "p": Walk.nearest(place, zone, Vector2(float(d.get("x", 0)), float(d.get("y", 0))))}
 	elif k == "seat" and not Places.seat_of(place, str(d.get("i", ""))).is_empty():
 		return {"k": "seat", "id": str(d["i"]), "n": clampi(int(d.get("n", 0)), 0, 100)}
 	elif k == "exit" and not Places.exit_of(place, str(d.get("i", ""))).is_empty():
@@ -927,6 +1101,8 @@ func _goal(d: Dictionary) -> Dictionary:
 
 func _where(d: Dictionary) -> Walk:
 	var g := _goal(d)
+	if not g.is_empty() and g["k"] == "exit" and g["id"] == "swing":
+		return Walk.still(place, "floor", Places.exit_of(place, "swing")["land"])
 	if g.is_empty() or g["k"] == "exit":
 		return Walk.still(place, "floor", scene.data["start"])
 	return Walk.still(place, "", Vector2.ZERO, g["id"]) if g["k"] == "seat" else Walk.still(place, g["zone"], g["p"])
@@ -966,18 +1142,21 @@ func _faces() -> void:
 
 # ================================================================ players for the test
 
+static func _hero_face(id: String) -> Texture2D:
+	var img := Avatar.hero_image(id, true) if CardDB.has_hero_card(id) else null
+	if img == null:
+		return null
+	var side := mini(img.get_width(), img.get_height())
+	img = img.get_region(Rect2i((img.get_width() - side) / 2, 0, side, side))
+	img.convert(Image.FORMAT_RGB8)
+	img.resize(192, 192, Image.INTERPOLATE_LANCZOS)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
 func _make_fakes() -> void:
 	for i in FAKES.size():
-		var img := Avatar.hero_image(FAKES[i][1], true) if CardDB.has_hero_card(FAKES[i][1]) else null
-		var tex: Texture2D = null
-		if img != null:
-			var side := mini(img.get_width(), img.get_height())
-			img = img.get_region(Rect2i((img.get_width() - side) / 2, 0, side, side))
-			img.convert(Image.FORMAT_RGB8)
-			img.resize(192, 192, Image.INTERPOLATE_LANCZOS)
-			img.generate_mipmaps()
-			tex = ImageTexture.create_from_image(img)
-		var a := _avatar(FAKES[i][0], tex, false)
+		var a := _avatar(FAKES[i][0], _hero_face(FAKES[i][1]), false)
 		others[a.nick.to_lower()] = a
 		a.place = "street" if i < 2 else Places.ORDER[i]
 		var p: Vector2 = Places.ALL[a.place]["start"] + Vector2(-170 - 160 * i, 20) * (1.0 if i < 2 else 0.3)
@@ -987,7 +1166,19 @@ func _make_fakes() -> void:
 
 ## Now and then one of them goes somewhere; those in other places only think about it.
 func _bot_tick() -> void:
+	if scene.jake != null and clock > _bots.get("", 6.0):
+		_bots[""] = clock + randf_range(9.0, 16.0)      # as if somebody threw ice up there
+		_jake_reaches()
 	for a: HouseAvatar in others.values():
+		if a.place == place and a.walk != null and a.walk.end["seat"] == "cold" and clock >= _bots.get(a.nick, INF) and not a.moving(clock):
+			_bots[a.nick] = clock + 4.0
+			_send_to(a, {"k": "go", "zone": "floor", "p": Vector2(420, 660)})
+			continue
+		if a.place == place and a.walk != null and a.walk.end["seat"] == "fridge" and clock >= _bots.get(a.nick, INF) and not a.moving(clock) and scene.fridge != null and not scene.fridge.busy() and randf() < 0.75:
+			_bots[a.nick] = clock + 3.5
+			if me.visible and not busy and me.walk.exit == "" and me.walk.end["seat"] != "cold":
+				_ice(a, me, me.walk.end["seat"] if me.walk.end["seat"].begins_with("sofa") else "")
+				continue
 		if clock < _bots.get(a.nick, INF) or a.moving(clock):
 			continue
 		_bots[a.nick] = clock + randf_range(2.0, 5.5)
@@ -1006,7 +1197,7 @@ func _bot_tick() -> void:
 		if luck < 0.22 and not busy:
 			goal = {"k": "exit", "id": data["exits"].filter(func(e): return not e.has("hidden")).pick_random()["id"]}
 		elif luck < 0.45:
-			var s: Dictionary = data["seats"].pick_random()
+			var s: Dictionary = data["seats"].filter(func(x): return not x.has("hidden")).pick_random()
 			if _taken(s["id"]) == null and me.walk.end["seat"] != s["id"]:
 				goal = {"k": "seat", "id": s["id"]}
 		elif luck < 0.52:
@@ -1039,7 +1230,7 @@ class Ticker extends Node:
 		h.clock += delta
 		h._do_next()
 		h._flush()
-		h._jake_line(delta)
+		h._line(delta)
 		for a in h.others.values():
 			if a.has_meta("next") and h.clock >= a.get_meta("next")["at"]:
 				var n: Dictionary = a.get_meta("next")
@@ -1050,6 +1241,7 @@ class Ticker extends Node:
 		if h.me.walk != null:
 			h.me.tick(h.clock)
 		h._doors()
+		h._lid(delta)
 		h.scene.tick(h.clock, delta)
 		h._camera(delta)
 		h._ask_way()

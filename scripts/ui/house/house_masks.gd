@@ -28,4 +28,6 @@ const RECTS := {
 	"living/sofa": Rect2(368, 338, 259, 266),
 	"living/table": Rect2(579, 496, 161, 126),
 	"bedroom/drawer": Rect2(1715, 402, 310, 153),
+	"street/swing": Rect2(1231, 658, 75, 120),
+	"street/well": Rect2(309, 839, 93, 113),
 }

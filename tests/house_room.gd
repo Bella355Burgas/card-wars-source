@@ -16,6 +16,8 @@ const GO := 250                      # ms between two ways of a player that are 
 const SAY := 1000                    # ms between two phrases
 const ENTER := 400                   # ms between two places
 const SAY_MAX := 60
+const ICE := 800                     # ms between two pieces of ice
+const FRIDGE := ["fridge", "cold"]   # its edge and the inside of it: one player has both
 const DIE := "die"                   # the D100 of the living room
 
 var send := Callable()
@@ -32,7 +34,7 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 		if players.has(nick) and now - int(players[nick]["in"]) < ENTER:
 			return
 		_out(nick)
-		players[nick] = {"p": place, "at": {}, "go": -GO, "say": -SAY, "in": now, "wait": {}}
+		players[nick] = {"p": place, "at": {}, "go": -GO, "say": -SAY, "in": now, "ice": -ICE, "wait": {}}
 		var all := []
 		for other: String in players:
 			if other != nick and players[other]["p"] == place:
@@ -55,6 +57,8 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			if not go.is_empty():
 				p["wait"] = go
 				_go(nick, now)
+		"h_ice":
+			_ice(nick, d, now)
 		"h_say":
 			var text := str(d.get("text", "")).strip_edges().left(SAY_MAX)
 			if text != "" and now - int(p["say"]) >= SAY:
@@ -83,7 +87,7 @@ func _go(nick: String, now: int) -> void:
 	if go["k"] == "seat":
 		for other: String in players:
 			var o: Dictionary = players[other]
-			if other != nick and o["p"] == p["p"] and o["at"].get("k", "") == "seat" and o["at"]["i"] == go["i"]:
+			if other != nick and o["p"] == p["p"] and o["at"].get("k", "") == "seat" and (o["at"]["i"] == go["i"] or FRIDGE.has(go["i"]) and FRIDGE.has(o["at"]["i"])):
 				if go["i"] == DIE:
 					# the die is for all: who sits on it makes room for the next one
 					send.call(other, {"op": "h_go", "r": "taken", "i": DIE})
@@ -100,11 +104,41 @@ func _go(nick: String, now: int) -> void:
 	_tell(nick, d)
 
 
+## From the edge of the fridge: at a player, or at a place at the table: that one comes back, the thrower is in the fridge.
+func _ice(nick: String, d: Dictionary, now: int) -> void:
+	var p: Dictionary = players[nick]
+	if p["at"].get("k", "") != "seat" or p["at"]["i"] != "fridge" or now - int(p["ice"]) < ICE:
+		return
+	var seat := str(d.get("i", "")).left(16)
+	var to := str(d.get("to", ""))
+	if players.has(to) and to != nick and players[to]["p"] == p["p"]:
+		var at: Dictionary = players[to]["at"]
+		seat = at["i"] if at.get("k", "") == "seat" else ""
+	elif seat == "":
+		return
+	if seat != "" and not seat.begins_with("sofa"):
+		return
+	p["ice"] = now
+	var say := {"op": "h_ice", "nick": nick}
+	if seat != "":
+		say["i"] = seat
+		p["wait"] = {}
+		p["at"] = {"op": "h_go", "k": "seat", "i": "cold"}
+		# those down in the store see his arm go up
+		for other: String in players:
+			if players[other]["p"] == "store":
+				send.call(other, {"op": "h_arm"})
+	else:
+		say["to"] = to
+	send.call(nick, say)
+	_tell(nick, say)
+
+
 func _clean(d: Dictionary) -> Dictionary:
 	match str(d.get("k", "")):
-		"go":
+		"go", "hit":
 			if d.get("x") is int and d.get("y") is int:
-				return {"op": "h_go", "k": "go", "z": str(d.get("z", "")).left(16), "x": clampi(d["x"], 0, 4000), "y": clampi(d["y"], 0, 4000)}
+				return {"op": "h_go", "k": str(d["k"]), "z": str(d.get("z", "")).left(16), "x": clampi(d["x"], 0, 4000), "y": clampi(d["y"], 0, 4000)}
 		"seat", "exit":
 			return {"op": "h_go", "k": str(d["k"]), "i": str(d.get("i", "")).left(16)}
 	return {}

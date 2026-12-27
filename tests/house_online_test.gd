@@ -2,7 +2,7 @@ extends "res://tests/zoom_test.gd"
 ## One game of the test of the house between several (start house_online_server.gd first):
 ##   godot --path . -s res://tests/house_online_test.gd -- <output_dir> 1 --nick=<nick> --role=a|b|c|late --relay ws://127.0.0.1:18978
 ## a and b want the same seat at the same moment, c clicks 20 times in two seconds and says something; a and b go
-## into the store, a comes back (with --jake both ask Jake at the same moment); «late» comes in the middle; c leaves.
+## into the store, a comes back (with --jake both ask Jake at the same moment; --die: the D100; --ice: the fridge); «late» comes in the middle; c leaves.
 
 var h
 var nick := ""
@@ -35,6 +35,14 @@ func _run() -> void:
 	if _arg("role") == "late":
 		await h.entered
 		h.go(h.goal_at(Vector2(1240, 1000)))
+		if OS.get_cmdline_user_args().has("--ice"):
+			h._change("store", "door")
+			var jake = h.scene.jake
+			for i in 200:
+				if jake.arm_at > 0.0:
+					break
+				await _wait(0.1)
+			print("ICE down in the store: Jake's arm went up: %s" % (jake.arm_at > 0.0))
 	await _wait(60.0)
 	quit(1)
 
@@ -81,6 +89,43 @@ func _play() -> void:
 			h.go(h.goal_at(Vector2(349, 680)))    # somebody sits there
 		await _wait({"a": 6.0, "b": 6.0, "c": 17.0}[_arg("role")])
 		print("DIE %s saw %s, sits on %s" % [nick, scene.rolled, h.me.walk.end["seat"]])
+		return
+	if OS.get_cmdline_user_args().has("--ice"):
+		# a throws from the fridge at b on the table, then at c who sits; c swims in the pond before that, b swings
+		if _arg("role") == "c":
+			h.go(h.goal_at(Vector2(1210, 930)))
+			await _wait(2.8)
+		elif _arg("role") == "b":
+			h.go({"k": "seat", "id": "bench"})
+			await _wait(3.2)
+		h._change("kitchen", "trunk")
+		await _wait(3.4 if _arg("role") == "a" else 2.2)
+		match _arg("role"):
+			"a":
+				h.go({"k": "seat", "id": "fridge"})
+				await _wait(8.0)
+				h._throw(h.others["боря"].middle())
+				await _wait(4.6)
+				var b = h.others["боря"]
+				print("ICE a: b is on the %s at %s" % [b.walk.end["zone"], b.walk.end["p"]])
+				h._throw(h.others["вася"].middle())
+				await _wait(3.2)
+				print("ICE a: we are on %s" % h.me.walk.end["seat"])
+				for i in 3:
+					h.go({"k": "go", "zone": "floor", "p": Vector2(700, 640)})
+					await _wait(0.8)
+				await _wait(1.0)
+				print("ICE a: out at %s" % h.me.walk.end["p"])
+			"b":
+				h.go({"k": "go", "zone": "table", "p": Vector2(800, 365)})
+				await _wait(10.6)
+				print("ICE b: we are on the %s at %s" % [h.me.walk.end["zone"], h.me.walk.end["p"]])
+			"c":
+				h.go({"k": "seat", "id": "sofa6"})
+				await _wait(13.8)
+				print("ICE c: a is on %s, b on the %s" % [h.others["аня"].walk.end["seat"], h.others["боря"].walk.end["zone"]])
+				await _wait(3.6)
+				print("ICE c: a out at %s, ice %s" % [h.others["аня"].walk.end["p"], h.others["аня"]._mat.get_shader_parameter("frost")])
 		return
 	match _arg("role"):
 		"a":

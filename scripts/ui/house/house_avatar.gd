@@ -31,6 +31,10 @@ var d := 60.0
 var _shade: Node2D = null
 var _body: Node2D = null
 var _tag: Node2D = null
+var _ice: Node2D = null              # the ice on it when it comes out of the fridge
+var _rings: Node2D = null            # on the water round it
+var _hidden := false                 # in the well, in the fridge
+var _thaw: Tween = null
 var _mat := ShaderMaterial.new()
 var _leg := -1
 var _said := ""
@@ -49,6 +53,10 @@ func _init() -> void:
 	_mat.shader = S_IDLE
 	_mat.set_shader_parameter("phase", randf() * TAU)
 	_body.material = _mat
+	_ice = Node2D.new()
+	_ice.visible = false
+	_ice.draw.connect(_draw_ice)
+	_body.add_child(_ice)
 	_tag = _part(_draw_tag)
 	_tag.z_as_relative = false
 	_tag.z_index = 4000
@@ -77,6 +85,12 @@ func start(w: Walk, now: float) -> void:
 	_came = false
 	_mat.set_shader_parameter("dark", 0.0)
 	tick(now)
+
+
+## It gives a little: something has hit it, or it has thrown something.
+func bounce(now: float) -> void:
+	_landed_at = now
+	_still = false
 
 
 ## It is looked at once more though it stands still: it has come into another picture.
@@ -108,17 +122,26 @@ func tick(now: float) -> void:
 	# it gives a little when it has come down
 	var after := now - _landed_at
 	if after < 0.6:
-		squash += exp(-after * 8.0) * cos(after * 24.0) * 0.16
+		squash += exp(-after * 8.0) * cos(after * 24.0) * (0.05 if s.has("firm") else 0.16)
 	var h: float = s["h"]
 	position = s["p"]
 	var going := t < walk.length
-	_body.position = Vector2(0, -d * 0.5 * (1.0 - squash))
+	_hidden = s.get("hide", false)
+	_body.visible = not _hidden
+	var sink: float = s.get("sink", 0.0) * d
+	_water(sink, k)
+	_body.position = Vector2(0, sink - d * 0.5 * (1.0 - squash))
 	_body.scale = Vector2(k * (1.0 + squash * 0.6), k * (1.0 - squash))
 	_body.rotation = s["turn"]
+	# the line of the water, or of the wall of the well, in the pixels of the body
+	var line: float = 0.0 if sink > 0.0 else s.get("cut", INF) - position.y
+	var up := Vector2.DOWN.rotated(-_body.rotation)
+	_mat.set_shader_parameter("cut", Vector3(up.x, up.y, minf(1000.0, (line - _body.position.y) / maxf(k, 0.01))))
+	_mat.set_shader_parameter("wet", 1.0 if sink > 0.0 else 0.0)
 	_shade.position = Vector2(0, h)
 	var air := 1.0 / (1.0 + h / d * 0.9)
 	_shade.scale = Vector2(k, k) * (0.55 + 0.45 * air)
-	_shade.modulate.a = air * (0.0 if s["z"] == "top" and walk.exit != "" else 1.0)
+	_shade.modulate.a = 0.0 if sink > 0.0 or _hidden or s.has("bare") or s.get("cut", INF) < INF else air * (0.0 if s["z"] == "top" and walk.exit != "" else 1.0)
 	_tag.position = Vector2(0, -d - 6.0 * unit)
 	_mat.set_shader_parameter("calm", 0.0 if going else 1.0)
 	if scene != null:
@@ -129,6 +152,8 @@ func tick(now: float) -> void:
 	if s["leg"] != _leg:
 		var was: Dictionary = walk.legs[clampi(_leg, 0, walk.legs.size() - 1)] if not walk.legs.is_empty() else {}
 		_leg = s["leg"]
+		if _leg < walk.legs.size() and walk.legs[_leg].has("frost"):
+			freeze()
 		if was.get("kind", "") == "hop":
 			_landed_at = now
 			landed.emit(was)
@@ -137,6 +162,79 @@ func tick(now: float) -> void:
 	if not going and not _came:
 		_came = true
 		arrived.emit()
+
+
+## The rings on the water while it swims.
+func _water(sink: float, k: float) -> void:
+	if sink > 0.0 and _rings == null:
+		_rings = Node2D.new()
+		var look := ShaderMaterial.new()
+		look.shader = preload("res://shaders/house_ring.gdshader")
+		look.set_shader_parameter("phase", randf())
+		_rings.material = look
+		var white := GradientTexture2D.new()
+		white.width = 4
+		white.height = 4
+		_rings.draw.connect(func(): _rings.draw_texture_rect(white, Rect2(-105, -34, 210, 68), false))
+		add_child(_rings)
+		move_child(_rings, 0)
+	if _rings != null:
+		_rings.visible = sink > 0.0
+		_rings.scale = Vector2(k, k)
+
+
+const THAW := 9.0                    # seconds
+
+## Out of the fridge: all in ice, it thaws little by little and drips.
+func freeze() -> void:
+	if _thaw != null:
+		_thaw.kill()
+	_ice.visible = true
+	_ice.modulate.a = 1.0
+	_ice.queue_redraw()
+	_mat.set_shader_parameter("frost", 1.0)
+	_thaw = create_tween()
+	_thaw.tween_interval(1.2)
+	_thaw.tween_method(func(v: float): _mat.set_shader_parameter("frost", v), 1.0, 0.0, THAW - 1.2)
+	_thaw.parallel().tween_property(_ice, "modulate:a", 0.0, (THAW - 1.2) * 0.75)
+	_thaw.tween_callback(func(): _ice.visible = false)
+	var drops := CPUParticles2D.new()
+	drops.amount = 9
+	drops.lifetime = 0.75
+	drops.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	drops.emission_rect_extents = Vector2(d * 0.36, d * 0.08)
+	drops.position = Vector2(0, -d * 0.3)
+	drops.gravity = Vector2(0, d * 5.0)
+	drops.direction = Vector2.DOWN
+	drops.spread = 5.0
+	drops.initial_velocity_max = 4.0
+	drops.texture = preload("res://scripts/ui/house/house_fridge.gd").puff(12, Color(0.55, 0.85, 1.0, 0.95), 0.7)
+	drops.scale_amount_min = d / 260.0
+	drops.scale_amount_max = d / 150.0
+	add_child(drops)
+	_thaw.parallel().tween_callback(func():
+		drops.emitting = false
+		get_tree().create_timer(1.0).timeout.connect(drops.queue_free))
+
+
+## Icicles under it and splinters of ice on it, in the 100 pixels of the body.
+func _draw_ice() -> void:
+	var ink := Color8(52, 104, 138)
+	for c: Array in [[-34.0, 15.0, 8.0], [-22.0, 27.0, 9.0], [-9.0, 19.0, 8.0], [4.0, 31.0, 10.0], [18.0, 21.0, 8.0], [30.0, 25.0, 8.0], [40.0, 12.0, 6.0]]:
+		var y: float = sqrt(maxf(0.0, 47.0 * 47.0 - c[0] * c[0])) - 6.0
+		var tip := PackedVector2Array([Vector2(c[0] - c[2] * 0.6, y), Vector2(c[0] + c[2] * 0.6, y - 1.0), Vector2(c[0] + 1.0, y + c[1])])
+		_ice.draw_colored_polygon(tip, Color8(190, 232, 250, 235))
+		_ice.draw_line(Vector2(c[0] - c[2] * 0.2, y + 2.0), Vector2(c[0] + 0.4, y + c[1] * 0.62), Color.WHITE, 1.8, true)
+		_ice.draw_polyline(PackedVector2Array([tip[0], tip[2], tip[1]]), ink, 1.8, true)
+	for c: Array in [[-1.95, 1.0], [-1.25, 1.25], [-2.7, 0.85], [-0.45, 0.9]]:
+		var dir := Vector2.from_angle(c[0])
+		var side := dir.orthogonal()
+		var at := dir * 41.0
+		var p := PackedVector2Array([at - side * 11.0 * c[1], at + dir * 13.0 * c[1] - side * 5.0, at + dir * 18.0 * c[1] + side * 3.0, at + dir * 8.0 * c[1] + side * 10.0 * c[1], at + side * 12.0 * c[1], at - dir * 6.0])
+		_ice.draw_colored_polygon(p, Color8(208, 240, 253, 240))
+		_ice.draw_line(p[1].lerp(at, 0.2), at, Color.WHITE, 2.2, true)
+		p.append(p[0])
+		_ice.draw_polyline(p, ink, 1.8, true)
 
 
 func say(text: String, now: float) -> void:
@@ -153,7 +251,7 @@ func hover(on: bool) -> void:
 
 ## Is this point of the picture on it?
 func hit(p: Vector2, least := 0.0) -> bool:
-	return visible and p.distance_to(middle()) < maxf(d * 0.55, least)
+	return visible and not _hidden and p.distance_to(middle()) < maxf(d * 0.55, least)
 
 
 func _draw_shade(on: Node2D) -> void:

@@ -10,6 +10,8 @@ const S_PART := preload("res://shaders/house_part.gdshader")
 const Masks = preload("res://scripts/ui/house/house_masks.gd")
 const Jake = preload("res://scripts/ui/house/house_jake.gd")
 const Snail = preload("res://scripts/ui/house/house_snail.gd")
+const Swing = preload("res://scripts/ui/house/house_swing.gd")
+const Fridge = preload("res://scripts/ui/house/house_fridge.gd")
 const MASKS := "res://assets/house/masks/%s.png"
 const S_SCREEN := preload("res://shaders/house_screen.gdshader")
 const BMO := "res://assets/tutorial/characters/bmo_default.png"      # the picture of the game's own art pack
@@ -32,6 +34,10 @@ var players: Node2D = null
 var bmo: Node2D = null
 var jake: Jake = null
 var snail: Snail = null
+var swing: Swing = null
+var fridge: Fridge = null
+var _swing_glow: Node2D = null
+var _drop: Texture2D = null
 var arrows := {}                     # "up", "boards" -> the arrow in the corner while we are on the trunk
 var _arrow_at := 0.0
 var _arrow_over := ""
@@ -85,6 +91,11 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 				node = jake
 				node.z_index = z
 				add_child(node)
+			"face":
+				fridge = Fridge.new()
+				add_child(fridge)
+				fridge.setup(tex, data["size"], _z_of("fridge"), z, TOP - 30)
+				node = fridge.face
 			_ when Masks.RECTS.has(place + "/" + f["id"]):
 				node = _mask(place + "/" + f["id"], z)
 				var m := ShaderMaterial.new()
@@ -102,6 +113,11 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 					_die = node
 		_fronts.append({"id": f["id"], "base": f["base"], "z": z, "node": node})
 		z += BAND
+	if data.has("swing"):
+		swing = Swing.new()
+		swing.setup(tex, data["size"])
+		swing.z_index = TOP - 20
+		add_child(swing)
 	players = Node2D.new()
 	add_child(players)
 
@@ -191,6 +207,8 @@ func _glow(e: Dictionary) -> void:
 	var over: bool = e.has("arrow") or e.get("under", "") == "top"
 	for id: String in masks:
 		var g := _mask(id, TOP - 60 if over else 2)
+		if e["id"] == "swing":
+			_swing_glow = g
 		var m := ShaderMaterial.new()
 		m.shader = S_GLOW
 		m.set_shader_parameter("masked", true)
@@ -270,6 +288,41 @@ func hover(exit_id: String) -> void:
 	for id: String in _glows:
 		for m: ShaderMaterial in _glows[id]:
 			m.set_shader_parameter("hover", 1.0 if id == exit_id else 0.0)
+
+
+# ---------------------------------------------------------------- the water
+
+## Somebody has jumped into water: drops fly up, over everything here.
+func splash(at: Vector2, d: float, much := 1.0) -> void:
+	if _drop == null:
+		_drop = Fridge.puff(16, Color(1, 1, 1, 1), 0.78)
+	for big: bool in [true, false]:
+		var c := CPUParticles2D.new()
+		c.position = at
+		c.z_index = TOP - 10
+		c.one_shot = true
+		c.explosiveness = 0.92
+		c.amount = int((26 if big else 18) * much)
+		c.lifetime = 0.95
+		c.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+		c.emission_rect_extents = Vector2(d * 0.38, d * 0.05)
+		c.direction = Vector2.UP
+		c.spread = 32.0 if big else 14.0
+		c.gravity = Vector2(0, d * 15.0)
+		var up := d * 5.4 * sqrt(much)
+		c.initial_velocity_min = up * (0.4 if big else 0.8)
+		c.initial_velocity_max = up * (1.0 if big else 1.35)
+		c.texture = _drop
+		c.color = Color(0.32, 0.68, 0.93) if big else Color(0.85, 0.96, 1.0)
+		c.scale_amount_min = d / 260.0
+		c.scale_amount_max = d / (85.0 if big else 130.0)
+		var less := Curve.new()
+		less.add_point(Vector2(0, 1))
+		less.add_point(Vector2(1, 0.25))
+		c.scale_amount_curve = less
+		add_child(c)
+		c.emitting = true
+		c.finished.connect(c.queue_free)
 
 
 # ---------------------------------------------------------------- the door
@@ -421,7 +474,12 @@ func tick(now: float, delta := 0.0) -> void:
 	if jake != null:
 		jake.tick(now)
 		# on the way he is over all of the room, but under the edge of the hatch
-		jake.z_index = _z_of("hatch") - BAND + 1 if Jake.stretch(now - jake.at) > 0.04 else _z_of("jake")
+		jake.z_index = _z_of("hatch") - BAND + 1 if Jake.stretch(now - jake.at) > 0.04 or now - jake.arm_at < Jake.ARM else _z_of("jake")
+	if swing != null:
+		swing.tick(now)
+		_swing_glow.visible = not swing.visible
+	if fridge != null:
+		fridge.tick(now)
 	if snail != null:
 		snail.tick(now, delta)
 	if not arrows.is_empty():

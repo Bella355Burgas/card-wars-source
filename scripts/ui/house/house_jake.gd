@@ -45,6 +45,8 @@ var leg_at := -99.0                  # ... or his leg: his arms are upstairs, wi
 const ARM_UP := 0.5                  # seconds to the hatch
 const ARM_BACK := 1.5                # he pulls it back then
 const ARM := 2.15                    # and has it on his belly again
+var _lent = null                     # house_neptr.gd while his other leg carries НЕПТР
+var _lending := false
 var peeks := false                   # the pointer is on him: he opens an eye
 var _tex: Texture2D = ASLEEP
 var _drawn := -1.0
@@ -193,6 +195,15 @@ func ready_for(now: float) -> bool:
 	return now >= free_at()
 
 
+## His other leg (the one that does not bat the ice) is with НЕПТР.
+func lend(neptr) -> void:
+	var on: bool = not neptr.leg.is_empty()
+	if on or _lending:
+		_lending = on
+		_lent = neptr if on else null
+		queue_redraw()
+
+
 func moving(now: float) -> bool:
 	return now - maxf(arm_at, leg_at) < ARM + 0.2 or now - at < down_at(f) + DOWN + WOBBLE
 
@@ -236,6 +247,8 @@ func _draw() -> void:
 	for i in 9:
 		var v := lerpf(SIZE.y - 4.0, BAND_LOW, i / 8.0)
 		rows.append([HIP - along * (v - BAND_LOW) * K, along, v, K])
+	if _lent != null:
+		_draw_other()
 	var chest: Vector2 = c[0]
 	var head := Vector2.UP.rotated(c[1])
 	var far: float = c[2]
@@ -255,7 +268,7 @@ func _draw() -> void:
 		rows.append([chest + head * (BAND_TOP - v) * k1, head, v, k1])
 	if _now - leg_at < ARM:
 		_draw_leg()
-	paint(self, rows, _tex, far > 110.0, 2.8)
+	paint(self, rows, _tex, far > 110.0, 2.8, _lent != null)
 	if _now - arm_at < ARM:
 		_draw_arm(c[0], c[1], k1)
 
@@ -284,15 +297,31 @@ func _draw_leg() -> void:
 	Arm.draw(self, line, K * 1.02, 0.0, PackedVector2Array(), true)
 
 
+## His other leg: from under the gold to НЕПТР, or on up through the hatch.
+func _draw_other() -> void:
+	var l: Dictionary = _lent.leg
+	var from := _lies(Vector2(140, 520))
+	var lay := _lies(Vector2(160, 730))
+	var far := from.distance_to(lay)
+	var line: PackedVector2Array = _lent.leg_line(from, l)
+	# out of the way it lies there
+	var out_ := smoothstep(0.0, 0.6, l["to"])
+	for i in line.size():
+		line[i] = from.bezier_interpolate(from + Vector2(far * 0.3, 0), lay - Vector2(far * 0.3, 0), lay, i / float(line.size() - 1)).lerp(line[i], out_)
+	Arm.draw(self, line, K * 1.05, 0.0, PackedVector2Array(), true, -1 if l["wind"] < _lent.SEEN or l["through"] else 0)
+
+
 ## The picture laid along the rows; where it is stretched (`smooth`) only fur is laid, and its ink is drawn by itself, as
 ## two smooth lines.
-static func paint(on: Node2D, rows: Array, tex: Texture2D, smooth: bool, wide: float) -> void:
+static func paint(on: Node2D, rows: Array, tex: Texture2D, smooth: bool, wide: float, one_leg := false) -> void:
 	var ink := [PackedVector2Array(), PackedVector2Array()]
 	for i in range(1, rows.size()):
 		var a: Array = rows[i - 1]
 		var b: Array = rows[i]
 		var fur: bool = a.size() > 4 and smooth
 		var x: Array = EDGES if fur else [0.0, SIZE.x]
+		if one_leg and a[2] > 556.0:
+			x = [230.0, SIZE.x]          # the other leg is somewhere else
 		var u: Array = FUR if fur else x
 		var pts := PackedVector2Array([_on(a, x[0]), _on(a, x[1]), _on(b, x[1]), _on(b, x[0])])
 		var uvs := PackedVector2Array([Vector2(u[0], a[2]) / SIZE, Vector2(u[1], a[2]) / SIZE, Vector2(u[1], b[2]) / SIZE, Vector2(u[0], b[2]) / SIZE])

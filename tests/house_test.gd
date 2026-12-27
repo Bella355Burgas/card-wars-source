@@ -129,6 +129,7 @@ func _run() -> void:
 	main.social.set_process(false)
 	h = main.house
 	h.night_is = 1.0 if OS.get_cmdline_user_args().has("--night") else 0.0
+	h.Scene.Neptr.off = not part.begins_with("neptr") and not part.begins_with("carry")
 	process_frame.connect(_on_frame)
 	what = "start"
 	h.open()
@@ -151,6 +152,7 @@ func _run() -> void:
 		"lid": await _lid()
 		"tv": await _tv()
 		"tvnet": await _tv_net()
+		"ride": await _ride()
 		"arm": await _arm()
 		"leg": await _leg()
 		"bat": await _bat()
@@ -160,6 +162,9 @@ func _run() -> void:
 		"night": await _night()
 		"james": await _james()
 		"cost": await _cost()
+		"away": await _away()
+		"neptr", "neptr2", "neptr3": await _neptr()
+		"carry", "carry2": await _carry()
 	_frames()
 	print("HOUSE %s %s fails=%d" % [part, root.size, fails])
 	quit(1 if fails > 0 else 0)
@@ -664,7 +669,14 @@ func _bots() -> void:
 			await _rest()
 		var was: Vector2 = h.me.position
 		h._bots[a.nick] = 0.0
-		await _until(func(): return h.scene.fridge.busy(), 8.0)
+		await _until(func():
+			if not h.scene.fridge.busy() and a.walk.end["seat"] != "fridge":
+				# one time of four it thinks of something else to do: again
+				a.remove_meta("next")
+				h._enter(a, "kitchen")
+				a.start(Walk.still("kitchen", "", Vector2.ZERO, "fridge"), h.clock)
+				h._bots[a.nick] = 0.0
+			return h.scene.fridge.busy(), 8.0)
 		h._bots[a.nick] = INF
 		await _until(func(): return not h.scene.fridge.busy())
 		await _wait(0.2)
@@ -779,7 +791,7 @@ func _leg() -> void:
 	await _rest()
 	for leg in [true, false]:
 		if leg:
-			h._lifts(h.clock, 3)
+			h._lifts(h.clock, 3, h.me)
 			await _wait(2.6)
 		h._ice(b, h.me, "sofa5")
 		_ok("in the kitchen it is his %s" % ("leg" if leg else "arm"), h.scene.fridge._leg == leg)
@@ -837,28 +849,226 @@ func _james() -> void:
 	h.cam_hold = true
 	var t0: float = h.clock
 	h.scene.james_at = t0
-	var spin := 0.0
-	var was: float = h.scene.james._ball.rotation
-	for t: float in [3.0, 3.15, 3.3, 3.45, 7.55, 10.0, 13.0, 18.8, 20.95, 21.1, 21.27, 21.45, 21.6, 24.6, 29.0, 31.0]:
-		while h.clock < t0 + t:
-			await process_frame
-			spin += absf(angle_difference(was, h.scene.james._ball.rotation))
-			was = h.scene.james._ball.rotation
-		h.zoom = 2.2
-		h.cam = h._clamped(Vector2(h.scene.james.x, 900), 2.2)
-		h._apply_camera()
-		await _shot("james_%05.2f" % t)
-	_ok("his ball rolls as far as he goes", spin > 40.0, str(spin))
-	await _until(func(): return h.clock > t0 + 25.0)
+	var J = h.scene.James
+	J.number = 4
+	# nothing in his way is run over, nothing jumps, for some orders of what he does
+	for n in 6:
+		var r: Dictionary = J.plan(n)
+		var p0: Vector2 = J._ball_at(r, 0.0)
+		var worst := 0.0
+		var bad := []
+		for i in 5940:
+			var p: Vector2 = J._ball_at(r, i * 0.05)
+			worst = maxf(worst, p.distance_to(p0) / 0.05 / Places.diameter("street", p.y))
+			p0 = p
+			for hole: Array in Places.STREET["zones"]["floor"]["holes"].slice(0, 5) + [Places.STREET["zones"]["floor"]["holes"][-1]]:
+				if Places.inside(hole, p):
+					bad.append([snappedf(i * 0.05, 0.1), p])
+		_ok("visit %d: he rolls round what stands there" % n, bad.is_empty(), str(bad.slice(0, 4)))
+		_ok("visit %d: he is never too fast" % n, worst < 7.0, str(worst))
+	var plan: Dictionary = J.plan(4)
+	var spin: float = absf(plan["roll"][100] - plan["roll"][0])
+	h.zoom = 1.0
+	h.cam = h._clamped(h.scene.data["focus"], 1.0)
+	h._apply_camera()
+	# every act once: its pictures one after the other
+	var acts := {"round the pond": [2.0, 5.8, 7.3, 10.4], "over the water": [3.6, 5.5, 6.95, 9.0], "over the pond": [2.45, 3.3, 4.8, 7.2], "over the bushes": [3.4, 4.0, 8.5, 9.3], "the ball runs away": [1.2, 2.9, 3.8, 6.1], "close to us": [2.8, 3.9], "behind the feeder": [5.6, 9.8], "the ball bounces": [1.4, 2.2], "twice over": [1.2, 1.5]}
+	h.clock += 400.0
+	for a: String in acts:
+		var act: Dictionary = {}
+		for one: Dictionary in J.ACTS:
+			if one["id"] == a:
+				act = one
+		var t := 8.4
+		var from := -1.0
+		# where in the visit it is: its first hop, or the first point of its way
+		for key: Array in plan["ball"]:
+			if from < 0.0 and act["ball"].size() > 1 and key[1] == Vector2(act["ball"][1][1], act["ball"][1][2]):
+				from = key[0] - act["ball"][1][0]
+		if from < 0.0:
+			for hop: Array in plan["hops"]:
+				if from < 0.0 and hop[2] == act["hops"][-1][2] and hop[1] == act["hops"][-1][1]:
+					from = hop[0] - act["hops"][-1][0]
+		_ok("he shows: " + a, from > 0.0)
+		for s: float in acts[a]:
+			h.scene.james_at = h.clock - from - s
+			J.number = 4
+			await _shot("act_%s_%.2f" % [a.replace(" ", "_"), s])
+	h.scene.james_at = h.clock - 10.0
+	await process_frame
+	var hops: int = plan["hops"].size()
+	var me_from: Vector2 = h.me.position
+	h.zoom = 1.0
+	await _tap(h.scene.james.position + Vector2(0, -40))
+	_ok("a click on him does nothing to him", plan["hops"].size() == hops and not h.scene.james.has_method("poke"))
+	_ok("his ball rolls as far as he goes", spin > 15.0, str(spin))
 	h.zoom = 1.0
 	h._apply_camera()
 	h.cam_hold = false
-	await _until(func(): return h.clock > t0 + 35.6)
+	await _until(func(): return h.clock > t0 + 1.0)
+	h.clock += 300.0                     # (before 0 would mean: not set)
+	h.scene.james_at = h.clock - 288.0
+	await _wait(5.0)
+	_ok("he is on his way out and calls once more", h._called == h.scene.James.SHOUTS[2] and h.scene.james.visible, "%s %s %s" % [h._called, h.scene.james.visible, h.clock - h.scene.james_at])
+	h.scene.james_at = h.clock - 295.0
+	await _until(func(): return h.clock > h.scene.james_at + h.scene.James.SHOW + 0.2)
 	_ok("he has left", not h.scene.james.visible)
+	for place: String in ["store", "kitchen", "living", "bedroom"]:
+		h._change(place, {"store": "door", "kitchen": "trunk", "living": "boards", "bedroom": "boards"}[place])
+		await _wait(0.4)
+		await _rest()
+		for i in 3:
+			h._called = -1.0
+			h.scene.james_at = h.clock - h.scene.James.SHOUTS[i] - 0.1
+			await _wait(0.6)
+			_ok("%s: shout %d is heard" % [place, i + 1], h._called == h.scene.James.SHOUTS[i] and h._voice != null and (h._voice.playing or not h.m.get_node("/root/Sfx").voices_on))
+		await _shot("shout_" + place)
 	var n := 0
 	for i in 4000:
 		n += 1 if h.scene.James.visit(1.8e9 + i * 37.0) >= 0.0 else 0
-	_ok("he is here one minute of sixteen", n > 180 and n < 320, str(n))
+	_ok("he is here once an hour", n > 250 and n < 410, str(n))
+
+
+## The clock of the world as if this were the second `t` of the stay `n`.
+func _at_stay(n: int, t: float) -> void:
+	h.Scene.Neptr.shift = n * h.Scene.Neptr.slot + t - Time.get_unix_time_from_system()
+
+
+## НЕПТР bakes and throws in every place; he never drives through what stands there.
+func _neptr() -> void:
+	what = "neptr"
+	var N = h.Scene.Neptr
+	for i: int in {"neptr": [0, 1], "neptr2": [2, 3], "neptr3": [4]}[part]:
+		var place: String = Places.ORDER[i]
+		_at_stay(8000 + i, 40.0)
+		h._change(place, {"street": "door", "store": "ladder", "kitchen": "trunk", "living": "boards", "bedroom": "boards"}[place])
+		await _wait(0.5)
+		await _rest()
+		var a = h._avatar("Марси", _face(1), false)
+		h.others["марси"] = a
+		h._enter(a, place)
+		a.start(Walk.still(place, "floor", Places.ALL[place]["start"]), h.clock)
+		var plan: Dictionary = N.plan(place, 8000 + i)
+		_ok(place + ": thirteen pies in a stay, the last one long before he leaves", plan["bakes"].size() == 13 and plan["legs"][-1][1] < N.slot - 4.6, str(plan["bakes"]))
+		var bad := []
+		for g: Array in plan["legs"]:
+			_ok(place + ": one way after the other", g[1] > g[0])
+			for u in 21:
+				var p: Vector2 = g[2].lerp(g[3], u / 20.0)
+				if g[3] == N.WAYS[place]["hide"] or g[2] == N.WAYS[place]["hide"]:
+					continue
+				for hole: Array in Places.ALL[place]["zones"]["floor"].get("holes", []):
+					if Places.inside(hole, p) and place != "street":
+						bad.append(p)
+				if place == "bedroom" and Places.inside([Vector2(618, 950), Vector2(760, 925), Vector2(934, 1030), Vector2(821, 1087), Vector2(652, 1087)], p):
+					bad.append(p)            # the skin on the floor
+		_ok(place + ": he drives round what stands there", bad.is_empty(), str(bad.slice(0, 3)))
+		h.cam_hold = true
+		h.zoom = 1.0
+		h.cam = h._clamped(h.scene.data["focus"], 1.0)
+		h._apply_camera()
+		var from: float = plan["bakes"][1] - 0.4
+		_at_stay(8000 + i, from)
+		var t0: float = h.clock
+		for t: float in [0.9, 1.5, 2.15, 2.45, 2.85, 2.95, 3.05, 3.3, 3.9, 4.6, 5.1, 5.5, 6.0]:
+			await _until(func(): return h.clock >= t0 + t)
+			await _shot("neptr_%s_%.2f" % [place, t])
+		_ok(place + ": somebody has a pie in the face", h.scene.neptr._done.has("hit"))
+		_ok(place + ": nobody was moved by it", a.walk.end["p"] == Places.ALL[place]["start"])
+		var ne = h.scene.neptr
+		await _until(func(): return not ne.visible, 6.0)
+		_ok(place + ": then he is not there at all", not ne.visible and not ne.can())
+		# a click on him: the pie is for us, however we run
+		await _until(func(): return ne.can(), 12.0)
+		await _wait(0.8)
+		var at_him: Vector2 = ne.position + Vector2(0, -300.0 * ne.k)
+		h.cam_hold = false
+		await _see(at_him)
+		await _tap(at_him)
+		_ok(place + ": a click on him: he bakes for us", ne._who == h.me and ne._bake >= 0.0 and not ne.can(), str(ne._who))
+		h.me._pied_at = -99.0
+		_ok(place + ": we are quick", h.me.pace() == 1.0)
+		await _until(func(): return ne._bake >= ne.THROW - 0.5)
+		h.go({"k": "go", "zone": "floor", "p": Walk.nearest(place, "floor", N.WAYS[place]["spots"][4])})
+		await _until(func(): return ne._done.has("thrown") and ne._done.has("hit"), 4.0)
+		_ok(place + ": it has found us", h.me._cake != null and h.me.pace() < 0.5, str(h.me.pace()))
+		await _shot("neptr_%s_ours" % place)
+		await _until(func(): return not ne.visible, 8.0)
+		_ok(place + ": and he is gone", not ne.visible and not ne._order.is_empty())
+		await _rest()
+		# the whole stay with players on three of his five spots: he stands on nobody and drives in front of nobody
+		var crowd := [a]
+		for j in 2:
+			var b = h._avatar("Гость%d" % j, _face(1), false)
+			h.others["гость%d" % j] = b
+			h._enter(b, place)
+			b.start(Walk.still(place, "floor", N.WAYS[place]["spots"][j * 2]), h.clock)
+			crowd.append(b)
+		a.start(Walk.still(place, "floor", N.WAYS[place]["spots"][1]), h.clock)
+		await _wait(0.3)
+		var on_them := 0
+		var before := 0
+		var steps := 0
+		var seen := ""
+		var now: float = h.clock
+		for step in 3600:
+			now += 0.05
+			_at_stay(8000 + i, 6.0 + step * 0.05)
+			ne.tick(now)
+			if not ne.visible or ne.position.distance_to(N.WAYS[place]["hide"]) < 200.0 or ne.position.distance_to(N.WAYS[place]["gate"]) < 60.0:
+				continue
+			steps += 1
+			for one in crowd + [h.me]:
+				var d: float = ne.k * N.WIDE / N.BIG
+				var dy: float = one.position.y - ne.position.y
+				if absf(one.position.x - ne.position.x) < ne._beside(one, d) - 4.0 and dy > -d * 1.1 and dy < d * 1.3:
+					if ne._bake >= 0.6:
+						on_them += 1
+						seen = str(ne.position, one.position)
+					if dy < 0.0:
+						before += 1
+		_ok(place + ": he bakes beside them, not on them", on_them == 0, "%d of %d %s" % [on_them, steps, seen])
+		_ok(place + ": he drives behind them", before < steps * 0.02, "%d of %d" % [before, steps])
+		h.cam_hold = false
+
+
+## Jake's other leg takes him from floor to floor; what is seen of it in the other places.
+func _carry() -> void:
+	what = "carry"
+	if OS.get_cmdline_user_args().has("--part=carry2"):
+		h.Scene.Neptr.route = {8012: "kitchen", 8013: "bedroom", 8014: "street", 8015: "street"}
+		for w: Array in [["living", 8012, "bedroom", false], ["kitchen", 8012, "bedroom", true], ["bedroom", 8013, "street", true], ["store", 8013, "street", false], ["street", 8014, "street", true]]:
+			var N = h.Scene.Neptr
+			_at_stay(w[1], N.slot - 2.0)
+			h._change(w[0], {"store": "ladder", "kitchen": "trunk", "living": "boards", "bedroom": "boards", "street": "door"}[w[0]])
+			h.scene.neptr.tick(h.clock)
+			_ok("%s > %s seen in the %s: he %s, the leg" % [N.place_at(w[1]), w[2], w[0], w[3]], (h.scene.neptr.visible == w[3] or w[0] == "street") and N.leg_now(w[0], N.place_at(w[1]), w[2], -2.0).is_empty() == (w[0] == "street"))
+			await _shot("carry_far_" + w[0])
+		h.Scene.Neptr.route = {}
+	for s: Array in [["store", 8001], ["kitchen", 8002], ["living", 8003], ["store", 8002], ["bedroom", 8004], ["kitchen", 8006], ["store", 8007]].slice(0 if OS.get_cmdline_user_args().has("--part=carry") else 4, 4 if OS.get_cmdline_user_args().has("--part=carry") else 7):
+		var place: String = s[0]
+		for i in 10:                         # (alone he would stay with us)
+			h.Scene.Neptr.route[8000 + i] = h.Scene.Neptr.CHAIN[i % 8]
+		_at_stay(s[1], 200.0)
+		h._change(place, {"store": "ladder", "kitchen": "trunk", "living": "boards", "bedroom": "boards"}[place])
+		await _wait(0.4)
+		await _rest()
+		h.cam_hold = true
+		h.zoom = 1.0
+		h.cam = h._clamped(h.scene.data["focus"], 1.0)
+		h._apply_camera()
+		_at_stay(s[1], h.Scene.Neptr.slot - 5.2)
+		var seen := false
+		var t0: float = h.clock
+		for t: float in [0.9, 1.3, 1.6, 1.8, 2.0, 2.4, 2.8, 3.2, 4.0, 5.4, 6.6, 7.4, 8.2, 9.0, 9.6]:
+			await _until(func(): return h.clock >= t0 + t)
+			seen = seen or h.scene.neptr._back.visible or not h.scene.neptr.leg.is_empty()
+			await _shot("carry_%s_%d_%.1f" % [place, s[1], t])
+		_ok("%s: we have seen the leg" % place, seen or s[1] == 8007)
+		await _until(func(): return h.clock >= t0 + 10.4)
+		_ok("%s: he is gone, too" % place, not h.scene.neptr.visible or h.scene.Neptr.place_at(s[1] + 1) == place)
+		_ok("%s: the leg is gone" % place, not h.scene.neptr._back.visible and h.scene.neptr.leg.is_empty())
+		h.cam_hold = false
 
 
 ## What the night and James Baxter cost: the time of a frame without a limit, by day and by night.
@@ -966,6 +1176,44 @@ func _see_from_here(p: Vector2) -> void:
 
 
 ## No place to stand where a tree or a wall hides a part of an avatar.
+## The arrow at the edge of the yard: we roll over the edge and the game ends; till the edge one can change one's mind.
+func _away() -> void:
+	what = "away"
+	var ended := [0]
+	h.ends = func(): ended[0] += 1
+	await _rest()
+	await _wait(0.4)
+	_ok("the arrow is there", h.scene.arrows.has("away"))
+	await _shot("arrow")
+	await _tap(h.scene.arrows["away"].get_meta("at"))
+	_ok("we go away", h.me.walk.exit == "away", h.me.walk.exit)
+	await _wait(0.5)
+	await _tap(Vector2(1010, 1010))
+	await _rest()
+	await _wait(0.6)
+	_ok("we have changed our mind and stay", ended[0] == 0 and h.me.visible and h.me.walk.exit == "" and h.scene.arrows.has("away"), str(h.me.walk.end))
+	await _tap(Vector2(853, 830))
+	_ok("the door is still a door", h.me.walk.exit == "door", h.me.walk.exit)
+	await _until(func(): return h.place == "store" and not h.busy)
+	await _wait(0.2)
+	await _rest()
+	_ok("no arrow in the store", h.scene.arrows.is_empty())
+	h._change("street", "door")
+	await _wait(0.6)
+	await _rest()
+	await _wait(1.2)
+	await _tap(h.scene.arrows["away"].get_meta("at"))
+	await _until(func(): return h.me.position.x > 1640.0, 12.0)
+	_ok("the arrow is gone on the way", h.scene.arrows.is_empty())
+	await _shot("hill")
+	var edge := 0.0
+	while ended[0] == 0 and h.clock < 90.0:
+		if h.me.visible:
+			edge = (h.world.transform * (h.me.position - Vector2(h.me.d * 0.5, 0))).x
+		await process_frame
+	_ok("behind the edge, then the game ends once", ended[0] == 1 and edge > h.root.size.x - 6.0, str([ended, edge]))
+
+
 func _walls() -> void:
 	for place: String in Places.ORDER:
 		for zone: String in Places.ALL[place]["zones"]:
@@ -1055,6 +1303,66 @@ func _floors(to: int) -> void:
 			_ok("floor 4: into the menu", await _until(func(): return not h.is_open(), 6.0))
 			h.open()
 			await h.entered
+
+
+## We are on Jake's head and others are on the boards, jump off them, throw ice, want him, too: nothing stops the ride.
+func _ride() -> void:
+	what = "ride"
+	for f: int in [3]:
+		h._change("store", "door")
+		await _wait(0.5)
+		h.go({"k": "exit", "id": "jake"})
+		await _until(func(): return h.me.sits, 12.0)
+		h._to_floor(f)
+		for i in 3:
+			var room: String = Places.ORDER[i + 2]
+			_ok("ride: into the " + room, await _until(func(): return h.place == room, 6.0), h.place)
+			var trip: Dictionary = h._trip.duplicate()
+			var t0: float = trip["at"] + h.Lift.begins(i + 1)
+			var folk := []
+			for n in 4:
+				var a = h._avatar("Гость%d" % n, _face(n % 2 + 1), false)
+				h.others[a.nick.to_lower()] = a
+				h._enter(a, room)
+				folk.append(a)
+			var up := {"kitchen": "trunk", "living": "up", "bedroom": "boards"}
+			# two on the ladder, one comes off it, one stands on the way of Jake
+			folk[0].start(Walk.plan(room, Walk.still(room, "floor", Places.exit_of(room, up[room])["foot"]).end, {"k": "exit", "id": up[room]}), h.clock - 0.2)
+			folk[1].start(Walk.arrive(room, up[room]), h.clock)
+			folk[2].start(Walk.plan(room, Walk.still(room, "floor", Places.exit_of(room, up[room])["foot"]).end, {"k": "exit", "id": up[room]}), h.clock + 0.35)
+			folk[3].start(Walk.still(room, "floor", Walk.nearest(room, "floor", Places.exit_of(room, "jake")["land"] + Vector2(-20, 10))) if room != "living" else Walk.still(room, "", Vector2.ZERO, "step1"), h.clock)
+			for t: float in [0.35, 0.6, 0.9, 1.2, 1.5, 1.7]:
+				await _until(func(): return h.clock >= t0 + t)
+				if h.place != room:
+					break
+				if t == 1.5:
+					# all that could stop it
+					h.go({"k": "go", "zone": "floor", "p": Places.ALL[room]["start"]})
+					_ok("ride: another one does not get him", not h._lifts(h.clock, 1, folk[3]))
+					h._bot_in(folk[3], room, "jake", 1)
+					h._ice_hits({"by": folk[0], "to": h.me, "back": false})
+					h.on_server({"op": "h_room", "p": room, "all": [], "jake": [1, 9000]})
+				_ok("ride: %s %.1f, we are on his head" % [room, t], h._rides(h.me) and h.scene.lift.visible and h._trip == trip and h.me.z_index > h.scene.lift.z_index or t < 0.5, "%s %s" % [h.me.z_index, h.scene.lift.z_index])
+				_ok("ride: he is over the others", h._here().all(func(a): return a == h.me or a.z_index < h.scene.lift.z_index and a._tag.z_index < h.scene.lift.z_index))
+				await _shot("ride_%s_%.1f" % [room, t])
+			if room == "bedroom":
+				await _rest()
+				_ok("ride: we are where we wanted", h.place == "bedroom" and h.me.walk.end["zone"] == "floor")
+	# ice makes us slow, too
+	h.others.clear()
+	var from: Vector2 = h.me.position
+	h.me.freeze()
+	h.go({"k": "go", "zone": "floor", "p": from + Vector2(-220, 30)})
+	var needs: float = h.me.walk.length
+	var began: float = h.clock
+	await _rest()
+	_ok("in ice we roll slowly", h.clock - began > needs * 1.9, "%.2f of %.2f" % [h.clock - began, needs])
+	h.me._frozen_at -= 9.0
+	h.go({"k": "go", "zone": "floor", "p": from})
+	began = h.clock
+	needs = h.me.walk.length
+	await _rest()
+	_ok("it has thawed: as quick as ever", h.clock - began < needs + 0.2, "%.2f of %.2f" % [h.clock - began, needs])
 
 
 ## Another one is carried through the room we stand in.

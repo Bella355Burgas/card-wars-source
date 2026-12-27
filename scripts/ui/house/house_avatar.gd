@@ -37,6 +37,7 @@ var _body: Node2D = null
 var _tag: Node2D = null
 var _ice: Node2D = null              # the ice on it when it comes out of the fridge
 var _rings: Node2D = null            # on the water round it
+var _cake: Node2D = null             # what is left of a pie on it
 var _hidden := false                 # in the well, in the fridge
 var peeks := false:                  # in the fridge while another one holds its lid open: it is seen in there
 	set(v):
@@ -198,11 +199,15 @@ func _water(sink: float, k: float) -> void:
 
 
 const THAW := 9.0                    # seconds
+const SLOW := 0.38                   # so much of its speed is left
+var _frozen_at := -99.0
+var _pied_at := -99.0
 
 ## Out of the fridge: all in ice, it thaws little by little and drips.
 func freeze() -> void:
 	if _thaw != null:
 		_thaw.kill()
+	_frozen_at = Time.get_ticks_msec() * 0.001
 	_ice.visible = true
 	_ice.modulate.a = 1.0
 	_ice.queue_redraw()
@@ -229,6 +234,71 @@ func freeze() -> void:
 	_thaw.parallel().tween_callback(func():
 		drops.emitting = false
 		get_tree().create_timer(1.0).timeout.connect(drops.queue_free))
+
+
+## How fast it rolls: slowly in ice till it has thawed, and with a pie on it till that has slid off.
+func pace() -> float:
+	var now := Time.get_ticks_msec() * 0.001
+	return minf(lerpf(SLOW, 1.0, smoothstep(THAW * 0.55, THAW * 0.95, now - _frozen_at)), lerpf(SLOW, 1.0, smoothstep(4.0, 6.6, now - _pied_at)))
+
+
+## A pie of НЕПТР right into the face: the crust and the filling slide down it and are gone after a while.
+func pie(_now: float) -> void:
+	_landed_at = -9.0
+	_still = false
+	_pied_at = Time.get_ticks_msec() * 0.001
+	if _cake != null:
+		_cake.queue_free()
+	_cake = Node2D.new()
+	_cake.draw.connect(_draw_cake.bind(_cake))
+	_body.add_child(_cake)
+	_cake.scale = Vector2(0.3, 0.3)
+	var tw := _cake.create_tween()
+	tw.tween_property(_cake, "scale", Vector2.ONE, 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(3.2)
+	tw.tween_property(_cake, "position", Vector2(0, 26), 3.4).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.parallel().tween_property(_cake, "modulate:a", 0.0, 1.6).set_delay(1.8)
+	tw.tween_callback(_cake.queue_free)
+	for c: Color in [Color8(130, 28, 128), Color8(240, 156, 38)]:
+		var bits := CPUParticles2D.new()
+		bits.one_shot = true
+		bits.explosiveness = 0.95
+		bits.amount = 14
+		bits.lifetime = 0.8
+		bits.spread = 180.0
+		bits.position = Vector2(0, -d * 0.5)
+		bits.gravity = Vector2(0, d * 8.0)
+		bits.initial_velocity_min = d * 1.2
+		bits.initial_velocity_max = d * 3.6
+		bits.texture = preload("res://scripts/ui/house/house_fridge.gd").puff(14, c, 0.75)
+		bits.scale_amount_min = d / 200.0
+		bits.scale_amount_max = d / 90.0
+		add_child(bits)
+		bits.emitting = true
+		bits.finished.connect(bits.queue_free)
+
+
+## In the 100 pixels of the body: the filling with its drips, pieces of the crust, the colours of the pie of the card.
+func _draw_cake(on: Node2D) -> void:
+	var ink := Color8(74, 18, 60)
+	var blob := func(mid: Vector2, r: float, n: int, wild: float, c: Color, seed_: float) -> void:
+		var pts := PackedVector2Array()
+		for i in 40:
+			var a := TAU * i / 40.0
+			pts.append(mid + Vector2.from_angle(a) * r * (1.0 + wild * sin(a * n + seed_) + wild * 0.5 * sin(a * (n + 3) + seed_ * 2.0)))
+		on.draw_colored_polygon(pts, c)
+		pts.append(pts[0])
+		on.draw_polyline(pts, ink, 2.0, true)
+	for s: Array in [[-17.0, 34.0, 5.0], [-3.0, 41.0, 6.0], [13.0, 31.0, 5.0]]:
+		on.draw_line(Vector2(s[0], 6), Vector2(s[0], s[1]), ink, s[2] * 2.0 + 3.0, true)
+		on.draw_circle(Vector2(s[0], s[1]), s[2] + 1.5, ink, true, -1.0, true)
+	blob.call(Vector2(0, -2), 27.0, 7, 0.16, Color8(130, 28, 128), 0.6)
+	for s: Array in [[-17.0, 34.0, 5.0], [-3.0, 41.0, 6.0], [13.0, 31.0, 5.0]]:
+		on.draw_line(Vector2(s[0], 4), Vector2(s[0], s[1]), Color8(130, 28, 128), s[2] * 2.0, true)
+		on.draw_circle(Vector2(s[0], s[1]), s[2], Color8(130, 28, 128), true, -1.0, true)
+	for c: Array in [[Vector2(-20, -14), 9.0, 1.0], [Vector2(2, -24), 10.0, 2.0], [Vector2(21, -10), 9.0, 3.2], [Vector2(-9, 5), 7.0, 4.1], [Vector2(13, 11), 6.0, 0.4]]:
+		blob.call(c[0], c[1], 5, 0.12, Color8(240, 156, 38), c[2])
+	on.draw_line(Vector2(-8, -12), Vector2(1, -15), Color8(196, 86, 190), 3.0, true)
 
 
 ## Icicles under it and splinters of ice on it, in the 100 pixels of the body.

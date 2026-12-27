@@ -83,6 +83,9 @@ var _turns := 0
 var _snail_in := ""                   # the place where the snail hides this time
 
 
+var ends := func(): m.get_tree().quit()      # (a test puts its own here)
+
+
 func _init(main: Main) -> void:
 	m = main
 
@@ -244,6 +247,9 @@ func _show(p: String) -> void:
 	scene = Scene.new()
 	scene.setup(p, _texture(p), menu_shot)
 	world.add_child(scene)
+	scene.neptr.asks = func(): return _here().filter(func(a): return a.visible and not a._hidden and a.walk != null and a.rides == null and not a.sits and a.walk.exit == "" and not _rides(a))
+	scene.neptr.says = _neptr_says
+	scene.neptr.on_door = _open_door
 	_dark(true)
 	if scene.tv != null:
 		_tv_on()
@@ -260,6 +266,101 @@ func _show(p: String) -> void:
 		if a.place == p:
 			_enter(a, p)
 	_preload_near()
+
+
+# ================================================================ НЕПТР and James Baxter
+
+var _voice: AudioStreamPlayer = null
+var _called := -1.0                  # the second of James Baxter's visit we have heard
+
+## A sound that is not in the lists of the game (sfx.gd): on its bus, so its volume counts; voices only when they are on.
+func _sound(path: String, db: float, voice := false) -> void:
+	var sfx = m.get_node("/root/Sfx")
+	if voice and not sfx.voices_on or not ResourceLoader.exists(path):
+		return
+	if _voice == null:
+		_voice = AudioStreamPlayer.new()
+		_voice.max_polyphony = 3
+		_voice.bus = sfx._voice.bus
+		root.add_child(_voice)
+	_voice.stream = load(path)
+	_voice.volume_db = db
+	_voice.play()
+
+
+func _neptr_says(what: String) -> void:
+	match what:
+		"ding":
+			_sound("res://assets/sfx/glass_002.ogg", -22.0)
+		"pop":
+			_sound("res://assets/sfx/buttons/cork.ogg", -20.0)
+		"throw":
+			_sound("res://assets/sfx/card-slide-3.ogg", -20.0)
+		"splat":
+			_sound("res://assets/sfx/buttons/puff.ogg", -15.0)
+		"laugh":
+			_sound("res://assets/house/neptr_laugh.wav", -26.0, true)
+
+
+## Where НЕПТР goes next: to a place where somebody is, another one than now if he can. With a server it says so.
+func _hunt() -> void:
+	var N := Scene.Neptr
+	var unix := N.clock_()
+	var n: int = N.number(unix)
+	if _joined or N.off or N.route.has(n + 1) or unix - n * N.slot < N.slot - 20.0:
+		return
+	var now_: String = N.place_at(n)
+	var all := []
+	for a: HouseAvatar in [me] + others.values():
+		if a.place in Places.ORDER and not all.has(a.place):
+			all.append(a.place)
+	if all.size() > 1:
+		all.erase(now_)
+	N.route[n] = now_
+	N.route[n + 1] = all.pick_random()
+
+
+## James Baxter comes into the yard: his shout is heard on every floor, and written by the window it comes in at.
+func _guest() -> void:
+	var t: float = clock - scene.james_at if scene.james_at >= 0.0 else Scene.James.visit(Time.get_unix_time_from_system())
+	if t < 0.0:
+		_called = -1.0
+		return
+	for s: float in Scene.James.SHOUTS:
+		if t >= s and t < s + 1.5 and _called < s:
+			_called = s
+			var outside_ := scene.place == "street"
+			# his two shouts out of the series, one after the other (the user's recording)
+			_sound("res://assets/house/james_shout_%d.ogg" % (1 + Scene.James.SHOUTS.find(s) % 2), -7.0 if outside_ else -12.0, true)
+			_shout("ДЖЕЙМС БАКСТЕР!")
+
+
+const WINDOWS := {"store": Vector2(1112, 330), "kitchen": Vector2(1090, 190), "living": Vector2(890, 130), "bedroom": Vector2(560, 210)}
+
+func _shout(text: String) -> void:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_override("font", UI.DISPLAY_FONT)
+	l.add_theme_font_size_override("font_size", 46)
+	l.add_theme_color_override("font_color", Color8(255, 214, 74))
+	l.add_theme_color_override("font_outline_color", Color8(58, 26, 12))
+	l.add_theme_constant_override("outline_size", 14)
+	l.z_index = 3990
+	root.add_child(l)
+	l.reset_size()
+	l.pivot_offset = l.size * 0.5
+	var from := func() -> Vector2:
+		var p: Vector2 = scene.james.position + Vector2(-60, -330) if scene.place == "street" else WINDOWS[scene.place]
+		return (world.transform * p - l.size * 0.5).clamp(Vector2(24, 24), root.size - l.size - Vector2(24, 24))
+	l.position = from.call()
+	l.scale = Vector2(0.2, 0.2)
+	var tw := l.create_tween()
+	tw.tween_property(l, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_method(func(u: float):
+		l.position = from.call()
+		l.rotation = sin(u * 60.0) * 0.035 * (1.0 - u), 0.0, 1.0, 2.6)
+	tw.tween_property(l, "modulate:a", 0.0, 0.4)
+	tw.tween_callback(l.queue_free)
 
 
 ## Day and night by the clock of the player; it gets dark slowly while they are here.
@@ -321,6 +422,13 @@ func _go_out(exit_id: String) -> void:
 	if e["kind"] == "bmo":
 		_into_menu()
 		return
+	if e["kind"] == "away":
+		# over the edge of the picture: the game ends (the only way out of it in the house; the user wants no window)
+		_send({"op": "h_leave"})
+		var out := root.create_tween()
+		out.tween_property(_band, "cover", 1.0, 0.5)
+		out.tween_callback(func(): ends.call())
+		return
 	var to: String = e["to"]
 	var tw := root.create_tween()
 	if e["kind"] == "fade":
@@ -364,7 +472,7 @@ func _change(to: String, exit_id: String, floor_ := 1) -> void:
 		tw.tween_callback(UI.sfx.bind("place", 0.05, -8.0))
 	me.start(Walk.arrive(to, exit_id, floor_, step), clock + 0.3)
 	if exit_id == "jake":
-		_lifts(clock + 0.3, floor_)
+		_lifts(clock + 0.3, floor_, me)
 	cam = _wish()
 	_camera(0.0, true)
 	busy = false
@@ -379,10 +487,28 @@ func _free_step(who: HouseAvatar) -> String:
 	return ""
 
 
-## Jake brings somebody into this place at this moment.
-func _lifts(at: float, floor_: int) -> void:
+## Jake brings somebody into this place at this moment. He carries one: while another one is on his head here (or we
+## are) he does not leave them, false.
+func _lifts(at: float, floor_: int, who: HouseAvatar) -> bool:
+	if who != me and _here().any(func(a): return a != who and _rides(a)):
+		return false
 	_trip = {"at": at - Lift.begins(Lift.ROOMS.find(place) + 1), "f": floor_}
 	scene.lift.ride(_trip["at"], floor_)
+	return true
+
+
+func _rides(a: HouseAvatar) -> bool:
+	return a.walk != null and a.walk.lifted(clock - a.walk_at)
+
+
+## Every frame: who is in ice or in a pie rolls slowly; and while Jake is in this room he is over the names, too, but
+## for the name of the one he carries.
+func _over_all(delta: float) -> void:
+	var jake_: bool = scene.lift != null and scene.lift.visible
+	for a: HouseAvatar in _here():
+		a._tag.z_index = Scene.TOP + 3 if jake_ and not _rides(a) else 4000
+		if a.walk != null and a.walk.rolls(clock - a.walk_at):
+			a.walk_at += delta * (1.0 - a.pace())
 
 
 # ================================================================ the television
@@ -500,8 +626,13 @@ func _input(e: InputEvent) -> void:
 	if scene.tv != null and scene.tv.hit(at, 3.0 + (8.0 * _unit() if TouchInput.finger else 0.0)) and me.walk.exit == "" and not me.sits:
 		_into_tv()
 		return
-	if scene.james != null and scene.james.hit(at):
-		scene.james.poke(clock)
+	if scene.neptr.hit(at, 14.0 * _unit()):
+		# he bakes one for who has clicked on him
+		if scene.neptr.can():
+			if _joined:
+				_send({"op": "h_pie"})
+			else:
+				scene.neptr.order(me)
 		return
 	if scene.snail != null and scene.snail.hit(at):
 		scene.snail.poke(clock)
@@ -580,6 +711,9 @@ func _ask_way() -> void:
 	if on:
 		var by := Vector2(62, 38)
 		scene.ask_way(_to_picture(Vector2(root.size.x - by.x, by.y)), _to_picture(root.size - by), _unit())
+	elif place == "street" and not busy and me.walk != null and me.walk.exit == "":
+		var y: float = (world.transform * Vector2(0, 930)).y
+		scene.ask_away(_to_picture(Vector2(root.size.x - 58, clampf(y, 90.0, root.size.y - 90.0))), _unit())
 	elif not scene.arrows.is_empty():
 		scene.no_arrows()
 
@@ -758,7 +892,7 @@ func _point() -> void:
 	if top != null and top != me and me.walk != null and me.walk.end["seat"] == "fridge":
 		hand = true                      # ice at them
 	if top == null:
-		if scene.on_bmo(at) or scene.snail != null and scene.snail.hit(at) or scene.james != null and scene.james.hit(at):
+		if scene.on_bmo(at) or scene.snail != null and scene.snail.hit(at) or scene.neptr.hit(at):
 			hand = true
 		for e: Dictionary in scene.data["exits"]:
 			for poly: Array in e["click"]:
@@ -925,7 +1059,7 @@ func _ice_hits(d: Dictionary) -> void:
 			_send_to(by, {"k": "seat", "id": "cold"})
 		return
 	var to: HouseAvatar = d["to"] if is_instance_valid(d["to"]) else null
-	if to == null or to.walk == null or to.place != place or to.walk.end["seat"] != "" or to.walk.exit != "":
+	if to == null or to.walk == null or to.place != place or to.walk.end["seat"] != "" or to.walk.exit != "" or _rides(to):
 		return
 	to.bounce(clock)
 	if to == me:
@@ -1029,7 +1163,12 @@ func _doors() -> void:
 		if a.walk != null and a.walk.exit == "door":
 			var left_ : float = a.walk.length - (clock - a.walk_at)
 			open = open or left_ < 0.75
-	if open and scene.door <= 0.0:
+	if open:
+		_open_door()
+
+
+func _open_door() -> void:
+	if scene.door <= 0.0:
 		scene.door = 0.001
 		var tw := root.create_tween()
 		tw.tween_property(scene, "door", 1.0, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
@@ -1244,6 +1383,16 @@ func _gone(a: HouseAvatar) -> void:
 ##        <- to us alone, when the seat is not free: {"op": "h_go", "r": "taken", "i": id}
 ##   To Jake and to the swing one goes after another: the server numbers those who go there, the others get the number in
 ##   that h_go ("n"), we get  <- {"op": "h_go", "r": "line", "i", "n"}. All the games take them in that order.
+##   Jake takes ONE: from the h_go "exit", "jake" of the first till they are off his way (another h_go of theirs, or he is
+##   down again, AWAY) the server does not pass on the same of anybody else, it answers <- {"op": "h_go", "r": "busy",
+##   "i": "jake"} and that game stops beside him. Nothing that others do stops a ride: a game that shows somebody on his
+##   head goes on with it to the floor they said.
+##   НЕПТР (house_neptr.gd) is in one place for SLOT = 300 seconds of the server's clock, n = its unix time / 300. At
+##   280 of them the server picks the next place, one where there are players (another one than now, if it can):
+##        <- to all in the house then, and to each one after their h_room: {"op": "h_neptr", "n", "ms": into this n,
+##           "p": [the place at n - 1, at n, at n + 1 or ""]}. All that he does there each game works out from n.
+##   -> {"op": "h_pie"}   we have clicked on him   <- to all there, us too: {"op": "h_pie", "nick"}: he bakes one for us,
+##        not more often than once in PIE there.
 ##   The die ("i": "die") is thrown by the server at every h_go to it: the others get "n" (1..100) in that h_go, we get
 ##        <- {"op": "h_go", "r": "roll", "i": "die", "n"}. It is never "taken" for the one who comes: the one who sits
 ##           on it gets "taken" and makes room.
@@ -1264,6 +1413,7 @@ func _gone(a: HouseAvatar) -> void:
 ##           people who watch: they should not count in a match's watchers, and "full" should not come from them.
 ##           For the hall of a tournament the same list is enough: all its matches, each with its code.
 ##   The swing of the street ("exit", "swing") is a way that ends in the same place, at the well.
+##   "exit", "away" in the street: out of the game, h_leave comes when the way is over.
 ##   -> {"op": "h_say", "text": up to 60 characters}   <- to the others there: {"op": "h_say", "nick", "text"}
 ##   -> {"op": "h_leave"}  (the menu; a lost link too)  <- to the others there: {"op": "h_out", "nick"}
 ## A message is 40-90 bytes. The client sends h_go not more often than once in SEND_EVERY (the last click wins),
@@ -1335,7 +1485,7 @@ func on_server(d: Dictionary) -> void:
 							_send_to(a, {"k": "exit", "id": "jake", "n": maxi(1, int(e.get("n", 0)))})
 			# he is upstairs with somebody who went before we came
 			var gone_ = d.get("jake")
-			if gone_ is Array and gone_.size() == 2 and int(gone_[0]) in [1, 2, 3, 4]:
+			if gone_ is Array and gone_.size() == 2 and int(gone_[0]) in [1, 2, 3, 4] and not _rides(me):
 				var at_ := clock - Jake.WAKE - float(gone_[1]) * 0.001
 				if absf(at_ - _trip["at"]) > 1.5:
 					_trip = {"at": at_, "f": int(gone_[0])}
@@ -1360,9 +1510,10 @@ func on_server(d: Dictionary) -> void:
 					a.start(Walk.still(place, "floor", scene.data["start"]), clock)
 				else:
 					a.floor_no = floor_
-					a.start(Walk.arrive(place, id, floor_, _step(str(d.get("i", ""))) if id == "up" else ""), clock)
-					if id == "jake":
-						_lifts(clock, floor_)
+					if id == "jake" and not _lifts(clock, floor_, a):
+						a.start(Walk.still(place, "floor", Places.exit_of(place, id)["land"]), clock)
+					else:
+						a.start(Walk.arrive(place, id, floor_, _step(str(d.get("i", ""))) if id == "up" else ""), clock)
 				_faces()
 		"h_out":
 			var a: HouseAvatar = others.get(nick.to_lower())
@@ -1376,6 +1527,15 @@ func on_server(d: Dictionary) -> void:
 			if str(d.get("r", "")) == "taken":
 				if me.walk != null and me.walk.end["seat"] == str(d.get("i", "")):
 					go(_off(str(d["i"])), true)
+				return
+			if str(d.get("r", "")) == "busy":
+				# another one was the first at Jake: we stop beside him
+				if me.walk != null and me.walk.exit == "jake" and place == "store":
+					var stop := {"k": "go", "zone": "floor", "p": me.foot.round()}
+					if me.sits or not me.walk.turn_off(clock - me.walk_at).is_empty():
+						go(stop, true)
+					else:
+						me.set_meta("off", stop)
 				return
 			if str(d.get("r", "")) == "line":
 				me.turn = maxi(1, int(d.get("n", 0)))
@@ -1402,6 +1562,17 @@ func on_server(d: Dictionary) -> void:
 			var to: HouseAvatar = me if at == me.nick.to_lower() else others.get(at)
 			if seat != "" or to != null and to.place == place:
 				_ice(by, to, seat, d["leg"] if d.get("leg") is bool else _jake_gone(), d.get("bat") == true)
+		"h_neptr":
+			var all: Array = d["p"] if d.get("p") is Array else []
+			if all.size() == 3 and d.get("n") is int and d.get("ms") is int:
+				Scene.Neptr.shift = d["n"] * Scene.Neptr.slot + d["ms"] * 0.001 - Time.get_unix_time_from_system()
+				for i in 3:
+					if Places.ORDER.has(all[i]):
+						Scene.Neptr.route[d["n"] - 1 + i] = all[i]
+		"h_pie":
+			var a: HouseAvatar = me if nick.to_lower() == me.nick.to_lower() else others.get(nick.to_lower())
+			if a != null and a.place == place:
+				scene.neptr.order(a)
 		"h_tv":
 			if scene.tv != null and d.get("all") is Array:
 				scene.tv.set_channels(d["all"])
@@ -1535,7 +1706,7 @@ func _bot_tick() -> void:
 				var e: Dictionary = data["exits"].filter(func(x): return not x.has("hidden")).pick_random()
 				if a.place == "store" and place in Lift.ROOMS and clock > _trip["at"] + Jake.busy(_trip["f"]) + 2.0:
 					_bot_in(a, "kitchen" if place == "kitchen" else place, "jake", randi_range(Lift.ROOMS.find(place) + 1, 3))
-				elif e["to"] != "menu":
+				elif e["to"] != "menu" and e["id"] != "jake":
 					_bot_in(a, e["to"], e["at"])
 			continue
 		if me.walk.end["seat"] == "cold" and _taken("fridge") == null and luck < 0.5:
@@ -1568,8 +1739,9 @@ func _bot_in(a: HouseAvatar, to: String, exit_id: String, floor_ := 1) -> void:
 		if to != place:
 			to = Lift.ROOMS[floor_ - 1]          # nobody sees the way
 	_enter(a, to)
-	if exit_id == "jake" and to == place:
-		_lifts(clock, floor_)
+	if exit_id == "jake" and to == place and not _lifts(clock, floor_, a):
+		a.start(Walk.still(to, "floor", Places.exit_of(to, "jake")["land"]), clock)
+		return
 	a.start(Walk.arrive(to, exit_id, floor_, _free_step(a) if to == "living" and exit_id == "up" else "") if to == place else Walk.still(to, "floor", Walk.nearest(to, "floor", Places.ALL[to]["start"] + Vector2(randf_range(-120, 120), 0))), clock)
 	_bots[a.nick] = clock + randf_range(3.0, 6.0)
 
@@ -1588,6 +1760,7 @@ class Ticker extends Node:
 		h._do_next()
 		h._flush()
 		h._line(delta)
+		h._over_all(delta)
 		for a in h.others.values():
 			if a.has_meta("next") and h.clock >= a.get_meta("next")["at"]:
 				var n: Dictionary = a.get_meta("next")
@@ -1606,6 +1779,8 @@ class Ticker extends Node:
 		h._ask_way()
 		h._still_points()
 		h._dark()
+		h._guest()
+		h._hunt()
 		h._take_loaded()
 		if h.fakes:
 			h._bot_tick()

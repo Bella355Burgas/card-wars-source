@@ -1,6 +1,6 @@
 extends SceneTree
-## Cuts Jake out of the game's own card «Джейк (Парный турнир)» for the gold of the house: awake, and asleep with the
-## other eye shut too (assets/house/jake.png, jake_asleep.png), and the snail out of the playmat (snail.png).
+## Cuts Jake out of the game's own card «Джейк (Парный турнир)» for the gold of the house: awake
+## (assets/house/jake.png; asleep: house_jake_sleep.gd), and the snail out of the playmat (snail.png).
 ##   godot --headless --path . -s res://tests/house_jake_cut.gd
 
 const FROM := Rect2i(200, 160, 560, 800)
@@ -81,27 +81,4 @@ func _initialize() -> void:
 			c.a = small.get_pixel(x, y).r
 			img.set_pixel(x, y, c)
 	img.save_png(ProjectSettings.globalize_path("res://assets/house/jake.png"))
-	# asleep: the lid is down over the eye
-	var skin := Color(0, 0, 0)
-	for i in 100:
-		skin += img.get_pixel(200 + i % 10, 440 + i / 10) / 100.0
-	var ink := Color8(28, 20, 16)
-	for y in range(100, 290):
-		for x in range(360, w):
-			var p := Vector2(x, y)
-			var e := ((p - EYE) / (EYE_R - Vector2(3, 3))).length()
-			if e >= 1.08 or img.get_pixel(x, y).a < 0.02:
-				continue
-			# his muzzle stays before the eye
-			if ((p - Vector2(330, 235)) / Vector2(101, 78)).length() < 1.0:
-				continue
-			var c := skin
-			if e > 0.92:
-				c = ink
-			var lid := absf((p - Vector2(446, 176)).length() - 46.0)
-			if lid < 3.2 and y > 192 and absf(x - 446) < 44:
-				c = ink
-			c.a = img.get_pixel(x, y).a
-			img.set_pixel(x, y, c)
-	img.save_png(ProjectSettings.globalize_path("res://assets/house/jake_asleep.png"))
 	quit()

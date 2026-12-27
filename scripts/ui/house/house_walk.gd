@@ -160,7 +160,7 @@ func _lifted(floor_: int) -> void:
 	_now = {"zone": "floor", "p": from, "lift": g - from.y, "seat": ""}
 	_add({"kind": "lift", "look": look, "d": d}, s)
 	if look:
-		_jump(to, g - to.y, 1.0, "top", 1.0 if bmo else 0.8, 0.9 if bmo else 0.55, 2.0)
+		_jump(to, g - to.y, 1.0, "ride", 1.0 if bmo else 0.8, 0.9 if bmo else 0.55, 2.0)
 		legs[-1].merge({"d0": d, "d1": Places.diameter(place, g)})
 		if bmo:
 			legs[-1]["suck"] = true
@@ -313,6 +313,10 @@ func _leave(e: Dictionary, rungs: Array = e.get("rungs", [])) -> void:
 		legs[-1].merge({"locked": true, "show": true})
 		legs[-2]["locked"] = true
 		return
+	elif e["kind"] == "away":
+		_roll_to(Vector2(e["out"][0], e["out"][1]), 0.0, true, false)
+		legs[-1].merge({"locked": true, "show": true})
+		return
 	else:
 		for r: Array in rungs:
 			_jump(Vector2(r[0], r[1]), float(r[2]) - float(r[1]), e.get("quick", 1.0), e.get("under", ""), 1.0, 0.16)
@@ -407,13 +411,13 @@ func _route(a: String, b: String) -> Array:
 
 ## Rolls: the wheel turns as far as it goes and stops upright. `turn`: how it is turned already; `moving`: it does
 ## not start from rest.
-func _roll_to(to: Vector2, turn: float, moving: bool) -> void:
+func _roll_to(to: Vector2, turn: float, moving: bool, inside := true) -> void:
 	var a: Vector2 = _now["p"]
 	if a.distance_to(to) < 2.0:
 		if absf(turn) < 0.01:
 			return
 		to = a + Vector2(2.5, 0)
-	var line := _path(place, _now["zone"], a, to)
+	var line := _path(place, _now["zone"], a, to) if inside else PackedVector2Array([a, to])
 	var lift: float = _now["lift"]
 	var swims := water(place, _now["zone"])
 	# near ones roll faster over the picture than far ones: the time and the turn by the size at each step
@@ -494,7 +498,7 @@ func at(t: float) -> Dictionary:
 	if l["kind"] == "lift":
 		var top := Lift.perch(place, l["look"], t - l["t"])
 		var under_: String = Places.exit_of(place, "jake")["under"]
-		return {"p": top, "g": Places.ALL[place]["size"].y * 0.8, "h": 0.0, "d": l["d"], "turn": 0.0, "squash": 0.0, "z": under_, "leg": i, "firm": true, "bare": true, "hide": t - l["t"] < 0.09}
+		return {"p": top, "g": Places.ALL[place]["size"].y * 0.8, "h": 0.0, "d": l["d"], "turn": 0.0, "squash": 0.0, "z": under_ if place == "kitchen" and top.y > 474.0 else "ride", "leg": i, "firm": true, "bare": true, "hide": t - l["t"] < 0.09}
 	if l["kind"] == "swing":
 		var turn := -Swing.angle(t - l["t"])
 		return {"p": Swing.hole(t - l["t"]) + Vector2(0, Swing.WIDE * 0.5), "g": 879.0, "h": 0.0, "d": Swing.WIDE, "turn": turn, "squash": 0.0, "z": "top", "leg": i, "firm": true, "bare": true}
@@ -532,6 +536,16 @@ func lid(t: float) -> float:
 	if l["kind"] == "knock":
 		return 0.31 * maxf(0.0, sin((k * 1.3 - 0.25) * PI))
 	return -1.0
+
+
+## Jake brings it here on his head, or has just thrown it.
+func lifted(t: float) -> bool:
+	return not legs.is_empty() and legs[0]["kind"] == "lift" and t < length
+
+
+## It rolls on the floor (that is what is slow in ice and in a pie).
+func rolls(t: float) -> bool:
+	return not legs.is_empty() and t >= 0.0 and t < length and legs[_leg(t)]["kind"] == "roll"
 
 
 ## We only watch what happens to it now.

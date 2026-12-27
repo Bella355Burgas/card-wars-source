@@ -21,6 +21,9 @@ var bats := 0.3                    # so many of those at players who do not sit 
 const COLD := "cold"                 # in the fridge: there is room for all
 const LINES := ["jake", "swing"]     # one after another: the server gives the numbers
 const AWAY := [0, 6300, 9750, 13200, 13200]      # ms Jake is upstairs with somebody, by the floor (house_jake.gd: gone)
+const PLACES_UP := ["street", "store", "kitchen", "living", "bedroom", "living", "kitchen", "store"]
+const SLOT := 300000                 # ms НЕПТР is in one place (house_neptr.gd)
+const PIE := 5000                    # ms between two pies that somebody has asked him for
 const DIE := "die"                   # the D100 of the living room
 
 var send := Callable()
@@ -28,6 +31,8 @@ var avatar := Callable()
 var matches: Array = []              # the television: [{"c": watch code, "n": [nick, nick]}], see set_matches
 var line := 0
 var jake := {"f": 0, "at": 0}        # the last ride: the floor and when
+var neptr := {"n": -1, "p": ["", "", ""], "pie": {}}      # the stay and his places: before, now, next ("": not picked yet)
+var unix := func() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
 var players := {}                    # nick -> {"p": place, "at": the last h_go, "go", "say", "in": ms of the last ones, "wait": h_go that came too early}
 
 
@@ -67,6 +72,7 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 		if _away(now):
 			room["jake"] = [jake["f"], now - int(jake["at"])]
 		send.call(nick, room)
+		send.call(nick, _neptr())
 		_tell(nick, hello)
 		if place == "store":
 			send.call(nick, {"op": "h_tv", "all": matches})
@@ -79,11 +85,18 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			leave(nick)
 		"h_go":
 			var go := _clean(d)
-			if not go.is_empty():
+			if go.get("k", "") == "exit" and go["i"] == "jake" and _jake_taken(nick, now):
+				send.call(nick, {"op": "h_go", "r": "busy", "i": "jake"})
+			elif not go.is_empty():
 				p["wait"] = go
 				_go(nick, now)
 		"h_ice":
 			_ice(nick, d, now)
+		"h_pie":
+			if now - int(neptr["pie"].get(p["p"], -PIE)) >= PIE:
+				neptr["pie"][p["p"]] = now
+				send.call(nick, {"op": "h_pie", "nick": nick})
+				_tell(nick, {"op": "h_pie", "nick": nick})
 		"h_say":
 			var text := str(d.get("text", "")).strip_edges().left(SAY_MAX)
 			if text != "" and now - int(p["say"]) >= SAY:
@@ -99,6 +112,49 @@ func set_matches(all: Array) -> void:
 			send.call(nick, {"op": "h_tv", "all": matches})
 
 
+## Jake takes one: is he on the way with another one, or is another one on the way to him?
+func _jake_taken(nick: String, now: int) -> bool:
+	if players[nick]["at"].get("k", "") == "exit" and players[nick]["at"]["i"] == "jake":
+		return false                     # they are the one; this is the floor
+	return _away(now) or players.keys().any(func(o): return o != nick and players[o]["p"] == players[nick]["p"] and (_to_jake(players[o]["at"]) or _to_jake(players[o]["wait"])))
+
+
+func _to_jake(go: Dictionary) -> bool:
+	return go.get("k", "") == "exit" and go["i"] == "jake"
+
+
+## Where НЕПТР is, as the games need it.
+func _neptr() -> Dictionary:
+	_neptr_goes()
+	return {"op": "h_neptr", "n": neptr["n"], "ms": unix.call() % SLOT, "p": neptr["p"].duplicate()}
+
+
+## Every SLOT he goes to another place, picked a little before that: one where somebody is. True: something is new.
+func _neptr_goes() -> bool:
+	var ms: int = unix.call()
+	var n := floori(float(ms) / SLOT)
+	var p: Array = neptr["p"]
+	if n != neptr["n"]:
+		if n == neptr["n"] + 1 and p[2] != "":
+			p = [p[1], p[2], ""]
+		else:
+			# nobody was here for long
+			p = ["", PLACES_UP[n % PLACES_UP.size()], ""]
+			p[0] = p[1]
+		neptr["n"] = n
+		neptr["p"] = p
+	if p[2] == "" and ms % SLOT > SLOT - 20000 and not players.is_empty():
+		var all := []
+		for nick: String in players:
+			if not all.has(players[nick]["p"]):
+				all.append(players[nick]["p"])
+		if all.size() > 1:
+			all.erase(p[1])
+		p[2] = all.pick_random()
+		return true
+	return false
+
+
 func _away(now: int) -> bool:
 	return now - int(jake["at"]) < AWAY[jake["f"]]
 
@@ -109,6 +165,10 @@ func leave(nick: String) -> void:
 
 
 func tick(now: int) -> void:
+	if not players.is_empty() and _neptr_goes():
+		var d := _neptr()
+		for nick: String in players:
+			send.call(nick, d)
 	for nick: String in players:
 		if not players[nick]["wait"].is_empty():
 			_go(nick, now)

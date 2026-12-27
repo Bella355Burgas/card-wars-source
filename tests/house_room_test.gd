@@ -1,0 +1,61 @@
+extends SceneTree
+## The rules of the server's side of the house (house_room.gd) without any game: Jake takes one, a pie for who clicks,
+## НЕПТР goes where somebody is.
+##   godot --headless --path . -s res://tests/house_room_test.gd
+
+var fails := 0
+var got := {}
+
+
+func _ok(name: String, good: bool, more := "") -> void:
+	fails += 0 if good else 1
+	print("OK   " if good else "FAIL ", name, "  ", more)
+
+
+func _initialize() -> void:
+	var room = load("res://tests/house_room.gd").new()
+	var ms := [300000 * 7000 + 1000]
+	room.avatar = func(_n): return ""
+	room.unix = func(): return ms[0]
+	room.send = func(nick: String, d: Dictionary): got.get_or_add(nick, []).append(d)
+	var said := func(nick: String, op: String) -> Array: return got.get(nick, []).filter(func(d): return d["op"] == op)
+	var now := 100000
+	for n: String in ["А", "Б", "В"]:
+		room.handle(n, {"op": "h_in", "p": "store", "e": ""}, now)
+	_ok("each one is told where НЕПТР is", said.call("В", "h_neptr").size() == 1 and said.call("В", "h_neptr")[0]["p"][1] == "street", str(said.call("В", "h_neptr")))
+	got.clear()
+	now += 1000
+	room.handle("А", {"op": "h_go", "k": "exit", "i": "jake"}, now)
+	room.handle("Б", {"op": "h_go", "k": "exit", "i": "jake"}, now)
+	_ok("two at once: one goes, the other is told", said.call("Б", "h_go").any(func(d): return d.get("r") == "busy") and not said.call("А", "h_go").any(func(d): return d.has("r") and d["r"] == "busy") and said.call("В", "h_go").size() == 1, str(got))
+	now += 1000
+	room.handle("А", {"op": "h_go", "k": "exit", "i": "jake", "f": 3}, now)
+	now += 5000
+	room.handle("А", {"op": "h_in", "p": "kitchen", "e": "jake", "f": 3}, now)
+	got.clear()
+	room.handle("В", {"op": "h_go", "k": "exit", "i": "jake"}, now)
+	_ok("he is upstairs: nobody else", said.call("В", "h_go").size() == 1 and said.call("В", "h_go")[0].get("r") == "busy")
+	now += 9000
+	got.clear()
+	room.handle("В", {"op": "h_go", "k": "exit", "i": "jake"}, now)
+	_ok("he is back: the next one", said.call("В", "h_go")[0]["r"] == "line")
+	room.handle("В", {"op": "h_go", "k": "go", "z": "floor", "x": 500, "y": 800}, now + 300)
+	got.clear()
+	room.handle("Б", {"op": "h_go", "k": "exit", "i": "jake"}, now + 600)
+	_ok("who has got off is not in the way", said.call("Б", "h_go")[0]["r"] == "line")
+	got.clear()
+	room.handle("Б", {"op": "h_pie"}, now)
+	room.handle("В", {"op": "h_pie"}, now + 100)
+	_ok("a pie for the one who clicked, all there see it, not two at once", said.call("Б", "h_pie").size() == 1 and said.call("В", "h_pie")[0]["nick"] == "Б" and said.call("В", "h_pie").size() == 1 and said.call("А", "h_pie").is_empty())
+	got.clear()
+	ms[0] += 285000
+	room.tick(now)
+	room.tick(now + 100)
+	var d: Dictionary = said.call("А", "h_neptr")[0]
+	_ok("he picks a place with players, once", d["p"][2] in ["store", "kitchen"] and said.call("А", "h_neptr").size() == 1, str(d))
+	ms[0] += 15000
+	room.handle("Г", {"op": "h_in", "p": "bedroom", "e": ""}, now)
+	var e: Dictionary = said.call("Г", "h_neptr")[0]
+	_ok("then he is there", e["n"] == d["n"] + 1 and e["p"][1] == d["p"][2] and e["p"][0] == "street", str(e))
+	print("HOUSE ROOM fails=%d" % fails)
+	quit()

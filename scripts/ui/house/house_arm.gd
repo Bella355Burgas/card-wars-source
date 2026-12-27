@@ -13,8 +13,8 @@ const LINE := 4.6                    # his ink
 
 
 ## `pts`: the way of the arm, the hand is at its end; `k`: pixels of the place in one of his picture; `turn`: of the
-## hand against the arm; `hide`: a shape that covers the arm.
-static func draw(on: Node2D, pts: PackedVector2Array, k: float, turn: float, hide := PackedVector2Array(), foot := false) -> void:
+## hand against the arm; `hide`: a shape that covers the arm; `end`: 0 no hand or foot, -1 the other way round.
+static func draw(on: Node2D, pts: PackedVector2Array, k: float, turn: float, hide := PackedVector2Array(), foot := false, end := 1) -> void:
 	var n := pts.size()
 	var sides := [PackedVector2Array(), PackedVector2Array()]
 	var left := 0.0
@@ -38,8 +38,10 @@ static func draw(on: Node2D, pts: PackedVector2Array, k: float, turn: float, hid
 	for s: PackedVector2Array in sides:
 		for l in (Geometry2D.clip_polyline_with_polygon(s, hide) if not hide.is_empty() else [s]):
 			on.draw_polyline(l, INK, LINE * k, true)
-	var end := (pts[n - 1] - pts[n - 2]).angle()
-	on.draw_set_transform(pts[n - 1], end + turn, Vector2(k, k) * 0.5)
+	if end == 0:
+		return
+	var to := (pts[n - 1] - pts[n - 2]).angle()
+	on.draw_set_transform(pts[n - 1], to + turn, Vector2(k, k * end) * 0.5)
 	on.draw_texture(FOOT if foot else HAND, Vector2(-12, -120) if foot else Vector2(-12, -48.4))
 	on.draw_set_transform(Vector2.ZERO)
 

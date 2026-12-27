@@ -45,7 +45,9 @@ const STREET := {
 		# from the bench into the round hole of the thing on the rope: it swings and throws us into the well (house_swing.gd);
 		# we come out of it in the same place
 		{"id": "swing", "to": "", "at": "", "kind": "show", "hidden": true, "zone": "floor", "foot": Vector2(1110, 868), "out": [1264, 748, 879], "under": "top",
-			"click": [[Vector2(1255, 650), Vector2(1285, 650), Vector2(1290, 695), Vector2(1312, 730), Vector2(1308, 776), Vector2(1230, 776), Vector2(1226, 730), Vector2(1250, 695)]], "way": 0.0, "land": Vector2(432, 992)}],
+			"click": [[Vector2(1255, 650), Vector2(1285, 650), Vector2(1290, 695), Vector2(1312, 730), Vector2(1308, 776), Vector2(1230, 776), Vector2(1226, 730), Vector2(1250, 695)]], "way": 0.0, "land": Vector2(432, 992)},
+		# out of the game: over the hill on the right, past the edge of the picture (the arrow «Уйти», house.gd _ask_way)
+		{"id": "away", "to": "", "at": "", "kind": "away", "hidden": true, "zone": "floor", "foot": Vector2(1474, 984), "out": [2050, 1000, 1000], "click": [], "way": 0.0, "land": Vector2(1440, 990)}],
 	"swing": true,
 	# the leaf turns on its left side; behind it the dark of the store
 	"door": {"quad": [Vector2(828, 812), Vector2(864, 812), Vector2(874, 858), Vector2(841, 859)], "hinge": "left", "gap": Color(0.09, 0.04, 0.03), "base": 866.0, "wide": 0.42},
@@ -80,7 +82,7 @@ const STORE := {
 		{"id": "door", "to": "street", "at": "door", "kind": "fade", "zone": "floor", "foot": Vector2(150, 775), "out": [82, 706, 706], "door": true, "under": "door",
 			"click": [[Vector2(43, 345), Vector2(220, 345), Vector2(220, 675), Vector2(43, 740)]], "glow": [[Vector2(70, 361), Vector2(216, 376), Vector2(198, 668), Vector2(43, 726)]], "way": 0.0,
 			"land": Vector2(330, 800)},
-		{"id": "ladder", "to": "kitchen", "at": "hole", "kind": "up", "zone": "floor", "foot": Vector2(1370, 800), "quick": 1.9,
+		{"id": "ladder", "to": "kitchen", "at": "hole", "kind": "up", "zone": "floor", "foot": Vector2(1370, 800), "quick": 1.9, "under": "ladder",
 			"rungs": [[1414, 656, 735], [1437, 600, 725], [1460, 539, 715], [1474, 494, 705], [1496, 430, 695], [1509, 381, 685], [1518, 353, 675], [1525, 320, 665], [1536, 282, 655]],
 			"out": [1552, 128, 620],
 			"click": [[Vector2(1335, 725), Vector2(1470, 370), Vector2(1400, 215), Vector2(1465, 110), Vector2(1660, 140), Vector2(1590, 300), Vector2(1430, 770), Vector2(1380, 775)]],
@@ -234,9 +236,9 @@ const BEDROOM := {
 			"glow": [[Vector2(1375, 1010), Vector2(1388, 992), Vector2(1412, 987), Vector2(1506, 1080), Vector2(1508, 1097), Vector2(1478, 1117), Vector2(1462, 1113)], [Vector2(1293, 1080), Vector2(1330, 1059), Vector2(1424, 1160), Vector2(1420, 1174), Vector2(1390, 1190), Vector2(1376, 1185)],
 				[Vector2(1201, 1206), Vector2(1222, 1166), Vector2(1236, 1165), Vector2(1310, 1245), Vector2(1314, 1258), Vector2(1294, 1300), Vector2(1280, 1300)], [Vector2(1136, 1345), Vector2(1152, 1307), Vector2(1168, 1307), Vector2(1256, 1390), Vector2(1247, 1430), Vector2(1235, 1432)]],
 			"way": -1.0, "land": Vector2(1040, 1070)},
-		{"id": "bmo", "to": "menu", "at": "", "kind": "bmo", "zone": "root", "foot": Vector2(1640, 900), "under": "top", "out": [1882, 850, 955], "click": [], "glow": [], "way": 0.0, "land": Vector2(1150, 1080), "land_zone": "floor"},
+		{"id": "bmo", "to": "menu", "at": "", "kind": "bmo", "zone": "root", "foot": Vector2(1640, 900), "under": "top", "out": [1904, 881, 955], "click": [], "glow": [], "way": 0.0, "land": Vector2(1150, 1080), "land_zone": "floor"},
 		{"id": "jake", "to": "living", "at": "up", "kind": "fly", "hidden": true, "zone": "floor", "foot": Vector2(1255, 1080), "under": "top", "out": [1150, 1640, 1560], "click": [], "glow": [], "way": 0.0, "land": Vector2(880, 1050)}],
-	"bmo": {"at": Vector2(1776, 700), "scale": 0.37, "base": 1005.0},
+	"bmo": {"at": Vector2(1832, 780), "scale": 0.25, "base": 1005.0},
 	"fronts": [
 		{"id": "drawer", "base": 780.0, "poly": [Vector2(1720, 410), Vector2(1737, 412), Vector2(1843, 492), Vector2(1880, 480), Vector2(1950, 460), Vector2(2020, 440), Vector2(2022, 500), Vector2(1920, 530), Vector2(1845, 549), Vector2(1790, 515), Vector2(1724, 470)]},
 		{"id": "bed", "base": [1300.0, 960.0, 1555.0, 850.0], "poly": [Vector2(1235, 640), Vector2(1270, 625), Vector2(1300, 612), Vector2(1324, 582), Vector2(1333, 584), Vector2(1330, 605), Vector2(1318, 630), Vector2(1345, 636), Vector2(1400, 648), Vector2(1462, 655), Vector2(1483, 672), Vector2(1486, 690),

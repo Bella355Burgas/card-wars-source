@@ -6,6 +6,7 @@ extends Node2D
 const Places = preload("res://scripts/ui/house/house_places.gd")
 const S_GLOW := preload("res://shaders/house_glow.gdshader")
 const S_ARROW := preload("res://shaders/house_arrow.gdshader")
+const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 const S_PART := preload("res://shaders/house_part.gdshader")
 const Masks = preload("res://scripts/ui/house/house_masks.gd")
 const Jake = preload("res://scripts/ui/house/house_jake.gd")
@@ -14,6 +15,7 @@ const Swing = preload("res://scripts/ui/house/house_swing.gd")
 const Fridge = preload("res://scripts/ui/house/house_fridge.gd")
 const Lift = preload("res://scripts/ui/house/house_lift.gd")
 const Tv = preload("res://scripts/ui/house/house_tv.gd")
+const Neptr = preload("res://scripts/ui/house/house_neptr.gd")
 const James = preload("res://scripts/ui/house/house_james.gd")
 const Night = preload("res://scripts/ui/house/house_night.gd")
 const Choice = preload("res://scripts/ui/house/house_choice.gd")
@@ -43,6 +45,7 @@ var swing: Swing = null
 var fridge: Fridge = null
 var lift: Lift = null                # Jake in the rooms over the first floor
 var tv: Tv = null                    # the old computer of the store shows a match
+var neptr: Neptr = null
 var james: James = null              # in the yard, now and then
 var james_at := -1.0                 # tests: his visit begins at this moment of the clock
 var night: Night = null              # the dark and the fires, when it is night where the player is
@@ -136,18 +139,40 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 	if Lift.ROOMS.has(place):
 		lift = Lift.new()
 		lift.setup(place)
-		# out of the hole of the kitchen he comes behind the edge of its floor; in the others the ladder is before all
-		lift.z_index = 3 if place == "kitchen" else TOP - 50
+		# he flies past before all who are here; only the edge of the hole of the kitchen is before him
+		lift.z_index = TOP + 5
+		if place == "kitchen":
+			var behind := ShaderMaterial.new()
+			behind.shader = preload("res://shaders/house_behind.gdshader")
+			var edge := PackedVector2Array(Fridge.EDGE)
+			behind.set_shader_parameter("count", edge.size())
+			edge.resize(16)
+			behind.set_shader_parameter("edge", edge)
+			lift.material = behind
 		add_child(lift)
 	if place == "street":
 		james = James.new()
 		add_child(james)
 		james.setup()
+	neptr = Neptr.new()
+	add_child(neptr)
+	neptr.z_for = z_for
+	neptr.top = TOP
+	neptr.setup(place)
 	night = Night.new()
 	add_child(night)
 	night.setup(place, tex, data["size"], TOP, _z_of)
 	players = Node2D.new()
 	add_child(players)
+	# what is past the edges of the picture is not there: the camera looks over them between two floors
+	_layer(_draw_frame, 4090)
+
+
+func _draw_frame(on: Node2D) -> void:
+	var size: Vector2 = data["size"]
+	var far := size.x * 2.0
+	for r: Rect2 in [Rect2(-far, -far, size.x + far * 2.0, far), Rect2(-far, size.y, size.x + far * 2.0, far), Rect2(-far, -1, far, size.y + 2.0), Rect2(size.x, -1, far, size.y + 2.0)]:
+		on.draw_rect(r, Color(0.03, 0.02, 0.02))
 
 
 ## A mask of house_masks.gd on its place in the picture.
@@ -176,6 +201,11 @@ func z_for(s: Dictionary) -> int:
 	var z: String = s["z"]
 	if z == "top":
 		return TOP
+	if z == "ride":
+		return TOP + 6                   # on Jake's head: over him, he is over all
+	if z == "ladder":
+		# Jake goes up past those who are on it, before them
+		z = "jake" if jake != null and jake.moving(jake._now) else ""
 	var p: Vector2 = s["p"]
 	var row := clampi(int(s["g"] / data["size"].y * 150.0), 0, BAND - 4) + 2
 	var at := 0
@@ -291,6 +321,28 @@ func ask_way(up: Vector2, down: Vector2, unit: float) -> void:
 	_arrow_unit = unit
 
 
+## The way out of the game, at the right edge of the screen in the yard: an arrow to the side and a word under it.
+func ask_away(at: Vector2, unit: float) -> void:
+	if arrows.is_empty():
+		var n := _layer(func(on: Node2D): on.draw_rect(Rect2(-70, -52, 140, 104), Color.WHITE), TOP + 40)
+		var look := ShaderMaterial.new()
+		look.shader = S_ARROW
+		look.set_shader_parameter("way", 1.0)
+		n.material = look
+		n.rotation = -PI / 2
+		n.modulate.a = 0.0
+		var word := WoodUI.label_fixed("Уйти", 26, Color(1.0, 0.95, 0.68), 7)
+		word.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		word.rotation = PI / 2
+		n.add_child(word)
+		var wide := word.get_minimum_size()
+		word.position = Vector2(-36.0, -wide.x * 0.5)       # under the arrow, which is turned
+		arrows["away"] = n
+		_arrow_at = -1.0
+	arrows["away"].set_meta("at", at)
+	_arrow_unit = unit
+
+
 func no_arrows() -> void:
 	for n: Node2D in arrows.values():
 		n.queue_free()
@@ -307,7 +359,7 @@ func arrow_hit(p: Vector2) -> String:
 
 func hover(exit_id: String) -> void:
 	_arrow_over = exit_id if not arrows.is_empty() else ""
-	if not arrows.is_empty():
+	if arrows.has(exit_id):
 		exit_id = ""
 	elif exit_id == "boards" and place == "living":
 		exit_id = "up"                   # the same trunk
@@ -523,6 +575,9 @@ func _run_numbers(now: float) -> void:
 
 
 func tick(now: float, delta := 0.0) -> void:
+	neptr.tick(now)
+	if jake != null:
+		jake.lend(neptr)
 	if jake != null:
 		jake.tick(now)
 	if lift != null:
@@ -537,7 +592,7 @@ func tick(now: float, delta := 0.0) -> void:
 	if james != null:
 		james.tick(now - james_at if james_at >= 0.0 else James.visit(Time.get_unix_time_from_system()), now)
 		if james.visible:
-			james.z_index = z_for({"p": james.position, "g": James.GROUND, "z": ""})
+			james.z_index = z_for({"p": james.position, "g": james.position.y, "z": ""})
 	if not arrows.is_empty():
 		if _arrow_at < 0.0:
 			_arrow_at = now
@@ -547,7 +602,8 @@ func tick(now: float, delta := 0.0) -> void:
 			var over := id == _arrow_over
 			n.position = n.get_meta("at")
 			n.scale = Vector2.ONE * _arrow_unit * (1.2 if over else 1.0)
-			n.modulate.a = smoothstep(0.0, 0.25, t2) * (1.0 if over else 0.8 + 0.2 * cos(t2 * 3.0))
+			var least := 0.45 if id == "away" else 0.6
+			n.modulate.a = smoothstep(0.0, 0.25, t2) * (1.0 if over else lerpf(least, 1.0, 0.5 + 0.5 * cos(t2 * 3.0)))
 	if _running:
 		_run_numbers(now)
 	var t := now - _toy_at

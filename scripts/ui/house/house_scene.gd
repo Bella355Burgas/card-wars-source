@@ -511,8 +511,6 @@ func _run_numbers(now: float) -> void:
 func tick(now: float, delta := 0.0) -> void:
 	if jake != null:
 		jake.tick(now)
-		# on the way he is over all of the room, but under the edge of the hatch
-		jake.z_index = _z_of("hatch") - BAND + 1 if Jake.stretch(now - jake.at, jake.f) > 0.04 or now - jake.arm_at < Jake.ARM else _z_of("jake")
 	if lift != null:
 		lift.tick(now)
 	if swing != null:

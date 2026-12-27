@@ -19,12 +19,14 @@ const SAY_MAX := 60
 const ICE := 800                     # ms between two pieces of ice
 const COLD := "cold"                 # in the fridge: there is room for all
 const LINES := ["jake", "swing"]     # one after another: the server gives the numbers
+const AWAY := [0, 6300, 9750, 13200, 13200]      # ms Jake is upstairs with somebody, by the floor (house_jake.gd: gone)
 const DIE := "die"                   # the D100 of the living room
 
 var send := Callable()
 var avatar := Callable()
 var matches: Array = []              # the television: [{"c": watch code, "n": [nick, nick]}], see set_matches
 var line := 0
+var jake := {"f": 0, "at": 0}        # the last ride: the floor and when
 var players := {}                    # nick -> {"p": place, "at": the last h_go, "go", "say", "in": ms of the last ones, "wait": h_go that came too early}
 
 
@@ -38,6 +40,14 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			return
 		_out(nick)
 		players[nick] = {"p": place, "at": {}, "go": -GO, "say": -SAY, "in": now, "ice": -ICE, "wait": {}, "f": clampi(int(d["f"]), 0, 4) if d.get("f") is int else 0}
+		# a board of the trunk, the first one that is free
+		var seat := ""
+		if d.get("i") is Array:
+			for s in d["i"].slice(0, 4):
+				if seat == "" and s is String and not players.values().any(func(o): return o["p"] == place and o["at"].get("k", "") == "seat" and o["at"]["i"] == s):
+					seat = s.left(16)
+			if seat != "":
+				players[nick]["at"] = {"op": "h_go", "k": "seat", "i": seat}
 		var all := []
 		for other: String in players:
 			if other != nick and players[other]["p"] == place:
@@ -48,8 +58,15 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 				if players[other]["at"].is_empty() and players[other]["f"] > 0:
 					row["f"] = players[other]["f"]
 				all.append(row)
-		send.call(nick, {"op": "h_room", "p": place, "all": all})
-		_tell(nick, {"op": "h_in", "nick": nick, "av": avatar.call(nick), "p": place, "e": str(d.get("e", "")).left(16), "f": players[nick]["f"]})
+		var room := {"op": "h_room", "p": place, "all": all}
+		var hello := {"op": "h_in", "nick": nick, "av": avatar.call(nick), "p": place, "e": str(d.get("e", "")).left(16), "f": players[nick]["f"]}
+		if d.get("i") is Array:
+			room["i"] = seat
+			hello["i"] = seat
+		if _away(now):
+			room["jake"] = [jake["f"], now - int(jake["at"])]
+		send.call(nick, room)
+		_tell(nick, hello)
 		if place == "store":
 			send.call(nick, {"op": "h_tv", "all": matches})
 		return
@@ -79,6 +96,10 @@ func set_matches(all: Array) -> void:
 	for nick: String in players:
 		if players[nick]["p"] == "store":
 			send.call(nick, {"op": "h_tv", "all": matches})
+
+
+func _away(now: int) -> bool:
+	return now - int(jake["at"]) < AWAY[jake["f"]]
 
 
 func leave(nick: String) -> void:
@@ -120,6 +141,8 @@ func _go(nick: String, now: int) -> void:
 			line += 1
 			go["n"] = line
 			send.call(nick, {"op": "h_go", "r": "line", "i": go["i"], "n": line})
+	if go["k"] == "exit" and go["i"] == "jake" and go.get("f", 0) > 0:
+		jake = {"f": go["f"], "at": now}
 	p["at"] = go
 	var d := go.duplicate()
 	d["nick"] = nick
@@ -144,12 +167,13 @@ func _ice(nick: String, d: Dictionary, now: int) -> void:
 	var say := {"op": "h_ice", "nick": nick}
 	if seat != "":
 		say["i"] = seat
+		say["leg"] = _away(now)
 		p["wait"] = {}
 		p["at"] = {"op": "h_go", "k": "seat", "i": "cold"}
 		# those down in the store see his arm go up
 		for other: String in players:
 			if players[other]["p"] == "store":
-				send.call(other, {"op": "h_arm"})
+				send.call(other, {"op": "h_arm", "leg": _away(now)})
 	else:
 		say["to"] = to
 	send.call(nick, say)

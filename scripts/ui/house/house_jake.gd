@@ -9,6 +9,7 @@ const ASLEEP := preload("res://assets/house/jake_asleep.png")
 const AWAKE := preload("res://assets/house/jake.png")
 const OPEN := preload("res://assets/house/jake_open.png")          # both eyes open
 const REACHES := preload("res://assets/house/jake_reach.png")      # without the arm that he stretches
+const KICKS := preload("res://assets/house/jake_kick.png")         # without the leg that he stretches
 const Arm = preload("res://scripts/ui/house/house_arm.gd")
 const SHOULDER := Vector2(436, 300)  # of that arm in his picture
 const HAND := Vector2(212, 362)      # ... and its hand when he lies
@@ -25,7 +26,9 @@ const HEAD := 190.0                  # the middle of his head, and its half widt
 const HEAD_R := 172.0
 const HIP := Vector2(1262, 622)      # where the band begins when he lies
 const LIES := -1.22                  # how he lies: the turn from upright, to the left
-const HATCH := Vector2(1512, 262)    # his arms are here when his head is out on the kitchen
+const HATCH := Vector2(1556, 66)     # his chest is here, over the hatch, while he is in the rooms above: only his neck is seen
+const LEG := Vector2(358, 540)       # where the leg begins that he can stretch, and its ankle
+const ANKLE := Vector2(350, 718)
 const FLOOR := 662.0                 # the line of the floor under him
 
 const WAKE := 0.28                   # seconds from the landing on his head
@@ -38,6 +41,7 @@ var at := -99.0                      # clock of the house when somebody landed o
 var f := 1                           # the floor he takes them to (house_lift.gd); 0: he waits for the answer
 var rider = null                     # who sits on his head (house_avatar.gd)
 var arm_at := -99.0                  # clock of the house when his arm goes up to the kitchen: ice is thrown there
+var leg_at := -99.0                  # ... or his leg: his arms are upstairs, with somebody on his head
 const ARM_UP := 0.5                  # seconds to the hatch
 const ARM_BACK := 1.5                # he pulls it back then
 const ARM := 2.15                    # and has it on his belly again
@@ -80,31 +84,50 @@ static func busy(floor_: int) -> float:
 	return down_at(floor_) + DOWN + 0.15
 
 
-## The point his arms are over, and the turn of his head there.
+## The way of his chest: up out of the gold in one bow, and in another one through the hatch. His neck lies along it.
+static var _line: Curve2D = null
+
+static func _way() -> Curve2D:
+	if _line == null:
+		_line = Curve2D.new()
+		_line.bake_interval = 4.0
+		_line.add_point(HIP, Vector2.ZERO, Vector2.UP.rotated(LIES) * 52.0)
+		_line.add_point(Vector2(1186, 512), Vector2(0, 56), Vector2(0, -100))
+		# low under the ceiling till he is under the hatch
+		_line.add_point(Vector2(1462, 366), Vector2(-112, 62), Vector2(66, -37))
+		_line.add_point(HATCH, Vector2(0, 170))
+	return _line
+
+
+## A point `d` pixels along it, and the turn of the way there.
+static func _along(d: float) -> Array:
+	var w := _way()
+	var a := w.sample_baked(clampf(d - 4.0, 0.0, w.get_baked_length() - 8.0), true)
+	var b := w.sample_baked(clampf(d + 4.0, 8.0, w.get_baked_length()), true)
+	return [w.sample_baked(d, true), lerp_angle(LIES, (b - a).angle() + PI * 0.5, clampf(d / 40.0, 0.0, 1.0))]
+
+
+## How long his neck is, the point his arms are over, and the turn of his head there.
 static func _chest(s: float) -> Array:
-	var up := maxf(s, 0.0)
-	var from := HIP + Vector2(0, -(BAND_LOW - BAND_TOP) * K).rotated(LIES)
-	# first up from the gold, then in a bow to the hatch
-	var a := from
-	var b := from + Vector2(-50, -170)
-	var c := Vector2(1575, 470)
-	var p := a.bezier_interpolate(b, c, HATCH, up)
-	var turn := lerpf(LIES, 0.0, smoothstep(0.0, 0.42, up)) + 0.24 * sin(PI * clampf((up - 0.35) / 0.65, 0.0, 1.0))
+	var none := (BAND_LOW - BAND_TOP) * K
+	var d := none + maxf(s, 0.0) * (_way().get_baked_length() - none)
+	var c := _along(d)
 	if s < 0.0:
-		p += Vector2(0, -s * 90.0)
-	return [p, turn]
+		c[0] += Vector2(0, -s * 90.0)
+	return [c[0], c[1], d]
 
 
 static func _thin(s: float) -> float:
 	return lerpf(1.0, 0.8, clampf(s, 0.0, 1.0))
 
 
-## Where an avatar stands on his head: always on the side that is up.
-static func perch(t: float) -> Vector2:
+## Where an avatar of the size `d` stands on his head: on his forehead, always on the side that is up. It touches him
+## there and does not sink into him.
+static func perch(t: float, d: float) -> Vector2:
 	var c := _chest(stretch(t))
 	var k := K * _thin(stretch(t))
 	var middle: Vector2 = c[0] + Vector2(0, -(BAND_TOP - HEAD) * k).rotated(c[1])
-	return middle + Vector2(0, -HEAD_R * k)
+	return middle + Vector2.UP.rotated(c[1] * 0.36) * (HEAD_R * k + d * 0.5 - 3.0) + Vector2(0, d * 0.5)
 
 
 # ---------------------------------------------------------------- drawing
@@ -147,19 +170,31 @@ func _hull() -> PackedVector2Array:
 	return r
 
 
-## His arm goes up now. One at a time.
-func reach_up(now: float) -> void:
-	if now - arm_at > ARM:
-		arm_at = now
+## His arm goes up now, or his leg when his arms are not here. One at a time.
+func reach_up(now: float, leg := false) -> void:
+	if now - maxf(arm_at, leg_at) > ARM:
+		if leg:
+			leg_at = now
+		else:
+			arm_at = now
 
 
-## While his arm is up he takes nobody on his head: the next one waits till then.
+## Is he upstairs with somebody (or on the way)?
+static func gone(t: float, floor_: int) -> bool:
+	return floor_ > 0 and t >= WAKE and t < down_at(floor_) + DOWN
+
+
+## While he is busy he takes nobody on his head.
 func free_at() -> float:
-	return INF if f == 0 else maxf(at + busy(f), arm_at + ARM)
+	return INF if f == 0 else maxf(at + busy(f), maxf(arm_at, leg_at) + ARM)
+
+
+func ready_for(now: float) -> bool:
+	return now >= free_at()
 
 
 func moving(now: float) -> bool:
-	return now - arm_at < ARM + 0.2 or now - at < down_at(f) + DOWN + WOBBLE
+	return now - maxf(arm_at, leg_at) < ARM + 0.2 or now - at < down_at(f) + DOWN + WOBBLE
 
 
 func tick(now: float) -> void:
@@ -170,12 +205,17 @@ func tick(now: float) -> void:
 	_now = now
 	if now - arm_at < ARM:
 		tex = REACHES
+	elif now - leg_at < ARM:
+		tex = KICKS
 	if tex != _tex:
 		_tex = tex
 		queue_redraw()
 	if moving(now):
+		var was := _drawn
 		_drawn = t if t < 90.0 else 90.0
-		queue_redraw()
+		# while he is upstairs nothing changes here
+		if was < 0.0 or now - maxf(arm_at, leg_at) < ARM + 0.2 or stretch(was, f) != stretch(_drawn, f):
+			queue_redraw()
 	elif _drawn >= 0.0:
 		_drawn = -1.0
 		queue_redraw()
@@ -192,35 +232,56 @@ func _draw() -> void:
 	# the lines across him: [the middle, the way along him, the line of the picture, how wide]
 	var rows := []
 	var along := Vector2.UP.rotated(LIES)
-	# on the way up his back leaves the gold steeper than he lies (the gold hides the bend)
-	var steep := lerpf(0.0, 1.0, smoothstep(0.0, 0.5, s))
+	# his legs lie as they are
 	for i in 9:
 		var v := lerpf(SIZE.y - 4.0, BAND_LOW, i / 8.0)
-		rows.append([HIP - along * (v - BAND_LOW) * K, along.rotated(steep * 0.75 * smoothstep(0.55, 1.0, i / 8.0)), v, K])
-	along = along.rotated(steep * 0.75)
+		rows.append([HIP - along * (v - BAND_LOW) * K, along, v, K])
 	var chest: Vector2 = c[0]
 	var head := Vector2.UP.rotated(c[1])
-	var far := HIP.distance_to(chest)
+	var far: float = c[2]
 	var k1 := K * _thin(s)
 	if far > 12.0:
-		var pull := far * 0.42
-		var a := HIP + along * pull
-		var b := chest - head * pull
-		var narrow := lerpf(1.0, 0.5, clampf(far / 260.0, 0.0, 1.0))
-		for i in range(1, 28):
-			var u := i / 28.0
-			var p := HIP.bezier_interpolate(a, b, chest, u)
-			var way := HIP.bezier_derivative(a, b, chest, u).normalized()
-			var w := lerpf(K, k1, u) * lerpf(narrow, 1.0, pow(absf(u * 2.0 - 1.0), 3.0))
-			rows.append([p, way, lerpf(BAND_LOW, BAND_TOP, u), w, true])
-	if far > 12.0:
 		rows[8].append(true)
+		var narrow := lerpf(1.0, 0.56, smoothstep(30.0, 330.0, far))
+		var n := clampi(ceili(far / 14.0), 6, 64)
+		for i in range(1, n):
+			var d := far * i / n
+			var on := _along(d)
+			var w := lerpf(K, K * narrow, smoothstep(0.0, 170.0, d))
+			w = lerpf(k1, w, smoothstep(0.0, 130.0, far - d))
+			rows.append([on[0], Vector2.UP.rotated(on[1]), lerpf(BAND_LOW, BAND_TOP, float(i) / n), w, true])
 	for i in 13:
 		var v := lerpf(BAND_TOP, 2.0, i / 12.0)
 		rows.append([chest + head * (BAND_TOP - v) * k1, head, v, k1])
+	if _now - leg_at < ARM:
+		_draw_leg()
 	paint(self, rows, _tex, far > 110.0, 2.8)
 	if _now - arm_at < ARM:
 		_draw_arm(c[0], c[1], k1)
+
+
+## A point of his picture as he lies.
+static func _lies(p: Vector2) -> Vector2:
+	return HIP + ((p - Vector2(AXIS, BAND_LOW)) * K).rotated(LIES)
+
+
+## His leg from the gold up into the hatch, beside his neck: as the arm, it kicks up there and comes back.
+func _draw_leg() -> void:
+	var t := _now - leg_at
+	var up := smoothstep(0.0, ARM_UP, t) - smoothstep(ARM_BACK, ARM, t)
+	var from := _lies(LEG + Vector2(-4, -14))
+	var lay := _lies(ANKLE)
+	var top := Vector2(1606, 84)
+	var jerk := sin((t - 0.85) * 34.0) * exp(-(t - 0.85) * 5.0) * 14.0 if t > 0.85 else 0.0
+	var foot := lay.bezier_interpolate(Vector2(1470, 560), Vector2(1570, 330), top, up)
+	var far := from.distance_to(foot)
+	# lying it is bent as in the picture, then it goes out to the side and up
+	var a := from.lerp(foot, 0.36) + Vector2(4, -13) * (1.0 - up) + Vector2(0.45, 0.32) * far * 0.42 * up
+	var b := foot.lerp(from, 0.36) + Vector2(4, -13) * (1.0 - up) + Vector2(0.12, 0.2) * far * 0.35 * up + Vector2(jerk, 0)
+	var line := PackedVector2Array()
+	for i in 37:
+		line.append(from.bezier_interpolate(a, b, foot, i / 36.0))
+	Arm.draw(self, line, K * 1.02, 0.0, PackedVector2Array(), true)
 
 
 ## The picture laid along the rows; where it is stretched (`smooth`) only fur is laid, and its ink is drawn by itself, as

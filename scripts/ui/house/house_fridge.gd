@@ -33,6 +33,7 @@ var _z := 0
 var _reach := 0.0
 var _hand := Vector2.ZERO
 var _swat := 0.0
+var _leg := false                    # it is his leg this time: his arms are upstairs
 var _mist: CPUParticles2D = null
 var _bit: Texture2D = null
 
@@ -191,7 +192,9 @@ func busy() -> bool:
 
 ## `by`, `to`: avatars (to may be null); `seat`: the place at the table it flies to, "" = at a player who does not sit;
 ## `spot`: the middle of who sits there.
-func throw(by: Node2D, to: Node2D, seat: String, spot: Vector2, now: float) -> void:
+func throw(by: Node2D, to: Node2D, seat: String, spot: Vector2, now: float, leg := false) -> void:
+	if seat != "" and _reach <= 0.0:
+		_leg = leg
 	var n := Node2D.new()
 	n.z_index = _arm.z_index + 1
 	n.draw.connect(func(): _cube(n, Vector2.ZERO, 15.0, 0.4))
@@ -272,7 +275,7 @@ func burst(at: Vector2, n: int) -> void:
 	c.finished.connect(c.queue_free)
 
 
-## Jake's arm: out of the hole, over the room, to the hand (house_arm.gd).
+## Jake's arm (or leg): out of the hole, over the room, to the hand (house_arm.gd).
 func _draw_arm() -> void:
 	if _reach <= 0.0:
 		return
@@ -284,4 +287,4 @@ func _draw_arm() -> void:
 	for i in 41:
 		line.append(HOLE.bezier_interpolate(a, b, _hand + Vector2(-20, -4), k * i / 40.0))
 	# before the ice comes the hand is held back, then it bats it away
-	Arm.draw(_arm, line, 0.52, lerpf(-0.45, 0.4, _swat), PackedVector2Array(EDGE))
+	Arm.draw(_arm, line, 0.52, lerpf(-0.45, 0.4, _swat), PackedVector2Array(EDGE), _leg)

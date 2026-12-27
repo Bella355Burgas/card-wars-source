@@ -71,9 +71,9 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 		w.end = w._now
 		return w
 	if from.get("seat", "") == "jake":
-		# down from his head, they have changed their mind
-		var foot: Vector2 = Places.exit_of(p_place, "jake")["foot"]
-		w._jump(nearest(p_place, "floor", foot + Vector2(-20, 60)), 0.0, 1.0, "top", 0.6, 0.4)
+		# down from his head to where they jumped from, they have changed their mind; as big as they are
+		w._jump(from["foot"], 0.0, 1.0, "top", 0.6, 0.35)
+		w.legs[-1].merge({"d0": from["d"], "d1": from["d"], "locked": true, "show": true})
 		from = w._now
 	if from.get("seat", "") != "" and goal["k"] == "exit" and Places.exit_of(p_place, goal["id"]).get("trunk", false) and Places.seat_of(p_place, from["seat"]).has("step"):
 		# from a board of the trunk on, up or down
@@ -105,8 +105,8 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 	return w
 
 
-## It comes into a place by one of its exits.
-static func arrive(p_place: String, exit_id: String, floor_ := 1):
+## It comes into a place by one of its exits. `seat`: a board of the trunk where it stops on the way down.
+static func arrive(p_place: String, exit_id: String, floor_ := 1, seat := ""):
 	var w = new()
 	w.place = p_place
 	if exit_id == "jake":
@@ -118,8 +118,15 @@ static func arrive(p_place: String, exit_id: String, floor_ := 1):
 	w._now = {"zone": e["zone"], "p": Vector2(o[0], o[1]), "lift": float(o[2]) - float(o[1]), "seat": ""}
 	var rungs: Array = e.get("rungs", []).duplicate()
 	rungs.reverse()
+	var stop: Dictionary = Places.seat_of(p_place, seat) if seat != "" else {}
 	for i in rungs.size():
-		w._jump(Vector2(rungs[i][0], rungs[i][1]), float(rungs[i][2]) - float(rungs[i][1]), e.get("quick", 1.0), e.get("under", ""), 1.0, 0.16)
+		if not stop.is_empty() and rungs.size() - 1 - i == stop["step"]:
+			w._jump(stop["at"], stop["lift"], e.get("quick", 1.0), "top", 1.0, 0.16)
+			w._now["seat"] = seat
+			w.legs[-1].merge({"end": w._now.duplicate(), "seat": seat, "show": true}, true)
+			w.end = w._now
+			return w
+		w._climb(rungs[i], e.get("quick", 1.0), e.get("under", ""), 0.16)
 	var zone: String = e.get("land_zone", e["zone"])
 	var zone_lift := Places.lift(p_place, zone)
 	if e.get("door", false):
@@ -132,7 +139,7 @@ static func arrive(p_place: String, exit_id: String, floor_ := 1):
 		if e["kind"] == "bmo":
 			w.legs[-1]["grows"] = true
 		w._now["zone"] = zone
-		w.legs[-1]["end"] = w._now.duplicate()
+		w.legs[-1].merge({"end": w._now.duplicate(), "show": true}, true)
 	w.end = w._now
 	return w
 
@@ -193,14 +200,21 @@ func _over(s: Dictionary) -> String:
 
 func _take_seat(s: Dictionary) -> void:
 	for r: Array in s.get("rungs", []):
-		_jump(Vector2(r[0], r[1]), float(r[2]) - float(r[1]), 1.2, _over(s), 1.0, 0.2)
-		legs[-1]["locked"] = true
+		_climb(r, 1.2, _over(s), 0.2)
 	_jump(s["at"], s["lift"], 1.0, _over(s), 1.0, CLEAR if not s.has("step") else 0.2)
+	if s.has("step") or s.has("rungs"):
+		legs[-1]["show"] = true
 	if s["id"] == "fridge":
 		legs[-1]["lid"] = [0.0, 1.0, 0.1, 0.75]
 	_now["seat"] = s["id"]
 	legs[-1]["end"] = _now.duplicate()
 	legs[-1]["seat"] = s["id"]
+
+
+## A jump to the next rung of a ladder. On a ladder nobody changes their mind: it would leave them in the air.
+func _climb(r: Array, quick: float, z: String, clear: float) -> void:
+	_jump(Vector2(r[0], r[1]), float(r[2]) - float(r[1]), quick, z, 1.0, clear)
+	legs[-1].merge({"locked": true, "show": true})
 
 
 func _leave_seat(s: Dictionary) -> void:
@@ -209,9 +223,10 @@ func _leave_seat(s: Dictionary) -> void:
 	var rungs: Array = s.get("rungs", []).duplicate()
 	rungs.reverse()
 	for r: Array in rungs:
-		_jump(Vector2(r[0], r[1]), float(r[2]) - float(r[1]), 1.2, over, 1.0, 0.2)
-		legs[-1]["locked"] = true
+		_climb(r, 1.2, over, 0.2)
 	_jump(s["from"], Places.lift(place, s["zone"]), 1.0, over, 1.0 if not rungs.is_empty() else 0.7, CLEAR * 0.7)
+	if s.has("step") or not rungs.is_empty():
+		legs[-1]["show"] = true
 	if s["id"] == "fridge":
 		legs[-1]["lid"] = [1.0, 0.0, 0.45, 0.95]
 
@@ -286,16 +301,16 @@ func _leave(e: Dictionary, rungs: Array = e.get("rungs", [])) -> void:
 		legs[-1]["fade"] = true
 	elif e["id"] == "jake":
 		# onto his head, then he takes us up (house.gd holds us before the jump while he carries another one)
-		var on := Jake.perch(0.0)
 		# he is as far from us as we are: nobody grows or shrinks on the way
 		var d := Places.diameter(place, _now["p"].y + _now["lift"])
-		_jump(Vector2(on.x, Jake.FLOOR), on.y - Jake.FLOOR, 1.0, "top", 1.0, 0.5)
-		legs[-1].merge({"d0": d, "d1": d})
+		var on := Jake.perch(0.0, d)
+		_jump(on, Jake.FLOOR - on.y, 1.0, "top", 1.0, 0.45)
+		legs[-1].merge({"d0": d, "d1": d, "show": true})
 		_now = _now.duplicate()
 		_add({"kind": "ride", "d": d}, Jake.RIDE)
 		queue = "jake"
 		queue_leg = legs.size() - 2
-		legs[-1]["locked"] = true
+		legs[-1].merge({"locked": true, "show": true})
 		legs[-2]["locked"] = true
 		return
 	else:
@@ -310,6 +325,7 @@ func _leave(e: Dictionary, rungs: Array = e.get("rungs", [])) -> void:
 	var i: int = legs.size() - 1 - (0 if e.get("door", false) else rungs.size())
 	for k in range(maxi(i, 0), legs.size()):
 		legs[k]["locked"] = true
+		legs[k]["show"] = true
 
 
 ## A jump from where it is to a point `lift` over its floor. `z`: "", "top", "over:<front>" or the front it is under,
@@ -355,9 +371,10 @@ func _go(zone: String, to: Vector2, turn := 0.0, moving := false) -> void:
 		else:
 			_roll_to(link["foot"], turn, moving)
 			for r: Array in link.get("rungs", []):
-				_jump(Vector2(r[0], r[1]), float(r[2]) - float(r[1]), link.get("quick", 1.0), "", 1.0, 0.16)
-				legs[-1]["locked"] = true
+				_climb(r, link.get("quick", 1.0), "", 0.16)
 			_jump(link["land"], lb, 1.0, "top" if link.get("leap", false) else "", 1.0, 0.2)
+			if link.has("rungs"):
+				legs[-1]["show"] = true
 		_now["zone"] = b
 		legs[-1]["end"] = _now.duplicate()
 		turn = 0.0
@@ -472,8 +489,8 @@ func at(t: float) -> Dictionary:
 			squash = minf(squash, 0.0)
 		return {"sink": sink, "cut": l["cut"] if l.has("cut") and (k > 0.6 if l.has("into") else k < 0.42) else INF, "p": g - Vector2(0, h), "g": g.y, "h": maxf(0.0, h - under), "d": d, "turn": l["spin"] * TAU * k + l.get("turn0", 0.0) * (1.0 - k), "squash": squash, "z": z, "leg": i}
 	if l["kind"] == "ride":
-		var on := Jake.perch(t - l["t"])
-		return {"p": on, "g": Jake.FLOOR, "h": 400.0, "d": l["d"], "turn": 0.0, "squash": 0.05 * sin(minf(k * 5.0, 1.0) * PI), "z": "hatch", "leg": i, "firm": true}
+		var on := Jake.perch(t - l["t"], l["d"])
+		return {"p": on, "g": Jake.FLOOR, "h": 400.0, "d": l["d"], "turn": 0.0, "squash": 0.05 * sin(minf(k * 5.0, 1.0) * PI), "z": "hatch" if on.x > 1478.0 else "top", "leg": i, "firm": true}
 	if l["kind"] == "lift":
 		var top := Lift.perch(place, l["look"], t - l["t"])
 		var under_: String = Places.exit_of(place, "jake")["under"]
@@ -527,7 +544,7 @@ func shows(t: float) -> bool:
 func turn_off(t: float) -> Dictionary:
 	if legs.is_empty() or t >= length:
 		return {"wait": 0.0, "from": end}
-	if t < 0.0:
+	if t < 0.0 and not begin.is_empty():
 		return {"wait": 0.0, "from": begin}
 	var i := _leg(t)
 	if legs[i]["kind"] == "roll":

@@ -6,6 +6,7 @@ extends "res://tests/zoom_test.gd"
 
 const Places = preload("res://scripts/ui/house/house_places.gd")
 const Walk = preload("res://scripts/ui/house/house_walk.gd")
+const Jake = preload("res://scripts/ui/house/house_jake.gd")
 var h
 var part := "up"
 var frames := []                     # [ms, what is on]
@@ -78,7 +79,7 @@ func _see(p: Vector2) -> void:
 		if Rect2(Vector2.ZERO, h.root.size).grow(-4).has_point(at):
 			return
 		var by: Vector2 = h._to_picture(at.clamp(Vector2(12, 12), h.root.size - Vector2(12, 12)))
-		while h.goal_at(by)["k"] == "exit" and by.y < h.scene.data["size"].y - 60.0:
+		while h.goal_at(by).get("k", "exit") == "exit" and by.y < h.scene.data["size"].y - 60.0:
 			by.y += 40.0                     # not into Jake or out of the place on the way
 		await _tap(by)
 		await _rest()
@@ -87,10 +88,15 @@ func _see(p: Vector2) -> void:
 
 ## Clicks an exit and waits for the place behind it.
 func _through(id: String, at: Vector2, to: String) -> void:
-	await _see(at)
 	var from: String = h.place
+	if from != "living" or h.me.walk.end["seat"] != "step1":
+		await _see(at)
 	what = "%s > %s" % [from, to]
-	if from == "living":
+	if from == "living" and h.me.walk.end["seat"] == "step1":
+		await _wait(0.3)
+		await _shot("trunk_" + id)
+		at = h.scene.arrows[id].get_meta("at")
+	elif from == "living":
 		# first onto the trunk, where two arrows ask up or down
 		await _tap(at)
 		await _wait(0.1)
@@ -108,6 +114,10 @@ func _through(id: String, at: Vector2, to: String) -> void:
 	await _rest()
 	what = to
 	var s: Dictionary = h.me.walk.end
+	if from == "bedroom" and to == "living":
+		await _wait(0.2)
+		_ok("living: down from the bedroom it stops on the second board and thinks", s["seat"] == "step1" and h.scene.arrows.size() == 2, str(s))
+		return
 	_ok("%s: stands on the floor" % to, Walk.is_free(to, s["zone"], s["p"]) or h.me.walk.end["p"].distance_to(Walk.nearest(to, s["zone"], s["p"])) < 14.0, str(s))
 
 
@@ -141,6 +151,8 @@ func _run() -> void:
 		"tv": await _tv()
 		"tvnet": await _tv_net()
 		"arm": await _arm()
+		"leg": await _leg()
+		"ladders": await _ladders()
 		"bots": await _bots()
 		"walls": _walls()
 	_frames()
@@ -218,7 +230,7 @@ func _up() -> void:
 ## Every place is opened by itself; each thing is clicked, then a floor far away.
 func _seats() -> void:
 	for place: String in Places.ORDER:
-		h._change(place, Places.ALL[place]["exits"][0]["id"])
+		h._change(place, Places.ALL[place]["exits"][0]["id"] if place != "living" else "boards")
 		what = place
 		await _wait(0.4)
 		await _rest()
@@ -663,29 +675,160 @@ func _bots() -> void:
 	_ok("and down in the store his arm is seen", h.scene.jake.arm_at > 0.0)
 
 
-## Down in the store: Jake's arm goes up; who wants up waits for it; while he lifts one he can reach up too.
+## Down in the store: Jake's arm goes up; then nobody can go to him, and who is on the way waits for it.
 func _arm() -> void:
 	h._change("store", "door")
 	what = "arm"
 	await _wait(0.6)
 	await _rest()
+	await _tap(Vector2(1230, 760))
+	await _rest()
 	await _see(Vector2(1200, 590))
 	var jake = h.scene.jake
 	h._jake_reaches()
 	var t0: float = jake.arm_at
-	await _tap(Vector2(1200, 590))
+	_ok("it is his arm", t0 > 0.0 and jake.leg_at < 0.0)
+	h._pointer = h.world.transform * Vector2(1180, 560)
+	await process_frame
+	await process_frame
+	_ok("nothing glows on him now", h._hover_exit == "" and h.goal_at(Vector2(1180, 560)).is_empty(), h._hover_exit)
+	_ok("he is not over the one who stands before him", jake.z_index < h.me.z_index, "%d %d" % [jake.z_index, h.me.z_index])
+	await _tap(Vector2(1180, 560))
+	_ok("a click on him: nothing", h.me.walk.exit == "" and not h.me.moving(h.clock), h.me.walk.exit)
 	for t: float in [0.08, 0.16, 0.26, 0.4, 0.55, 0.9, 1.7, 1.85, 2.0]:
 		await _until(func(): return h.clock >= t0 + t)
 		await _shot("arm_%.2f" % t)
-	_ok("nobody goes up while his arm is up", h.place == "store" and (h.me.rides == null or jake.at >= t0 + 2.15), str(jake.at - t0))
-	await _until(func(): return h.me.rides != null)
-	_ok("then he takes us", jake.at >= t0 + 2.15, str(jake.at - t0))
-	await _say_floor(1)
+	await _until(func(): return h.clock >= t0 + 2.2)
+	await process_frame
+	await process_frame
+	_ok("then he glows again", h._hover_exit == "jake", h._hover_exit)
+	await _tap(Vector2(1180, 560))
 	h._jake_reaches()
-	await _until(func(): return h.clock > jake.at + 0.75)
-	await _shot("arm_both")
+	t0 = jake.arm_at
+	await _until(func(): return h.me.rides != null)
+	_ok("the one on the way waits till his arm is back", jake.at >= t0 + 2.15 or jake.f == 0 and h.clock >= t0 + 1.5, str(jake.at - t0))
+	await _until(func(): return h.me.sits)
+	h._jake_reaches()
+	await _wait(0.4)
+	await _shot("arm_sits")
+	_ok("while we think it is his arm", h.clock - jake.arm_at < 0.6)
+	await _say_floor(1)
 	await _until(func(): return h.place == "kitchen" and not h.busy)
-	_ok("his arm does not stop the one who is on the way", h.place == "kitchen")
+	_ok("he puts his arm down and carries us", h.place == "kitchen")
+
+
+## He is upstairs with somebody, ice is thrown: his leg goes up. We only watch: from below nothing of him can be picked.
+func _leg() -> void:
+	h._change("store", "door")
+	what = "leg"
+	await _wait(0.6)
+	await _rest()
+	var a = h._avatar("Марси", _face(1), false)
+	h.others["марси"] = a
+	h._enter(a, "store")
+	a.start(Walk.still("store", "floor", Vector2(1000, 760)), h.clock)
+	var jake = h.scene.jake
+	h._send_to(a, {"k": "exit", "id": "jake"})
+	await _wait(0.1)
+	_ok("another one goes to him: we do not", h.goal_at(Vector2(1180, 560)).is_empty())
+	await _tap(Vector2(1220, 770))
+	await _rest()
+	await _until(func(): return a.sits)
+	_ok("another one sits on him: we do not", h.goal_at(Vector2(1180, 560)).is_empty())
+	await _shot("leg_sits")
+	a.floor_no = 3
+	await _until(func(): return h._jake_gone())
+	var t0: float = jake.at
+	for t: float in [0.4, 0.55, 0.7, 0.85, 1.0, 1.15, 1.3, 1.9]:
+		await _until(func(): return h.clock >= t0 + t)
+		await _shot("up_%.2f" % t)
+	_ok("they are gone", a.get_parent() == null)
+	h._jake_reaches()
+	var t1: float = jake.leg_at
+	_ok("it is his leg", t1 > 0.0 and jake.arm_at < 0.0)
+	for t: float in [0.06, 0.14, 0.24, 0.34, 0.5, 0.95, 1.7, 1.9, 2.05]:
+		await _until(func(): return h.clock >= t1 + t)
+		await _shot("leg_%.2f" % t)
+	for i in 6:
+		await _tap(Vector2(1180, 560))
+		await _wait(0.5)
+	_ok("clicks on him while he is away: nothing", h.me.walk.exit == "", h.me.walk.exit)
+	var down: float = t0 + Jake.down_at(3)
+	for t: float in [0.2, 0.4, 0.6, 0.8, 0.95]:
+		await _until(func(): return h.clock >= down + t, 14.0)
+		await _shot("back_%.2f" % t)
+	await _until(func(): return jake.ready_for(h.clock))
+	_ok("he is free again", h.goal_at(Vector2(1180, 560)).get("id", "") == "jake" and h.clock - t0 > 12.0)
+	# the same up in the kitchen
+	h._change("kitchen", "trunk")
+	await _wait(0.6)
+	await _rest()
+	var b = h._avatar("Бубльгум", _face(2), false)
+	h.others["бубльгум"] = b
+	h._enter(b, "kitchen")
+	b.start(Walk.still("kitchen", "", Vector2.ZERO, "fridge"), h.clock)
+	h.go({"k": "seat", "id": "sofa5"})
+	await _wait(0.1)
+	await _rest()
+	for leg in [true, false]:
+		if leg:
+			h._lifts(h.clock, 3)
+			await _wait(2.6)
+		h._ice(b, h.me, "sofa5")
+		_ok("in the kitchen it is his %s" % ("leg" if leg else "arm"), h.scene.fridge._leg == leg)
+		var t2: float = h.clock
+		for t: float in [0.35, 0.6, 0.8, 1.0]:
+			await _until(func(): return h.clock >= t2 + t)
+			await _shot("kick_%s_%.2f" % [leg, t])
+		await _until(func(): return not h.scene.fridge.busy())
+		await _until(func(): return not h._jake_gone(), 14.0)
+		b.start(Walk.still("kitchen", "", Vector2.ZERO, "fridge"), h.clock)
+
+
+## On a ladder nothing can be picked: wherever we click, we come where we were going; the size never jumps.
+func _ladders() -> void:
+	what = "ladders"
+	var worst := 0.0
+	for way: Array in [["store", "door", {"k": "exit", "id": "ladder"}, "kitchen"], ["kitchen", "trunk", {}, "kitchen"], ["kitchen", "trunk", {"k": "exit", "id": "hole"}, "store"], ["store", "ladder", {}, "store"], ["kitchen", "hole", {}, "kitchen"],
+			["kitchen", "trunk", {"k": "exit", "id": "trunk"}, "living"], ["living", "boards", {"k": "go", "zone": "loft", "p": Vector2(262, 268)}, "living"], ["living", "boards", {"k": "seat", "id": "step1"}, "living"], ["living", "boards", {"k": "exit", "id": "up"}, "bedroom"],
+			["bedroom", "boards", {"k": "seat", "id": "drawer"}, "bedroom"], ["bedroom", "bmo", {"k": "exit", "id": "boards"}, "living"], ["living", "up", {}, "living"]]:
+		h._change(way[0], way[1])
+		if not way[2].is_empty():
+			await _wait(0.35)
+			await _rest()
+			h.go(way[2])
+		var aim: Dictionary = h.me.walk.end.duplicate()
+		var was: float = h.me.d
+		var n := 0
+		var bad := ""
+		await _wait(0.32)
+		was = h.me.d
+		while h.place == way[0] and not h.busy and h.me.moving(h.clock):
+			if h._watching():
+				n += 1
+				var before = h.me.walk
+				var since: float = h.me.walk_at
+				var size: Vector2 = h.root.size
+				await _tap(h._to_picture(Vector2(randf_range(0.05, 0.95) * size.x, randf_range(0.05, 0.95) * size.y)))
+				if h.place == way[0] and h.me.walk != before:
+					# a tap of a finger comes a frame later: when it is over a click is a click
+					aim = {}
+					if before.shows(h.me.walk_at - since):
+						bad = "changed on the way"
+					break
+			else:
+				await process_frame
+			if h.place == way[0]:
+				worst = maxf(worst, maxf(h.me.d / was, was / h.me.d))
+				was = h.me.d
+		_ok("%s: %s, %d clicks change nothing" % [way[0], way[2] if not way[2].is_empty() else "in by " + way[1], n], bad == "" and n > 3, bad + " " + str(n))
+		await _rest()
+		if not aim.is_empty():
+			await _until(func(): return h.place == way[3] and not h.busy)
+		if way[0] == way[3] and not aim.is_empty():
+			_ok("... and we are where we wanted", h.me.position.distance_to(aim["p"]) < 2.0, "%s %s" % [h.me.position, aim])
+		await _rest()
+	_ok("no jumps of the size", worst < 1.25, str(worst))
 
 
 func _see_from_here(p: Vector2) -> void:
@@ -720,6 +863,12 @@ func _down() -> void:
 	await _wait(0.5)
 	await _rest()
 	await _through("boards", Vector2(1360, 1130), "living")
+	await _through("up", Vector2.ZERO, "bedroom")
+	await _through("boards", Vector2(1360, 1130), "living")
+	await _see(Places.LIVING["start"])
+	await _tap(Places.LIVING["start"])
+	await _rest()
+	_ok("from the board down into the room", h.me.walk.end["seat"] == "" and h.me.walk.end["zone"] == "floor", str(h.me.walk.end))
 	await _through("boards", Vector2(1172, 738), "kitchen")
 	await _through("hole", Vector2(385, 440), "store")
 	await _through("door", Vector2(130, 520), "street")
@@ -804,53 +953,88 @@ func _past() -> void:
 	_ok("then he is pulled back", not h.scene.lift.visible)
 
 
-## Jake: three ask him one after another; the middle one is us. Then the arrival, and the snail.
+## Jake: we run up to him and jump on his head, as big as we are, and down again. Of two who go at once one is taken,
+## the other one stops beside him.
 func _jake() -> void:
 	h._change("store", "door")
 	what = "store"
 	await _wait(0.6)
 	await _rest()
-	var two := []
-	for i in 2:
-		var a = h._avatar("Друг%d" % i, _face(i + 1), false)
-		h.others[a.nick.to_lower()] = a
-		h._enter(a, "store")
-		a.start(Walk.still("store", "floor", Walk.nearest("store", "floor", Vector2(900 - 160 * i, 760 + 60 * i))), h.clock)
-		two.append(a)
 	var jake = h.scene.jake
 	await _see(Vector2(1200, 590))
 	what = "jake"
-	h._send_to(two[0], {"k": "exit", "id": "jake", "f": 1})
-	await _wait(0.35)
-	await _tap(Vector2(1200, 590))
+	await _tap(Vector2(1180, 560))
 	_ok("a click on Jake: to him", h.me.walk.exit == "jake", h.me.walk.exit)
-	await _wait(0.2)
-	h._send_to(two[1], {"k": "exit", "id": "jake", "f": 1})
-	await _until(func(): return two[0].rides != null)
-	var first: float = jake.at
-	for i in 9:
-		await _until(func(): return h.clock >= first + i * 0.24)
-		await _shot("jake_%d" % i)
-	_ok("the first is up", two[0].get_parent() == null)
-	_ok("we wait beside him", h.me.rides == null and h.me.walk.exit == "jake" and h.place == "store")
+	var foot: Vector2 = Places.exit_of("store", "jake")["foot"]
+	await _until(func(): return h.me.walk.legs[h.me._leg]["kind"] == "hop")
+	_ok("first we run up to him", h.me.walk.legs[0]["kind"] == "roll" and h.me.position.distance_to(foot) < 40.0, str(h.me.position))
+	var d: float = h.me.d
+	var last: Vector2 = h.me.position
+	var far := 0.0
+	var i := 0
+	var sizes := 0.0
+	var rode := false
+	var hop: Dictionary = h.me.walk.legs[h.me.walk.queue_leg]
+	_ok("he jumps where he will sit", (hop["b"] - Vector2(0, hop["lb"])).distance_to(Jake.perch(0.0, d)) < 1.0)
+	while not h.me.sits:
+		await process_frame
+		sizes = maxf(sizes, absf(h.me.d - d))
+		if h.me.walk.legs[h.me._leg]["kind"] == "ride" and rode:
+			far = maxf(far, h.me.position.distance_to(last))
+		rode = h.me.walk.legs[h.me._leg]["kind"] == "ride"
+		last = h.me.position
+		if i < 12 and h.clock > h.me.walk_at + h.me.walk.legs[h.me.walk.queue_leg]["t"] + i * 0.09:
+			await _shot("on_%d" % i)
+			i += 1
+	_ok("as big as before all the way", sizes < 0.6, str(sizes))
+	_ok("right onto his head: no jump after it", far < 12.0, str(far))
+	await _wait(0.4)
+	await _shot("on_sits")
+	_ok("a click on him: nothing", h.goal_at(Vector2(1180, 560)).is_empty())
+	var from: Vector2 = h.me.position
 	await _tap(Vector2(700, 800))
+	_ok("down from his head", not h.me.sits and h.me.position.distance_to(from) < 30.0, str(h.me.position))
+	d = h.me.d
+	sizes = 0.0
+	i = 0
+	while h.me.walk.legs[mini(h.me._leg, h.me.walk.legs.size() - 1)]["kind"] == "hop":
+		if i < 8 and h.clock > h.me.walk_at + i * 0.09:
+			await _shot("off_%d" % i)
+			i += 1
+		await process_frame
+		sizes = maxf(sizes, absf(h.me.d - d))
+	_ok("... as big as on it", sizes < 2.5, str(sizes))
+	await _rest()
+	var two := []
+	for k in 2:
+		var a = h._avatar("Друг%d" % k, _face(k + 1), false)
+		h.others[a.nick.to_lower()] = a
+		h._enter(a, "store")
+		a.start(Walk.still("store", "floor", Walk.nearest("store", "floor", Vector2(900 - 160 * k, 760 + 60 * k))), h.clock)
+		two.append(a)
+	h._send_to(two[0], {"k": "exit", "id": "jake", "f": 1})
+	h.go({"k": "exit", "id": "jake"})
+	h._send_to(two[1], {"k": "exit", "id": "jake", "f": 1})
+	await _until(func(): return two[0].rides != null or h.me.rides != null or two[1].rides != null)
 	await _wait(0.1)
-	_ok("one who waits can go away", h.me.walk.exit == "", h.me.walk.exit)
-	await _tap(Vector2(1200, 590))
-	await _until(func(): return two[1].rides != null)
-	_ok("the next one only when he is back", jake.at - first >= 6.0, str(jake.at - first))
-	var second: float = jake.at
+	var all: Array = [h.me] + two
+	var up: Array = all.filter(func(a): return a.rides != null and a.rides == a.walk)
+	_ok("one of three is taken, the others stop beside him", up.size() == 1 and all.all(func(a): return a in up or a.walk.exit == ""), str(all.map(func(a): return a.walk.exit)))
+	if up[0] == h.me:
+		await _until(func(): return h.me.sits)
+		await _tap(Vector2(700, 800))
+		await _wait(0.1)
+	else:
+		await _until(func(): return up[0].get_parent() == null)
+		await _until(func(): return jake.ready_for(h.clock), 14.0)
+	await _rest()
+	await _tap(Vector2(1180, 560))
+	_ok("he is free: to him again", h.me.walk.exit == "jake", h.me.walk.exit)
 	await _until(func(): return h.me.rides != null)
-	_ok("we are the third", jake.at - second >= 6.0, str(jake.at - second))
 	await _say_floor(1)
 	what = "jake > kitchen"
-	await _until(func(): return h.clock >= jake.at + 0.95)
-	await _shot("jake_me")
 	await _until(func(): return h.place == "kitchen" and not h.busy)
 	_ok("he throws us on the kitchen", h.place == "kitchen", h.place)
-	for i in 6:
-		await _until(func(): return h.clock - h.me.walk_at >= 0.12 + i * 0.16)
-		await _shot("fly_%d" % i)
 	await _rest()
 	var s: Dictionary = h.me.walk.end
 	_ok("we stand on the floor of the kitchen", s["zone"] == "floor" and Walk.is_free("kitchen", "floor", s["p"]), str(s))

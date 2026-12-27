@@ -32,6 +32,7 @@ const SAY_EVERY := 1.5               # seconds between two phrases of ours
 const ICE_EVERY := 0.9                # seconds between two pieces of ice of ours
 const KNOCKS := 3                    # so often one knocks at the lid of the fridge from inside before it opens
 const ASKS := 12.0                   # so long Jake waits for the answer, then it is the second floor
+const STEPS := ["step1", "step2", "step0", "step3"]      # the boards of the trunk one stops on, the best first
 const SEND_EVERY := 0.3              # seconds between two messages about where we go: the last one goes
 const BAND_SECONDS := 0.42           # the black band covers the screen, and so long it leaves it
 const MENU_SHOT := "res://assets/house/menu.jpg"
@@ -60,6 +61,7 @@ var _band: Control = null
 var _say: LineEdit = null
 var _next := {}                      # what was clicked during a jump: {"at", "goal", "from"}
 var _hover_exit := ""
+var _could := []
 var _pointer := Vector2.INF
 var _loading := {}                   # place -> path: the pictures a thread reads
 var _tasks: Array = []               # the floors a thread works out
@@ -330,7 +332,14 @@ func _go_out(exit_id: String) -> void:
 ## In the dark: the other place, and we come into it.
 func _change(to: String, exit_id: String, floor_ := 1) -> void:
 	_show(to)
-	_send({"op": "h_in", "p": to, "e": exit_id, "f": floor_} if exit_id == "jake" else {"op": "h_in", "p": to, "e": exit_id})
+	var hello := {"op": "h_in", "p": to, "e": exit_id}
+	if exit_id == "jake":
+		hello["f"] = floor_
+	var step := ""
+	if to == "living" and exit_id == "up":
+		hello["i"] = STEPS
+		step = _free_step(me)
+	_send(hello)
 	var e := Places.exit_of(to, exit_id)
 	me.visible = true
 	if e.get("door", false):
@@ -339,13 +348,21 @@ func _change(to: String, exit_id: String, floor_ := 1) -> void:
 		tw.tween_interval(0.95)
 		tw.tween_property(scene, "door", 0.0, 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
 		tw.tween_callback(UI.sfx.bind("place", 0.05, -8.0))
-	me.start(Walk.arrive(to, exit_id, floor_), clock + 0.3)
+	me.start(Walk.arrive(to, exit_id, floor_, step), clock + 0.3)
 	if exit_id == "jake":
 		_lifts(clock + 0.3, floor_)
 	cam = _wish()
 	_camera(0.0, true)
 	busy = false
 	entered.emit(to)
+
+
+## Down from the bedroom one stops on the trunk and thinks where to: on this board, or on one that is free.
+func _free_step(who: HouseAvatar) -> String:
+	for id: String in STEPS:
+		if not _here().any(func(a): return a != who and a.walk != null and a.walk.end["seat"] == id):
+			return id
+	return ""
 
 
 ## Jake brings somebody into this place at this moment.
@@ -456,7 +473,7 @@ func _input(e: InputEvent) -> void:
 		return
 	if me.hit(at):
 		return
-	if me.walk != null and me.walk.shows(clock - me.walk_at):
+	if _watching():
 		return
 	if _throw(at):
 		return
@@ -476,12 +493,29 @@ func _input(e: InputEvent) -> void:
 	go(goal_at(at))
 
 
-## What a click on this point of the picture means.
+## We are on a ladder, or Jake or the swing carry us: nothing can be picked till it is over. On Jake's head, before he
+## goes, one can still jump off.
+func _watching() -> bool:
+	return me.walk != null and me.walk.shows(clock - me.walk_at) and not me.sits
+
+
+## Can we go to Jake? Not while he does anything: carries somebody, waits for their answer, or his arm (leg) is up; and
+## not when another one is on the way to him.
+func _jake_free() -> bool:
+	return scene.jake != null and scene.jake.ready_for(clock) and not _here().any(func(a): return a != me and a.walk != null and a.walk.exit == "jake")
+
+
+## Is he upstairs by this trip? Then ice is batted by his leg.
+func _jake_gone() -> bool:
+	return Jake.gone(clock - _trip["at"], _trip["f"])
+
+
+## What a click on this point of the picture means; {}: nothing.
 func goal_at(at: Vector2) -> Dictionary:
 	if scene.on_bmo(at):
 		return {"k": "exit", "id": "bmo"}
 	if scene.jake != null and scene.jake.hit(at):
-		return {"k": "exit", "id": "jake"}
+		return {"k": "exit", "id": "jake"} if _jake_free() else {}
 	var best := {}
 	var near := INF
 	var way := scene.arrow_hit(at)
@@ -546,8 +580,8 @@ func _here() -> Array:
 
 
 ## Our avatar goes there: at once, or when the jump it is in is over.
-func go(goal: Dictionary) -> void:
-	if busy or me.walk == null or clock < _held:
+func go(goal: Dictionary, must := false) -> void:
+	if goal.is_empty() or busy or me.walk == null or clock < _held or _watching() and not must:
 		return
 	if me.sits:
 		if goal.get("id", "") != "jake":
@@ -602,7 +636,7 @@ func _get_off(a: HouseAvatar, goal: Dictionary) -> void:
 	a.rides = null
 	_free_jake()
 	var on: Vector2 = a.position
-	a.start(Walk.plan(place, {"zone": "floor", "p": Vector2(on.x, Jake.FLOOR), "lift": on.y - Jake.FLOOR, "seat": "jake"}, goal), clock)
+	a.start(Walk.plan(place, {"zone": "floor", "p": on, "lift": Jake.FLOOR - on.y, "seat": "jake", "d": a.d, "foot": a.foot}, goal), clock)
 
 
 func _free_jake() -> void:
@@ -642,7 +676,7 @@ func _on_jake(delta: float) -> void:
 			_to_floor(1)
 	elif a != me and clock - a.sits_at > ASKS + 6.0:
 		a.floor_no = 1               # their word is lost
-	if a.floor_no == 0:
+	if a.floor_no == 0 or clock < jake.arm_at + Jake.ARM:      # first he takes his arm back
 		a.walk_at = clock - ride["t"] - Jake.WAKE
 		jake.at = clock - Jake.WAKE
 		return
@@ -675,6 +709,14 @@ func _off(seat: String) -> Dictionary:
 	var s := Places.seat_of(place, seat)
 	var by := Vector2(110, -14) if s.has("toy") else Vector2.ZERO
 	return {"k": "go", "zone": s["zone"], "p": Walk.nearest(place, s["zone"], s["from"] + by).round()}
+
+
+## What can be clicked changes also while the pointer rests.
+func _still_points() -> void:
+	var now_ := [_watching(), scene.jake != null and _jake_free(), me.moving(clock)]
+	if now_ != _could:
+		_could = now_
+		_point()
 
 
 ## What glows and whose nick shows under the pointer.
@@ -712,8 +754,11 @@ func _point() -> void:
 			id = scene.arrow_hit(at)
 			hand = true
 		if scene.jake != null and scene.jake.hit(at):
-			id = "jake"
-			hand = true
+			id = "jake" if _jake_free() else ""
+			hand = id != ""
+		if _watching():
+			id = ""
+			hand = false
 	if scene.tv != null:
 		var tv_: bool = top == null and scene.tv.hit(at, 3.0) and not TouchInput.finger
 		_tv_name(tv_)
@@ -815,14 +860,15 @@ func _throw(at: Vector2) -> bool:
 	return true
 
 
-## Down in the store: somebody throws ice in the kitchen, Jake's arm goes up through the hatch.
-func _jake_reaches() -> void:
+## Down in the store: somebody throws ice in the kitchen, Jake's arm goes up through the hatch; his leg when he is
+## upstairs with somebody.
+func _jake_reaches(leg := _jake_gone()) -> void:
 	if scene.jake != null:
-		scene.jake.reach_up(clock)
+		scene.jake.reach_up(clock, leg)
 		UI.sfx("floop", 0.05, -8.0)
 
 
-func _ice(by: HouseAvatar, to: HouseAvatar, seat: String) -> void:
+func _ice(by: HouseAvatar, to: HouseAvatar, seat: String, leg := _jake_gone()) -> void:
 	var spot := Vector2.ZERO
 	if seat != "":
 		var s := Places.seat_of(place, seat)
@@ -834,7 +880,7 @@ func _ice(by: HouseAvatar, to: HouseAvatar, seat: String) -> void:
 	if not scene.fridge.hit.is_connected(_ice_hits):
 		scene.fridge.hit.connect(_ice_hits)
 	by.bounce(clock)
-	scene.fridge.throw(by, to, seat, spot, clock)
+	scene.fridge.throw(by, to, seat, spot, clock, leg)
 	UI.sfx("attack", 0.08, 0.0 if by == me else -8.0)
 
 
@@ -927,6 +973,16 @@ func _line(delta: float) -> void:
 			scene.jake.f = 0             # till the floor is known (_on_jake)
 	if scene.jake != null:
 		_on_jake(delta)
+		# two went to him at once and the other one was the first: we stop beside him
+		if scene.jake.f == 0 or Jake.gone(clock - scene.jake.at, scene.jake.f):
+			for a: HouseAvatar in _here():
+				if a.walk == null or a.walk.queue != "jake" or a.rides == a.walk or a.has_meta("next"):
+					continue
+				var stop := {"k": "go", "zone": "floor", "p": a.foot.round()}
+				if a == me and _next.is_empty():
+					go(stop)
+				elif a != me and not _joined:
+					_send_to(a, stop)
 
 
 ## Those who come to Jake while others are there stop beside them, not on them.
@@ -936,7 +992,7 @@ func _by_jake(goal: Dictionary, who: HouseAvatar) -> Dictionary:
 		var k := 1.0 if goal["id"] == "jake" else 0.4
 		var free := func(p: Vector2) -> bool:
 			return not _here().any(func(a): return a != who and a.walk != null and a.rides != a.walk and a.walk.queue != "" and a.foot.distance_to(p) < 60.0 * k)
-		for by: Vector2 in [Vector2.ZERO, Vector2(-70, 65), Vector2(75, 85), Vector2(-115, -20), Vector2(-15, 150), Vector2(-170, 90), Vector2(150, 130)] if k == 1.0 else [Vector2.ZERO, Vector2(-75, -4), Vector2(-150, 0), Vector2(-225, 8), Vector2(-300, 16)]:
+		for by: Vector2 in [Vector2.ZERO, Vector2(-85, 60), Vector2(80, 75), Vector2(-15, 140), Vector2(-175, 90), Vector2(150, 130)] if k == 1.0 else [Vector2.ZERO, Vector2(-75, -4), Vector2(-150, 0), Vector2(-225, 8), Vector2(-300, 16)]:
 			if free.call(foot + by * k):
 				foot += by * k
 				break
@@ -1156,6 +1212,9 @@ func _gone(a: HouseAvatar) -> void:
 ##   -> {"op": "h_in", "p": place, "e": exit}    we came into a place by its exit ("" = we are there: the start)
 ##        <- to us:     {"op": "h_room", "p", "all": [{"nick", "av", "k", "z", "x", "y", "i"}, ...]}   who is here, where they went last
 ##        <- to the others there: {"op": "h_in", "nick", "av", "p", "e"}
+##        Down from the bedroom one stops on a board of the trunk: h_in has "i": [seats, the best first], the server puts
+##        us on the first that is free and says it in "i" of h_room and of that h_in ("" = none is: down to the floor).
+##        h_room has "jake": [floor, ms ago] while Jake is upstairs with somebody (from the h_go with "f" on, AWAY ms).
 ##        <- to those in the place we left: {"op": "h_out", "nick"}
 ##   -> {"op": "h_go", "k": "go", "z": zone, "x": int, "y": int}   we roll there
 ##   -> {"op": "h_go", "k": "seat" | "exit", "i": id}              we go to sit there, or out of the place
@@ -1177,6 +1236,7 @@ func _gone(a: HouseAvatar) -> void:
 ##           sends {"op": "h_go", "k": "hit", "z", "x", "y"}, where it falls: it is a "go" that is drawn as a fall
 ##        <- or {"op": "h_ice", "nick", "i": seat}: Jake bats it back. The server writes that the thrower is on "cold" now,
 ##           each game draws it by itself. In it every h_go to "cold" is a knock at the lid; the way out is a usual "go".
+##        both have "leg": true while Jake is upstairs with somebody (AWAY): he does it with his leg then.
 ##        <- to those in the store then: {"op": "h_arm"}: they see Jake's arm go up through the hatch
 ##   The television of the store (house_tv.gd): to each one who comes into the store, and to all there when it changes:
 ##        <- {"op": "h_tv", "all": [{"c": watch code, "n": [nick, nick]}, ...]}   the matches that go on now between two
@@ -1251,6 +1311,24 @@ func on_server(d: Dictionary) -> void:
 					if a != null:
 						_enter(a, place)
 						a.start(_where(e), clock)
+						if str(e.get("k", "")) == "exit" and str(e.get("i", "")) == "jake" and scene.jake != null:
+							# sits on Jake's head and thinks
+							a.start(Walk.still(place, "floor", Places.exit_of(place, "jake")["foot"]), clock)
+							_send_to(a, {"k": "exit", "id": "jake", "n": maxi(1, int(e.get("n", 0)))})
+			# he is upstairs with somebody who went before we came
+			var gone_ = d.get("jake")
+			if gone_ is Array and gone_.size() == 2 and int(gone_[0]) in [1, 2, 3, 4]:
+				var at_ := clock - Jake.WAKE - float(gone_[1]) * 0.001
+				if absf(at_ - _trip["at"]) > 1.5:
+					_trip = {"at": at_, "f": int(gone_[0])}
+					if scene.jake != null:
+						scene.jake.at = at_
+						scene.jake.f = _trip["f"]
+					if scene.lift != null:
+						scene.lift.ride(at_, _trip["f"])
+			# the board of the trunk that the server found free for us
+			if d.has("i") and me.walk != null and me.walk.exit == "" and _watching() and str(d["i"]) != me.walk.end["seat"]:
+				me.start(Walk.arrive(place, "up", 1, _step(str(d["i"]))), me.walk_at)
 			_faces()
 		"h_in":
 			var a := _other(nick, str(d.get("av", "")))
@@ -1264,14 +1342,14 @@ func on_server(d: Dictionary) -> void:
 					a.start(Walk.still(place, "floor", scene.data["start"]), clock)
 				else:
 					a.floor_no = floor_
-					a.start(Walk.arrive(place, id, floor_), clock)
+					a.start(Walk.arrive(place, id, floor_, _step(str(d.get("i", ""))) if id == "up" else ""), clock)
 					if id == "jake":
 						_lifts(clock, floor_)
 				_faces()
 		"h_out":
 			var a: HouseAvatar = others.get(nick.to_lower())
 			# one who is on the way out is taken away when the way is over
-			if a != null and (a.walk == null or a.walk.exit == "" or not a.moving(clock)):
+			if a != null and (a.walk == null or a.walk.exit == "" or not a.moving(clock) or a.walk.queue == "jake" and a.rides != a.walk):
 				others.erase(nick.to_lower())
 				a.queue_free()
 			elif a != null:
@@ -1279,7 +1357,7 @@ func on_server(d: Dictionary) -> void:
 		"h_go":
 			if str(d.get("r", "")) == "taken":
 				if me.walk != null and me.walk.end["seat"] == str(d.get("i", "")):
-					go(_off(str(d["i"])))
+					go(_off(str(d["i"])), true)
 				return
 			if str(d.get("r", "")) == "line":
 				me.turn = maxi(1, int(d.get("n", 0)))
@@ -1305,12 +1383,12 @@ func on_server(d: Dictionary) -> void:
 			var at := str(d.get("to", "")).to_lower()
 			var to: HouseAvatar = me if at == me.nick.to_lower() else others.get(at)
 			if seat != "" or to != null and to.place == place:
-				_ice(by, to, seat)
+				_ice(by, to, seat, d["leg"] if d.get("leg") is bool else _jake_gone())
 		"h_tv":
 			if scene.tv != null and d.get("all") is Array:
 				scene.tv.set_channels(d["all"])
 		"h_arm":
-			_jake_reaches()
+			_jake_reaches(d["leg"] if d.get("leg") is bool else _jake_gone())
 		"h_say":
 			var a: HouseAvatar = others.get(nick.to_lower())
 			if a != null:
@@ -1329,6 +1407,10 @@ func _goal(d: Dictionary) -> Dictionary:
 	elif k == "exit" and not Places.exit_of(place, str(d.get("i", ""))).is_empty():
 		return {"k": "exit", "id": str(d["i"]), "f": clampi(int(d.get("f", 0)), 0, 4), "n": maxi(0, int(d.get("n", 0)))}
 	return {}
+
+
+func _step(id: String) -> String:
+	return id if STEPS.has(id) and Places.seat_of(place, id).has("step") else ""
 
 
 func _where(d: Dictionary) -> Walk:
@@ -1455,6 +1537,8 @@ func _bot_tick() -> void:
 			var zone: String = data["zones"].keys().pick_random()
 			var free: PackedVector2Array = Walk._net(a.place, zone)["free"]
 			goal = {"k": "go", "zone": zone, "p": free[randi() % free.size()]}
+		if goal.get("id", "") == "jake" and not _jake_free():
+			continue
 		_send_to(a, goal)
 
 
@@ -1468,7 +1552,7 @@ func _bot_in(a: HouseAvatar, to: String, exit_id: String, floor_ := 1) -> void:
 	_enter(a, to)
 	if exit_id == "jake" and to == place:
 		_lifts(clock, floor_)
-	a.start(Walk.arrive(to, exit_id, floor_) if to == place else Walk.still(to, "floor", Walk.nearest(to, "floor", Places.ALL[to]["start"] + Vector2(randf_range(-120, 120), 0))), clock)
+	a.start(Walk.arrive(to, exit_id, floor_, _free_step(a) if to == "living" and exit_id == "up" else "") if to == place else Walk.still(to, "floor", Walk.nearest(to, "floor", Places.ALL[to]["start"] + Vector2(randf_range(-120, 120), 0))), clock)
 	_bots[a.nick] = clock + randf_range(3.0, 6.0)
 
 
@@ -1502,6 +1586,7 @@ class Ticker extends Node:
 		h.scene.tick(h.clock, delta)
 		h._camera(delta)
 		h._ask_way()
+		h._still_points()
 		h._take_loaded()
 		if h.fakes:
 			h._bot_tick()

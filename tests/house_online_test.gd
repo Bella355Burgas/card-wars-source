@@ -54,6 +54,9 @@ func _run() -> void:
 				await _wait(0.1)
 			await _wait(1.0)
 			print("JAKE up in the living room: he is here %s, with %s" % [lift.visible, h.others.keys()])
+			h._change("store", "ladder")
+			await _wait(0.5)
+			print("JAKE down to the store meanwhile: he is away %s, he can be clicked %s" % [h._jake_gone() and h.scene.jake.stretch(h.clock - h.scene.jake.at, h.scene.jake.f) == 1.0, h._jake_free()])
 	await _wait(60.0)
 	quit(1)
 
@@ -85,10 +88,23 @@ func _play() -> void:
 		h.go({"k": "exit", "id": "jake"})
 		while h.me != null and h.me.rides == null and (other == null or other.rides == null):
 			await process_frame
-		print("JAKE %s: in %s, the other one %s" % [nick, h.place, "went before" if other != null and other.rides != null else "waits" if other != null and other.walk.exit == "jake" else "is not here"])
+		print("JAKE %s: in %s, the other one %s" % [nick, h.place, "went before" if other != null and other.rides != null else "waits" if other != null and other.place == "store" else "is not here"])
 		while h.scene.choice == null:
 			await process_frame
+			if h.me.walk.exit == "" and h._jake_free() and h.goal_at(Vector2(1180, 560)).get("id", "") == "jake":
+				h.go({"k": "exit", "id": "jake"})      # the second one stopped beside him; now he is free
 		h._to_floor(2)
+		return
+	if OS.get_cmdline_user_args().has("--steps"):
+		# all three down from the bedroom at once: each stops on a board of its own
+		h._change("bedroom", "boards")
+		await _wait(4.0)
+		h.go({"k": "exit", "id": "boards"})
+		await _wait(9.0)
+		var on := {}
+		for a in h._here():
+			on[a.nick] = a.walk.end["seat"]
+		print("STEPS %s in %s: we are on %s, all: %s" % [nick, h.place, h.me.walk.end["seat"], on])
 		return
 	if OS.get_cmdline_user_args().has("--die"):
 		h._change("living", "boards")
@@ -114,6 +130,8 @@ func _play() -> void:
 			await _wait(3.2)
 		h._change("kitchen", "trunk")
 		await _wait(3.4 if _arg("role") == "a" else 2.2)
+		while h._watching():
+			await process_frame
 		match _arg("role"):
 			"a":
 				h.go({"k": "seat", "id": "fridge"})

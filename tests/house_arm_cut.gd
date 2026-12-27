@@ -40,6 +40,7 @@ func _initialize() -> void:
 	hand.save_png(ProjectSettings.globalize_path("res://assets/house/jake_hand.png"))
 	_reach()
 	_eyes()
+	_kick()
 	quit()
 
 
@@ -62,6 +63,33 @@ func _eyes() -> void:
 			c = c.lerp(old, 1.0 - smoothstep(1.0, 1.03, nose.length()))
 			out.set_pixel(x, y, Color(c, 1.0))
 	out.save_png(ProjectSettings.globalize_path("res://assets/house/jake_open.png"))
+
+
+## His foot (jake_foot.png, cut as the hand is: the leg comes from the left, the toes are up) and Jake without this leg
+## (jake_kick.png). The points: three times as big, from (300, 500) of the picture.
+func _kick() -> void:
+	var at := func(v: Vector2) -> Vector2: return v / 3.0 + Vector2(300, 500)
+	var poly := PackedVector2Array([Vector2(103, 634), Vector2(84, 676), Vector2(62, 712), Vector2(44, 742), Vector2(38, 772), Vector2(46, 800), Vector2(76, 824), Vector2(130, 840), Vector2(188, 845), Vector2(236, 836), Vector2(262, 812), Vector2(269, 782), Vector2(258, 753), Vector2(232, 737),
+		Vector2(186, 731), Vector2(172, 722), Vector2(176, 706), Vector2(197, 676)].map(at))
+	var ankle: Vector2 = at.call(Vector2(150, 655))
+	var turn := Vector2(-45, 100).angle()
+	var foot := Image.create_empty(140, 170, false, Image.FORMAT_RGBA8)
+	for y in 170:
+		for x in 140:
+			var n := 0
+			for k in 9:
+				var q := ankle + (Vector2(x + (k % 3) / 3.0 + 0.17, y + (k / 3) / 3.0 + 0.17) * 0.5 - Vector2(6, 60)).rotated(turn)
+				if Geometry2D.is_point_in_polygon(q, poly):
+					n += 1
+			if n == 0:
+				continue
+			var c := _soft(ankle + (Vector2(x + 0.5, y + 0.5) * 0.5 - Vector2(6, 60)).rotated(turn))
+			c.a *= n / 9.0
+			foot.set_pixel(x, y, c)
+	foot.save_png(ProjectSettings.globalize_path("res://assets/house/jake_foot.png"))
+	var out := img.duplicate() as Image
+	_each(PackedVector2Array([Vector2(0, 172), Vector2(128, 147), Vector2(222, 97), Vector2(420, 97), Vector2(420, 898), Vector2(0, 898)].map(at)), func(x: int, y: int): out.set_pixel(x, y, Color(0, 0, 0, 0)))
+	out.save_png(ProjectSettings.globalize_path("res://assets/house/jake_kick.png"))
 
 
 func _soft(p: Vector2) -> Color:

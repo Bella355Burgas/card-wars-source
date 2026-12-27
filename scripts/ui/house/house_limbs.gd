@@ -1,41 +1,42 @@
 extends RefCounted
-## Arms and legs of an avatar (house_avatar.gd), a trial: with them it walks, runs, jumps off with its feet, climbs a
-## ladder hand over hand and sits with its legs down, instead of rolling. Only the look: the way is the same one.
+## Arms and legs of an avatar (house_avatar.gd): it walks, runs, jumps off with its feet, climbs a ladder hand over
+## hand, sits with its legs down, holds a hand, throws ice, and moves a little when it has nothing to do. Only the look:
+## the way itself is house_walk.gd.
 ##
 ## All is made in sizes of the avatar round its foot point, for this moment of the way; it is drawn only while the
 ## avatar moves (nothing runs when it stands still), so it costs what a moving avatar costs anyway.
 
 const BALL := 0.74                   # the round one is so much smaller, the legs take the rest
 const HALF := BALL * 0.5
-const STAND := 0.63                  # the middle of the ball over the floor
+const STAND := 0.64                  # the middle of the ball over the floor
 const WALK := 0.38                   # so much of the speed of rolling
 const RUN := 0.74
 const FAR := 3.2                     # sizes: a longer way is run
 const INK := Color8(43, 28, 26)
-## How it can look: "thin" how thick a leg is when the avatar is 100 wide, "ball" how big the round one is, "stand" how
-## high its middle is, "round" how softly a knee bends, "feet" how far
-## apart they stand, "knees" how much they are bent then, "arms" how they are held then, "wear": the colour of the player, "ink" only, or as Finn.
-const STYLES := [
-	{"name": "ровные палочки", "thin": 3.2, "ball": 0.74, "stand": 0.64, "round": 0.3, "wear": "color", "feet": 0.13, "knees": 0.0, "arms": "down"},
-	{"name": "совсем тонкие", "thin": 1.9, "ball": 0.74, "stand": 0.64, "round": 0.3, "wear": "color", "feet": 0.13, "knees": 0.0, "arms": "down"},
-	{"name": "потолще", "thin": 5.6, "ball": 0.74, "stand": 0.64, "round": 0.3, "wear": "color", "feet": 0.13, "knees": 0.0, "arms": "down"},
-	{"name": "руки чуть в стороны", "thin": 3.2, "ball": 0.74, "stand": 0.64, "round": 0.3, "wear": "color", "feet": 0.13, "knees": 0.0, "arms": "out"},
-	{"name": "руки на поясе", "thin": 3.2, "ball": 0.74, "stand": 0.64, "round": 0.3, "wear": "color", "feet": 0.13, "knees": 0.0, "arms": "hips"},
-	{"name": "колени чуть согнуты", "thin": 3.2, "ball": 0.74, "stand": 0.64, "round": 0.3, "wear": "color", "feet": 0.13, "knees": 0.05, "arms": "bent"},
-	{"name": "ноги широко", "thin": 3.2, "ball": 0.74, "stand": 0.64, "round": 0.3, "wear": "color", "feet": 0.25, "knees": 0.0, "arms": "down"},
-	{"name": "макаронины", "thin": 4.2, "ball": 0.74, "stand": 0.64, "round": 0.8, "wear": "color", "feet": 0.13, "knees": 0.07, "arms": "noodle"},
-	{"name": "чёрные", "thin": 1.2, "ball": 0.74, "stand": 0.64, "round": 0.3, "wear": "ink", "feet": 0.13, "knees": 0.0, "arms": "down"},
-	{"name": "как у Финна", "thin": 4.4, "ball": 0.74, "stand": 0.64, "round": 0.35, "wear": "finn", "feet": 0.13, "knees": 0.0, "arms": "down"},
-	{"name": "короткие ножки", "thin": 4.4, "ball": 0.86, "stand": 0.63, "round": 0.4, "wear": "color", "feet": 0.13, "knees": 0.0, "arms": "down"},
-	{"name": "длинные ножки", "thin": 3.2, "ball": 0.6, "stand": 0.71, "round": 0.3, "wear": "color", "feet": 0.13, "knees": 0.0, "arms": "down"}]
+const THIN := 3.2                    # how thick a leg is when the avatar is 100 wide
+const FEET := 0.13                   # how far from the middle a foot stands
+const ROUND := 0.3                   # how softly a knee bends
 const HIP := 0.12
+## The colours to choose from in the settings (house_colors.gd); who has not chosen has one of the first eight by the nick.
 const COLORS := [Color8(255, 205, 66), Color8(92, 196, 240), Color8(250, 132, 176), Color8(134, 214, 92),
-	Color8(255, 146, 60), Color8(176, 140, 240), Color8(240, 92, 80), Color8(84, 206, 180)]
+	Color8(255, 146, 60), Color8(176, 140, 240), Color8(240, 92, 80), Color8(84, 206, 180),
+	Color8(255, 217, 190), Color8(198, 140, 98), Color8(120, 78, 52), Color8(250, 250, 246),
+	Color8(150, 156, 170), Color8(66, 62, 74), Color8(58, 104, 214), Color8(46, 142, 82)]
+const BY_NICK := 8
+const FINN := 8                      # his skin
+const SHOES := 100                   # a look is the number of the colour, and so much more with white socks and black shoes
+const THROW := 0.62                  # seconds from the moment it bends for the ice till that flies
+const THROWN := 1.05                 # ... till it stands again
+const IDLE := {"head": 2.6, "hips": 3.2, "arms": 3.4, "jump": 2.4, "squat": 3.9, "stretch": 2.4, "legs": 3.0}      # seconds
 
 var back := Node2D.new()             # behind the ball: the legs and the far arm
 var front := Node2D.new()            # before it
 var skin := Color.WHITE
-var style: Dictionary = STYLES[0]
+var shoes := false
+var throw_at := -9.0                 # it throws ice since then
+var throw_x := 1.0                   # ... to the right (1) or to the left (-1)
+var idle := ""                       # what it does of boredom, since then
+var idle_at := -99.0
 var gold := false                    # the ring of ours
 var waves_until := -9.0
 var _pose := {}                      # what is drawn
@@ -53,8 +54,19 @@ func _init() -> void:
 	front.draw.connect(_draw.bind(front, true))
 
 
-func colors(nick: String) -> void:
-	skin = {"ink": INK, "finn": Color8(255, 217, 190)}.get(style["wear"], COLORS[absi(nick.to_lower().hash()) % COLORS.size()])
+static func count() -> int:
+	return COLORS.size()
+
+
+## The look for a nick that has chosen `look` (-1: nothing yet).
+static func look_of(nick: String, look: int) -> int:
+	return look if look >= 0 and look % SHOES < COLORS.size() and look < SHOES * 2 else absi(nick.to_lower().hash()) % BY_NICK
+
+
+func colors(nick: String, look := -1) -> void:
+	look = look_of(nick, look)
+	skin = COLORS[look % SHOES]
+	shoes = look >= SHOES
 	_paint()
 
 
@@ -88,28 +100,24 @@ static func _spot(l: Dictionary, k: float) -> Vector2:
 
 ## Legs that stand under it, arms that hang.
 func _rest() -> Dictionary:
-	var feet: float = style["feet"]
-	var bent: float = style["knees"]
-	var arm: Array = {"down": [0.4, -0.24, 0.01], "out": [0.56, -0.33, 0.02], "hips": [0.34, -0.42, 0.15], "bent": [0.41, -0.3, 0.05], "noodle": [0.47, -0.27, 0.07]}[style["arms"]]
 	return {"mid": Vector2(0, -STAND), "turn": 0.0, "legs": true, "over": false, "behind": false,
-		"foot": [Vector2(-feet, 0.0), Vector2(feet, 0.0)], "toe": [-1.0, 1.0], "knee": [-bent, bent],
-		"hand": [Vector2(-arm[0], arm[1]), Vector2(arm[0], arm[1])], "elbow": [-arm[2], arm[2]], "yaw": 0.3 * _side, "flat": 1.0}
+		"foot": [Vector2(-FEET, 0.0), Vector2(FEET, 0.0)], "toe": [-1.0, 1.0], "knee": [0.0, 0.0],
+		"hand": [Vector2(-0.4, -0.24), Vector2(0.4, -0.24)], "elbow": [-0.01, 0.01], "yaw": 0.3 * _side, "flat": 1.0}
 
 
 ## On the edge of a seat that faces `look`: the thighs lie on it, the knees bend, the shins hang down, the hands are
 ## on the knees.
 func _sit(look := 0.35) -> Dictionary:
 	var p := _rest()
-	var long := _leg_long()
 	var way := signf(look) if look != 0.0 else 1.0
 	p.merge({"mid": Vector2(-0.05 * way, -HALF - 0.02), "sits": true, "over": true, "yaw": look, "turn": -0.1 * sin(look)}, true)
 	var knees := []
 	for i in 2:
 		var side := i * 2.0 - 1.0
 		var hip: Vector2 = Vector2(side * HIP * cos(look), -0.09)
-		var knee := hip + Vector2(sin(look) * 0.34 + side * 0.05 * cos(look), 0.05 + 0.05 * cos(look)) * long
+		var knee := hip + Vector2(sin(look) * 0.34 + side * 0.05 * cos(look), 0.05 + 0.05 * cos(look))
 		knees.append(knee)
-		p["foot"][i] = knee + Vector2(0.03 * way, 0.29) * long
+		p["foot"][i] = knee + Vector2(0.03 * way, 0.29)
 		p["toe"][i] = way
 		p["hand"][i] = knee + Vector2(-0.05 * way, -0.05)
 		p["elbow"][i] = side * 0.06 - 0.03 * way
@@ -125,15 +133,11 @@ func _lie() -> Dictionary:
 	p.merge({"mid": Vector2(-0.15, -0.16), "sits": true, "turn": -1.33, "yaw": 0.0, "flat": 0.62, "lies": true, "behind": true}, true)
 	for i in 2:
 		var side := 1.0 - i * 2.0
-		p["foot"][i] = p["mid"] + down * (HALF + 0.36 * _leg_long()) + by * side * 0.14
+		p["foot"][i] = p["mid"] + down * (HALF + 0.36) + by * side * 0.14
 		p["hand"][i] = p["mid"] + down * 0.27 + by * side * 0.62
 		p["elbow"][i] = 0.0
 	p["toev"] = [Vector2(0.25, -0.9), Vector2(0.25, -0.9)]
 	return p
-
-
-func _leg_long() -> float:
-	return clampf((style["stand"] - style["ball"] * 0.5) / 0.27, 0.75, 1.35)
 
 
 ## The pose for this moment. `s`: what the way says (house_walk.gd at()); `squash`: how much it gives now.
@@ -178,23 +182,26 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 		p = _sit()
 	elif not going:
 		var seat: String = w.end["seat"]
+		var may := []                    # what it can do of boredom here
 		if seat == "cold":
 			p.merge({"mid": Vector2(0, -0.56), "legs": false, "hand": [Vector2(-0.47, -0.4), Vector2(0.47, -0.4)]}, true)
-		elif seat not in ["", "die"]:        # on the die it stands: it jumps there for a number
+		elif seat in ["die", "fridge"]:
+			may = ["head", "hips"]          # it stands there: on the die it jumps for a number, from the fridge it throws
+			if now - throw_at < THROWN:
+				_throw(p, now - throw_at)
+				may = []
+		elif seat != "":
 			var on: Dictionary = a.Places.seat_of(w.place, seat)
 			p = _sit(on.get("look", 0.35))
 			edge = on.get("edge", edge)
+			may = ["head", "stretch", "legs"]
 		elif w.end["zone"] == "bed":
 			p = _lie()
+		else:
+			may = ["head", "hips", "arms", "jump", "squat"]
+		_bored(p, may, now, a.hand_to != null or now < waves_until)
 		key = "end" + seat
-	# for this look: how big the ball is, how long the legs
-	var half: float = style["ball"] * 0.5
-	var was: Vector2 = p["mid"]
-	if not p.has("joints"):
-		p["mid"].y += HALF - half if p.has("sits") else STAND - style["stand"]
-	for i in 2:
-		if not p.has("kneeat") and not p.has("joints"):
-			p["hand"][i] = p["mid"] + (p["hand"][i] - was) * half / HALF
+	var half := HALF
 	# it gives in the knees, the ball itself only a little
 	p["mid"].y += squash * 0.55
 	if now < waves_until and kind != "swing":
@@ -204,7 +211,7 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 	# no arm and no leg is longer than this
 	for i in 2:
 		p["hand"][i] = p["mid"] + (p["hand"][i] - p["mid"]).limit_length(0.8)
-		p["foot"][i] = p["mid"] + (p["foot"][i] - p["mid"]).limit_length(style["stand"] + 0.29)
+		p["foot"][i] = p["mid"] + (p["foot"][i] - p["mid"]).limit_length(STAND + 0.29)
 	# where the knees and the elbows are, and where the feet point
 	p["kj"] = []
 	var turn: float = 0.0 if p.has("lies") else p["turn"]
@@ -224,6 +231,8 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 		p["ej"].append((arm + _with(p["hand"][i], p["mid"], turn)) * 0.5 + Vector2(p["elbow"][i] * 1.6, 0.0))
 		if p.has("joints"):
 			p["ej"][i] = p["joints"][1][i]
+	if a.hand_to != null and kind not in ["swing", "ride", "lift"] and key != "climb" and not p.has("lies") and absf(turn) <= 0.3:
+		_hold(p, (a.hand_to.position + a.hand_to.limbs.back.position - a.position - edge) / d)
 	# from one way to move into the next one softly
 	if key != _key:
 		_from = _pose
@@ -257,7 +266,113 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 
 ## Something that goes on after it has come: it is not still yet.
 func busy(now: float) -> bool:
-	return now < waves_until + 0.1 or now - _from_at < 0.25
+	return now < waves_until + 0.1 or now - _from_at < 0.25 or now - throw_at < THROWN + 0.1 or idle != ""
+
+
+## Hand in hand with one who stands `by` from us: the hands meet half way.
+func _hold(p: Dictionary, by: Vector2) -> void:
+	if by.length() > 2.4:
+		return
+	var i := 1 if by.x >= 0.0 else 0
+	var arm := _on_ball(p, Vector2((i * 2.0 - 1.0) * HALF * 0.92, HALF * 0.1))
+	p["hand"][i] = arm + (by * 0.5 + Vector2(0, -0.36) - arm).limit_length(0.62)
+	p["ej"][i] = (arm + p["hand"][i]) * 0.5 + Vector2(0, 0.05)
+
+
+## It takes a piece of ice out of the box with both hands, lifts it over its head, leans back and throws it.
+func _throw(p: Dictionary, u: float) -> void:
+	var take := smoothstep(0.0, 0.18, u) * (1.0 - smoothstep(0.24, 0.42, u))
+	var high := smoothstep(0.24, 0.42, u) * (1.0 - smoothstep(0.54, 0.66, u))
+	var away := smoothstep(0.54, 0.66, u) * (1.0 - smoothstep(0.78, THROWN, u))
+	var rest := 1.0 - take - high - away
+	_side = throw_x if u > 0.3 else -1.0
+	p["mid"] += Vector2(-0.14 * take - 0.09 * throw_x * high + 0.13 * throw_x * away, 0.2 * take + 0.05 * high)
+	p["turn"] = -0.26 * take - 0.22 * throw_x * high + 0.28 * throw_x * away
+	p["yaw"] = -0.4 * take + 0.45 * throw_x * (high + away) + 0.3 * throw_x * rest
+	p["foot"][1 if throw_x > 0.0 else 0] += Vector2(0.09 * throw_x, 0.0) * (high + away)
+	for i in 2:
+		var side := i * 2.0 - 1.0
+		p["knee"][i] = side * (0.1 * take + 0.03 * high)
+		p["hand"][i] = p["hand"][i] * rest + Vector2(-0.4 + side * 0.13, -0.1) * take \
+			+ (p["mid"] + Vector2(-0.12 * throw_x + side * 0.15, -0.56)) * high + (p["mid"] + Vector2(0.62 * throw_x + side * 0.05, -0.16 + side * 0.05)) * away
+		p["elbow"][i] = side * (0.08 * high + 0.01)
+	# over the head both are before the face, down and forward only the near one is
+	p["fore"] = [0] if u < 0.3 else [0, 1] if u < 0.57 else [1 if throw_x > 0.0 else 0]
+	p["behind"] = true
+
+
+## Where its hands are now, over its foot point: what they hold is there.
+func hands() -> Vector2:
+	return ((_pose["hand"][0] + _pose["hand"][1]) * 0.5 + Vector2(0, -0.06)) * _d if not _pose.is_empty() else Vector2(0, -_d)
+
+
+## Can it be bored there? Not in the water, on the bed, in the fridge.
+static func bores(w) -> bool:
+	return w.end["seat"] != "cold" and w.end["zone"] not in ["bed", "pond"] and w.exit == ""
+
+
+## It has nothing to do: it scratches its head, puts its hands on its hips, swings its arms, jumps, squats.
+func _bored(p: Dictionary, may: Array, now: float, not_now: bool) -> void:
+	if idle == "":
+		return
+	var u := now - idle_at
+	if not idle in may or not_now or u > IDLE[idle]:
+		idle = ""
+		_key = ""                        # softly out of it
+		return
+	var on := smoothstep(0.0, 0.35, u) * (1.0 - smoothstep(IDLE[idle] - 0.35, IDLE[idle], u))
+	var mid: Vector2 = p["mid"]
+	match idle:
+		"head":
+			var i := 1 if _side > 0.0 else 0
+			var side := i * 2.0 - 1.0
+			var rub := sin(u * 17.0) * smoothstep(0.35, 0.5, u) * (1.0 if fmod(u, 1.1) < 0.75 else 0.0)
+			p["hand"][i] = (p["hand"][i] as Vector2).lerp(mid + Vector2(side * (0.17 + 0.05 * rub), -0.36 - 0.02 * rub), on)
+			p["elbow"][i] = lerpf(p["elbow"][i], side * 0.21, on)
+			p["turn"] += side * 0.1 * on
+			p["fore"] = [i]
+		"hips":
+			for i in 2:
+				var side := i * 2.0 - 1.0
+				p["hand"][i] = (p["hand"][i] as Vector2).lerp(mid + Vector2(side * 0.33, 0.21), on)
+				p["elbow"][i] = side * 0.17 * on
+			# it looks to one side and to the other
+			p["turn"] += 0.07 * sin(u * 3.6) * on
+			p["mid"].x += 0.03 * sin(u * 3.6) * on
+		"arms", "stretch":
+			# up and down at its sides; when it sits, once up and wide
+			var up := 0.5 - 0.5 * cos(u * TAU / (0.85 if idle == "arms" else IDLE[idle]))
+			for i in 2:
+				var side := i * 2.0 - 1.0
+				var way := Vector2.DOWN.rotated(-side * lerpf(0.25, 2.75, up))
+				p["hand"][i] = (p["hand"][i] as Vector2).lerp(mid + Vector2(side * HALF * 0.92, HALF * 0.1) + way * 0.42, on)
+				p["elbow"][i] = lerpf(p["elbow"][i], 0.0, on)
+			if idle == "stretch":
+				p["fore"] = [0, 1]
+		"jump":
+			var k := fmod(u / 0.6, 1.0)
+			var air := maxf(0.0, sin((k - 0.22) / 0.78 * PI)) if k > 0.22 else 0.0
+			var low := sin(k / 0.22 * PI) * 0.07 if k < 0.22 else 0.0
+			p["mid"].y += low - air * 0.3
+			for i in 2:
+				var side := i * 2.0 - 1.0
+				p["foot"][i] += Vector2(side * 0.03 * air, -air * 0.26)
+				p["knee"][i] = side * (low * 1.1 + air * 0.03)
+				p["hand"][i] += Vector2(side * 0.12 * air, low - air * 0.55)
+				p["elbow"][i] = side * 0.03 * air
+		"squat":
+			var down := (0.5 - 0.5 * cos(u * TAU / 1.3)) * on
+			p["mid"].y += 0.15 * down
+			for i in 2:
+				var side := i * 2.0 - 1.0
+				p["foot"][i].x += side * 0.05 * on
+				p["knee"][i] = side * 0.11 * down
+				p["hand"][i] = (p["hand"][i] as Vector2).lerp(p["mid"] + Vector2(side * 0.68, 0.0), down)
+				p["elbow"][i] = lerpf(p["elbow"][i], 0.0, down)
+		"legs":
+			# they dangle
+			for i in 2:
+				p["foot"][i] += Vector2(0.2, -0.03) * sin(u * 6.5 + PI * i) * on
 
 
 ## It walks or runs as a man does: the thigh swings to and fro, the knee bends while the leg comes forward, one leg is
@@ -267,14 +382,14 @@ func _go(p: Dictionary, s: Dictionary, l: Dictionary, _t: float) -> void:
 	var dir: Vector2 = s["dir"]
 	if absf(dir.x) > 0.15:
 		_side = signf(dir.x)
-	var half: float = style["ball"] * 0.5
-	var stride := (1.5 if runs else 0.9) * _leg_long()   # sizes in two steps
+	var half := HALF
+	var stride := 1.5 if runs else 0.9  # sizes in two steps
 	var gone: float = s["way"] * 6.2
 	var all: float = l["times"][-1] * 6.2
 	# the first and the last step are smaller
 	var big := smoothstep(0.0, 0.3, gone + (0.3 if l["moving"] else 0.0)) * smoothstep(0.0, 0.4, all - gone)
 	var phase := gone / stride * TAU
-	var bone: float = (style["stand"] - half * 0.85) * lerpf(1.0, 1.14 if runs else 1.05, big) * 0.5
+	var bone: float = (STAND - half * 0.85) * lerpf(1.0, 1.14 if runs else 1.05, big) * 0.5
 	var arm := 0.17 * half / HALF
 	var across := absf(dir.x)
 	p["yaw"] = dir.x * 0.75
@@ -398,7 +513,7 @@ func _draw(on: Node2D, before: bool) -> void:
 	var p := _pose
 	var mid: Vector2 = p["mid"]
 	var turn: float = p["turn"] if not p.has("lies") else 0.0
-	var half: float = style["ball"] * 0.5
+	var half := HALF
 	if not before:
 		_arms(on, p, false, mid, turn, half)
 	var look := signf(p["yaw"]) if absf(p["yaw"]) > 0.5 else 0.0
@@ -417,7 +532,7 @@ func _arms(on: Node2D, p: Dictionary, before: bool, mid: Vector2, turn: float, h
 		var side := i * 2.0 - 1.0
 		# the arm on the side it comes from is the near one
 		var look := signf(p["yaw"]) if absf(p["yaw"]) > 0.05 else _side
-		if before != ((side != look or p.has("kneeat")) and not p["behind"]):
+		if before != (((side != look or p.has("kneeat")) and not p["behind"]) or i in p.get("fore", [])):
 			continue
 		_limb(on, _on_ball(p, Vector2(side * half * 0.92, half * 0.1)), p["ej"][i], _with(p["hand"][i], mid, turn), Vector2.ZERO, false, side == look and absf(p["yaw"]) > 0.5)
 
@@ -448,13 +563,13 @@ func _with(q: Vector2, mid: Vector2, turn: float) -> Vector2:
 func _limb(on: Node2D, a: Vector2, joint: Vector2, b: Vector2, toe: Vector2, leg: bool, far: bool) -> void:
 	# in the pixels of the picture: a line that is scaled would not be smooth
 	var k := _d * 0.01
-	var thin: float = style["thin"]
+	var thin := THIN
 	a *= _d
 	joint *= _d
 	var end := b * _d
 	if leg:
 		end -= Vector2(0, (thin * 0.5 + 1.0) * k)
-	var soft: float = style["round"]
+	var soft := ROUND
 	var pts := PackedVector2Array([a])
 	var p0 := joint.lerp(a, soft)
 	var p1 := joint.lerp(end, soft)
@@ -475,10 +590,8 @@ func _limb(on: Node2D, a: Vector2, joint: Vector2, b: Vector2, toe: Vector2, leg
 	elif end.distance_to(pts[-1]) > 0.3:
 		pts.append(end)
 	_line(on, pts, (thin + 3.2) * k, INK)
-	if style["wear"] == "ink":
-		return
 	_line(on, pts, thin * k, skin.darkened(0.16) if far else skin)      # the far one is a little in the shade
-	if leg and style["wear"] == "finn":
+	if leg and shoes:
 		# a white sock, a black shoe
 		_line(on, PackedVector2Array([pts[ankle - 1].move_toward(pts[ankle - 2], 5.0 * k), pts[ankle - 1]]), thin * k, Color.WHITE)
 		_line(on, pts.slice(ankle), (thin + 3.6) * k, INK)

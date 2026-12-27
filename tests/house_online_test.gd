@@ -4,6 +4,8 @@ extends "res://tests/zoom_test.gd"
 ## a and b want the same seat at the same moment, c clicks 20 times in two seconds and says something; a and b go
 ## into the store, a comes back (with --jake both ask Jake at the same moment; --die: the D100; --ice: the fridge); «late» comes in the middle; c leaves.
 
+const Walk_ = preload("res://scripts/ui/house/house_walk.gd")
+
 var h
 var nick := ""
 
@@ -119,6 +121,28 @@ func _play() -> void:
 			h.go(h.goal_at(Vector2(349, 680)))    # somebody sits there
 		await _wait({"a": 6.0, "b": 6.0, "c": 17.0}[_arg("role")])
 		print("DIE %s saw %s, sits on %s" % [nick, scene.rolled, h.me.walk.end["seat"]])
+		return
+	if OS.get_cmdline_user_args().has("--hands"):
+		# a takes b by the hand, walks and goes into the store with them; there b pulls the hand away; c watches in the yard
+		var says := func(when: String) -> void:
+			print("HANDS %s, %s: %s in %s, gaps %s, looks %s" % [when, nick, h._hands, h.place, h._here().filter(func(o): return o != h.me).map(func(o): return "%s %.1f %s" % [o.nick, h._gap(h.me, o), "holds" if o.hand_to != null else ""]), h.others.values().map(func(o): return o.look)])
+		if _arg("role") == "a":
+			h._take = {"who": h.others["боря"], "at": h.clock, "asked": 0.0, "tries": 0, "walk": null}
+		await _wait(4.0)
+		says.call("taken")
+		if _arg("role") == "a":
+			h.go({"k": "go", "zone": "floor", "p": Walk_.nearest("street", "floor", h.me.position + Vector2(260, 10)).round()})
+		await _wait(4.5)
+		says.call("walked")
+		if _arg("role") == "a":
+			h.go({"k": "exit", "id": "door"})
+		await _wait(9.0)
+		says.call("in the store")
+		if _arg("role") == "b":
+			h._let_go(h.me)
+			h.go({"k": "go", "zone": "floor", "p": Walk_.nearest("store", "floor", h.me.position + Vector2(200, 60)).round()})
+		await _wait(3.0)
+		says.call("pulled away")
 		return
 	if OS.get_cmdline_user_args().has("--ice"):
 		# a throws from the fridge at b on the table, then at c who sits; c swims in the pond before that, b swings

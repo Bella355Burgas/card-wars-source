@@ -459,7 +459,7 @@ func _ice() -> void:
 	_ok("we wait for our ice", h.me.walk.end["seat"] == "fridge")
 	var t0: float = h.clock
 	for t: float in [0.3, 0.55, 0.8, 0.95, 1.1, 1.3, 1.45, 1.6]:
-		await _until(func(): return h.clock >= t0 + t)
+		await _until(func(): return h.clock >= t0 + 0.62 + t)
 		await _shot("ice_arm_%.2f" % t)
 	await _rest()
 	await _wait(0.3)
@@ -1490,13 +1490,13 @@ func _ride() -> void:
 	var needs: float = h.me.walk.length
 	var began: float = h.clock
 	await _rest()
-	_ok("in ice we roll slowly", h.clock - began > needs * 1.9, "%.2f of %.2f" % [h.clock - began, needs])
+	_ok("in ice we roll slowly", h.clock - began > needs / 0.38 * 1.5, "%.2f of %.2f" % [h.clock - began, needs])
 	h.me._frozen_at -= 9.0
 	h.go({"k": "go", "zone": "floor", "p": from})
 	began = h.clock
 	needs = h.me.walk.length
 	await _rest()
-	_ok("it has thawed: as quick as ever", h.clock - began < needs + 0.2, "%.2f of %.2f" % [h.clock - began, needs])
+	_ok("it has thawed: as quick as ever", h.clock - began < needs / 0.38 + 0.25, "%.2f of %.2f" % [h.clock - began, needs])
 
 
 ## Another one is carried through the room we stand in.

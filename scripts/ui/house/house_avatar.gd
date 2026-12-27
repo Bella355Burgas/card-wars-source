@@ -1,7 +1,8 @@
 extends Node2D
-## A player in the house (house.gd): a round avatar with a soft shadow that rolls, jumps and sits; the nick over it
-## only under the pointer, a bubble with what they say. It is drawn once; on its way only its transforms change, and
-## when it stands still nothing runs here at all (it breathes by the shader).
+## A player in the house (house.gd): a round avatar on thin legs with a soft shadow that walks, jumps and sits; the nick over it
+## only under the pointer, a bubble with what they say. It is drawn once; on its way only its transforms change
+## and its arms and legs are drawn; when it stands still nothing runs here at all (it breathes by the shader), but for a
+## few seconds now and then when it moves of boredom.
 
 const UI = preload("res://scripts/ui/ui_kit.gd")
 const AvatarView = preload("res://scripts/ui/avatar_view.gd")
@@ -47,7 +48,12 @@ var peeks := false:                  # in the fridge while another one holds its
 			_still = false
 var _thaw: Tween = null
 var _mat := ShaderMaterial.new()
-var limbs: Limbs = null              # it walks on legs; null: it rolls
+var limbs := Limbs.new()             # its arms and legs
+var look := -1                       # their colour and its shoes (house_limbs.gd), -1: by the nick
+var hand_to = null                   # the avatar that it holds by the hand, in the same place
+var thrown := 0                      # pieces of ice it has thrown from the fridge, the last one then (house.gd)
+var thrown_at := -99.0
+var _bored_at := INF                 # then it does something of boredom
 var _leg := -1
 var _said := ""
 var _said_until := 0.0
@@ -69,6 +75,9 @@ func _init() -> void:
 	_ice.visible = false
 	_ice.draw.connect(_draw_ice)
 	_body.add_child(_ice)
+	add_child(limbs.back)
+	move_child(limbs.back, _body.get_index())
+	add_child(limbs.front)
 	_tag = _part(_draw_tag)
 	_tag.z_as_relative = false
 	_tag.z_index = 4000
@@ -85,29 +94,29 @@ func set_player(p_nick: String, p_tex: Texture2D, p_mine: bool) -> void:
 	nick = p_nick
 	tex = p_tex
 	mine = p_mine
-	if limbs != null:
-		limbs.gold = mine and nick != ""
-		limbs.colors(nick)
+	limbs.gold = mine and nick != ""
+	limbs.colors(nick, look)
 	_body.queue_redraw()
 	_tag.queue_redraw()
 
 
-## Arms and legs, or none again.
-func on_legs(on: bool, style := 0) -> void:
-	if limbs != null:
-		limbs.back.queue_free()
-		limbs.front.queue_free()
-		limbs = null
-	if on:
-		limbs = Limbs.new()
-		limbs.style = Limbs.STYLES[style]
-		limbs.gold = mine and nick != ""
-		limbs.colors(nick)
-		add_child(limbs.back)
-		move_child(limbs.back, _body.get_index())
-		add_child(limbs.front)
-		move_child(limbs.front, _body.get_index() + 1)
+## The colour of its legs and its shoes.
+func dress(p_look: int) -> void:
+	look = p_look
+	limbs.colors(nick, look)
+
+
+## It takes a piece of ice and throws it at this point.
+func throws(now: float, at: Vector2) -> void:
+	limbs.throw_at = now
+	limbs.throw_x = 1.0 if at.x >= position.x else -1.0
+	limbs.idle = ""
 	_still = false
+
+
+## Where the ice in its hands is in the picture.
+func hands() -> Vector2:
+	return position + limbs.hands()
 
 
 func start(w: Walk, now: float) -> void:
@@ -116,9 +125,10 @@ func start(w: Walk, now: float) -> void:
 	_leg = 0
 	_still = false
 	_came = false
-	if limbs != null:
-		limbs.back.modulate = Color.WHITE
-		limbs.front.modulate = Color.WHITE
+	limbs.back.modulate = Color.WHITE
+	limbs.front.modulate = Color.WHITE
+	limbs.idle = ""
+	_bored_at = INF
 	_mat.set_shader_parameter("dark", 0.0)
 	_frosted()
 	tick(now)
@@ -149,6 +159,12 @@ func tick(now: float) -> void:
 	if _said != "" and now > _said_until:
 		_said = ""
 		_tag.queue_redraw()
+	if _still and now > _bored_at:
+		limbs.idle = (["head", "head", "stretch", "legs"] if walk.end["seat"] not in ["", "die", "fridge"] else ["head", "hips", "arms", "jump", "squat"]).pick_random()
+		limbs.idle_at = now
+		_still = false
+	if hand_to != null and hand_to.moving(now):
+		_still = false
 	if walk == null or _still:
 		return
 	var t := now - walk_at
@@ -161,12 +177,10 @@ func tick(now: float) -> void:
 	var after := now - _landed_at
 	if after < 0.6:
 		squash += exp(-after * 8.0) * cos(after * 24.0) * (0.05 if s.has("firm") else 0.16)
-	var pose := {}
-	if limbs != null:
-		pose = limbs.tick(self, s, t, now, squash)
-		squash *= 0.4
-		k *= limbs.style["ball"]
-		s["p"] += pose["shift"]
+	var pose := limbs.tick(self, s, t, now, squash)
+	squash *= 0.4
+	k *= Limbs.BALL
+	s["p"] += pose["shift"]
 	var h: float = s["h"]
 	position = s["p"] - Vector2(0, 30.0 if peeks else 0.0)
 	var going := t < walk.length
@@ -174,11 +188,7 @@ func tick(now: float) -> void:
 	_body.visible = not _hidden
 	var sink: float = s.get("sink", 0.0) * d
 	_water(sink, k)
-	_body.position = Vector2(0, sink - d * 0.5 * (1.0 - squash))
-	_body.scale = Vector2(k * (1.0 + squash * 0.6), k * (1.0 - squash))
-	_body.rotation = s["turn"]
-	if limbs != null:
-		_body.transform = Transform2D(0.0, pose["mid"] * d + pose["edge"]) * pose["ball"] * Transform2D().scaled(Vector2(k * (1.0 + squash * 0.6), k * (1.0 - squash)))
+	_body.transform = Transform2D(0.0, pose["mid"] * d + pose["edge"]) * pose["ball"] * Transform2D().scaled(Vector2(k * (1.0 + squash * 0.6), k * (1.0 - squash)))
 	# the line of the water, or of the wall of the well, in the pixels of the body
 	var line: float = 0.0 if sink > 0.0 else s.get("cut", INF) - position.y
 	var up := Vector2.DOWN.rotated(-_body.rotation)
@@ -197,9 +207,8 @@ func tick(now: float) -> void:
 		var l: Dictionary = walk.legs[s["leg"]]
 		var dark := clampf((t - l["t"]) / l["s"], 0.0, 1.0) * 0.8
 		_mat.set_shader_parameter("dark", dark)
-		if limbs != null:
-			limbs.back.modulate = Color(1.0 - dark, 1.0 - dark, 1.0 - dark)
-			limbs.front.modulate = limbs.back.modulate
+		limbs.back.modulate = Color(1.0 - dark, 1.0 - dark, 1.0 - dark)
+		limbs.front.modulate = limbs.back.modulate
 	if s["leg"] != _leg:
 		var was: Dictionary = walk.legs[clampi(_leg, 0, walk.legs.size() - 1)] if not walk.legs.is_empty() else {}
 		_leg = s["leg"]
@@ -207,8 +216,9 @@ func tick(now: float) -> void:
 		if was.get("kind", "") == "hop":
 			_landed_at = now
 			landed.emit(was)
-	if not going and after >= 0.6 and now - _landed_at >= 0.6 and (limbs == null or not limbs.busy(now)):
+	if not going and after >= 0.6 and now - _landed_at >= 0.6 and not limbs.busy(now) and (hand_to == null or not hand_to.moving(now)):
 		_still = true
+		_bored_at = now + randf_range(5.0, 11.0) if limbs.bores(walk) else INF
 	if not going and not _came:
 		_came = true
 		arrived.emit()
@@ -258,10 +268,9 @@ func freeze() -> void:
 	_thaw.tween_method(func(v: float): _mat.set_shader_parameter("frost", v), 1.0, 0.0, THAW - 1.2)
 	_thaw.parallel().tween_property(_ice, "modulate:a", 0.0, (THAW - 1.2) * 0.75)
 	_thaw.tween_callback(func(): _ice.visible = false)
-	if limbs != null:
-		for n: Node2D in [limbs.back, limbs.front]:
-			n.self_modulate = Color(0.62, 0.86, 1.1)
-			_thaw.parallel().tween_property(n, "self_modulate", Color.WHITE, 1.0)
+	for n: Node2D in [limbs.back, limbs.front]:
+		n.self_modulate = Color(0.62, 0.86, 1.1)
+		_thaw.parallel().tween_property(n, "self_modulate", Color.WHITE, 1.0)
 	var drops := CPUParticles2D.new()
 	drops.amount = 9
 	drops.lifetime = 0.75
@@ -281,11 +290,11 @@ func freeze() -> void:
 		get_tree().create_timer(1.0).timeout.connect(drops.queue_free))
 
 
-## How fast it rolls: slowly in ice till it has thawed, and with a pie on it till that has slid off.
+## How fast it goes: slowly in ice till it has thawed, and with a pie on it till that has slid off.
 func pace() -> float:
 	var now := Time.get_ticks_msec() * 0.001
 	var most := 1.0
-	if limbs != null and walk != null and walk.rolls(_t):
+	if walk != null and walk.rolls(_t):
 		most = Limbs.pace(walk, _t)
 	return most * minf(lerpf(SLOW, 1.0, smoothstep(THAW * 0.55, THAW * 0.95, now - _frozen_at)), lerpf(SLOW, 1.0, smoothstep(4.0, 6.6, now - _pied_at)))
 
@@ -372,9 +381,8 @@ func _draw_ice() -> void:
 func say(text: String, now: float) -> void:
 	_said = text
 	_said_until = now + SAY_SECONDS
-	if limbs != null:
-		limbs.waves_until = now + 1.6
-		_still = false
+	limbs.waves_until = now + 1.6
+	_still = false
 	_tag.queue_redraw()
 
 

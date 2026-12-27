@@ -37,6 +37,11 @@ var _right := 1.0                    # its bow over somebody near the hole: 1 on
 var _leg := false                    # it is his leg this time: his arms are upstairs
 var _mist: CPUParticles2D = null
 var _bit: Texture2D = null
+var pieces := 8:                     # so many are left in the box
+	set(v):
+		if v != pieces:
+			pieces = v
+			_in.queue_redraw()
 
 
 func setup(pic: Texture2D, size: Vector2, z: int, z_face: int, z_top: int) -> void:
@@ -128,7 +133,7 @@ func _draw_inside() -> void:
 	far.call(34.0, Color8(112, 156, 178))
 	far.call(20.0, Color8(158, 200, 216))
 	far.call(8.0, Color8(214, 238, 246))
-	for c: Array in [[Vector2(206, 492), 13.0, 0.3], [Vector2(238, 494), 14.0, -0.2], [Vector2(268, 478), 14.0, 0.5], [Vector2(298, 462), 13.0, 0.1], [Vector2(222, 480), 13.0, -0.5], [Vector2(252, 470), 13.0, 0.2], [Vector2(320, 447), 11.0, 0.6], [Vector2(284, 452), 12.0, -0.3]]:
+	for c: Array in [[Vector2(206, 492), 13.0, 0.3], [Vector2(238, 494), 14.0, -0.2], [Vector2(268, 478), 14.0, 0.5], [Vector2(298, 462), 13.0, 0.1], [Vector2(222, 480), 13.0, -0.5], [Vector2(252, 470), 13.0, 0.2], [Vector2(320, 447), 11.0, 0.6], [Vector2(284, 452), 12.0, -0.3]].slice(0, pieces):
 		_cube(_in, c[0], c[1], c[2])
 	var line := all.duplicate()
 	line.append(all[0])
@@ -192,8 +197,8 @@ func busy() -> bool:
 
 
 ## `by`, `to`: avatars (to may be null); `seat`: the place at the table it flies to, "" = at a player who does not sit;
-## `spot`: the middle of who sits there; `bat`: Jake bats it back, with his `leg` when his arms are upstairs.
-func throw(by: Node2D, to: Node2D, seat: String, spot: Vector2, now: float, leg := false, bat := false) -> void:
+## `spot`: the middle of who sits there; `bat`: Jake bats it back, with his `leg` when his arms are upstairs. It is in the hands of the thrower for `wind` seconds first.
+func throw(by: Node2D, to: Node2D, seat: String, spot: Vector2, now: float, leg := false, bat := false, wind := 0.0) -> void:
 	if bat and _reach <= 0.0:
 		_leg = leg
 	var n := Node2D.new()
@@ -204,7 +209,7 @@ func throw(by: Node2D, to: Node2D, seat: String, spot: Vector2, now: float, leg 
 	var end := spot if seat != "" or to == null else to.middle() as Vector2
 	if bat:
 		end += (from - end).normalized() * 46.0
-	var d := {"node": n, "by": by, "to": to, "seat": seat, "bat": bat, "back": false, "from": from, "end": end, "t0": now, "s": clampf(from.distance_to(end) / 620.0, 0.45, 0.95)}
+	var d := {"node": n, "by": by, "to": to, "seat": seat, "bat": bat, "back": false, "from": from, "end": end, "t0": now + wind, "held": wind > 0.0, "s": clampf(from.distance_to(end) / 620.0, 0.45, 0.95)}
 	if bat:
 		d["s"] = maxf(d["s"], REACH + 0.12)
 	_fly.append(d)
@@ -215,7 +220,16 @@ func tick(now: float) -> void:
 		return
 	var delta := get_process_delta_time()
 	for d: Dictionary in _fly.duplicate():
-		var k: float = minf(1.0, (now - d["t0"]) / d["s"])
+		if d["held"]:
+			# in the hands: out of the box, over the head
+			if is_instance_valid(d["by"]) and d["by"].is_inside_tree():
+				d["from"] = d["by"].hands()
+			d["node"].position = d["from"]
+			d["node"].visible = now > d["t0"] - 0.42
+			d["held"] = now < d["t0"]
+			if d["held"] and not d["bat"]:
+				continue
+		var k: float = clampf( (now - d["t0"]) / d["s"], 0.0, 1.0)
 		# at a player: where they are now
 		var who = d["by"] if d["back"] else d["to"]
 		if (d["seat"] == "" or d["back"]) and is_instance_valid(who) and who.is_inside_tree():
@@ -223,6 +237,8 @@ func tick(now: float) -> void:
 			d["end"] = at if d["back"] or not d["bat"] else at + (d["from"] - at).normalized() * 46.0
 		if d["bat"] and not d["back"]:
 			_guard(d, now, delta)
+		if d["held"]:
+			continue
 		var p: Vector2 = d["from"].lerp(d["end"], k) - Vector2(0, 4.0 * (34.0 if d["back"] else 74.0) * k * (1.0 - k))
 		d["node"].position = p
 		d["node"].rotation = k * (-14.0 if d["back"] else 9.0)
@@ -264,6 +280,8 @@ func _guard(d: Dictionary, now: float, delta: float) -> void:
 		_right = 1.0 if goal > HOLE.x - 35.0 else 0.0
 	else:
 		_hand += (d["end"] - _hand) * (1.0 if left <= delta else delta / left)
+	if left > REACH and _reach <= 0.0:
+		return
 	_reach = clampf(maxf(_reach, 1.0 - left / REACH), 0.0, 1.0)
 	var swat := smoothstep(0.86, 1.0, 1.0 - left / d["s"])
 	_swat = swat if swat > _swat else move_toward(_swat, swat, 6.0 * delta)
@@ -303,7 +321,7 @@ func way() -> PackedVector2Array:
 	var k := 1.0 - pow(1.0 - _reach, 2.2)
 	# to somebody right before the hole it goes in a wide bow over them, else it would be bent like a pin
 	var by := _hand.x - HOLE.x
-	var near := (smoothstep(-260.0, -190.0, by) if _right > 0.0 else smoothstep(-130.0, -50.0, by)) * (1.0 - smoothstep(60.0, 230.0, by)) * smoothstep(480.0, 540.0, _hand.y)
+	var near := (smoothstep(-260.0, -190.0, by) if _right > 0.0 else smoothstep(-130.0, -50.0, by)) * (1.0 - smoothstep(60.0, 230.0, by)) * smoothstep(440.0, 500.0, _hand.y)
 	var a := HOLE + Vector2(-10, -230).lerp(Vector2(lerpf(110.0, -110.0, _right), -270), near)
 	var b := _hand + Vector2(-150, -110).lerp(Vector2(lerpf(-190.0, 210.0, _right), -230), near)
 	# the curve is cut at k

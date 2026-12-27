@@ -23,7 +23,7 @@ func _initialize() -> void:
 			port = int(a.get_slice("=", 1))
 	if OS.get_cmdline_user_args().has("--ice"):
 		room.bats = 1.0 if OS.get_cmdline_user_args().has("--bat") else 0.0
-		dumps = [10.5, 12.5, 15.6, 20.8, 27.0]      # between the ways: nobody can be stopped on a ladder
+		dumps = [10.5, 14.6 if OS.get_cmdline_user_args().has("--bat") else 12.5, 15.6, 20.8, 27.0]      # between the ways: nobody can be stopped on a ladder
 	games = int(OS.get_cmdline_user_args()[0])
 	room.avatar = func(_nick): return ""
 	room.send = func(nick: String, d: Dictionary):
@@ -120,5 +120,5 @@ func _compare(nick: String, d: Dictionary) -> void:
 		var on: Array = d["who"].values().filter(func(b): return b["seat"] != "")
 		_ok(where + ": one of the two got the seat", on.size() == 1)
 	_ok(where, good, str(d["who"]) + ("" if good else "  WANT " + str(want)))
-	if d["n"] == 8.2 and nick != "Вася" and not ["--die", "--ice", "--steps"].any(func(f): return OS.get_cmdline_user_args().has(f)):
+	if d["n"] == 8.2 and nick != "Вася" and not ["--die", "--ice", "--steps", "--hands"].any(func(f): return OS.get_cmdline_user_args().has(f)):
 		_ok(where + ": the phrase", d["who"].has("Вася") and d["who"]["Вася"]["said"] == "Привет, дом!")

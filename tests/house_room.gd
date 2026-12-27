@@ -17,6 +17,8 @@ const SAY := 1000                    # ms between two phrases
 const ENTER := 400                   # ms between two places
 const SAY_MAX := 60
 const ICE := 800                     # ms between two pieces of ice
+const ICE_ALL := 8                   # pieces in the fridge, and so many one may throw in a row
+const ICE_REST := 30000              # ms: the empty box is full again; who has thrown all of theirs waits as long
 var bats := 0.3                    # so many of those at players who do not sit at the table Jake bats back too
 const COLD := "cold"                 # in the fridge: there is room for all
 const LINES := ["jake", "swing"]     # one after another: the server gives the numbers
@@ -33,6 +35,9 @@ var line := 0
 var jake := {"f": 0, "at": 0}        # the last ride: the floor and when
 var neptr := {"n": -1, "p": ["", "", ""], "pie": {}}      # the stay and his places: before, now, next ("": not picked yet)
 var unix := func() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
+var store := {"n": ICE_ALL, "at": -ICE_REST}      # the ice after the last throw, and when that was
+var threw := {}                      # nick -> [pieces in a row, ms of the last one]; it stays when they leave
+var hands := {}                      # who is led by the hand -> who leads them
 var players := {}                    # nick -> {"p": place, "at": the last h_go, "go", "say", "in": ms of the last ones, "wait": h_go that came too early}
 
 
@@ -45,7 +50,7 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 		if players.has(nick) and now - int(players[nick]["in"]) < ENTER:
 			return
 		_out(nick)
-		players[nick] = {"p": place, "at": {}, "go": -GO, "say": -SAY, "in": now, "ice": -ICE, "wait": {}, "f": clampi(int(d["f"]), 0, 4) if d.get("f") is int else 0}
+		players[nick] = {"p": place, "at": {}, "go": -GO, "say": -SAY, "in": now, "ice": -ICE, "wait": {}, "f": clampi(int(d["f"]), 0, 4) if d.get("f") is int else 0, "l": clampi(d["l"], 0, 999) if d.get("l") is int else -1}
 		# a board of the trunk, the first one that is free
 		var seat := ""
 		if d.get("i") is Array:
@@ -61,11 +66,23 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 				row.erase("op")
 				row["nick"] = other
 				row["av"] = avatar.call(other)
+				if players[other]["l"] >= 0:
+					row["l"] = players[other]["l"]
 				if players[other]["at"].is_empty() and players[other]["f"] > 0:
 					row["f"] = players[other]["f"]
 				all.append(row)
 		var room := {"op": "h_room", "p": place, "all": all}
 		var hello := {"op": "h_in", "nick": nick, "av": avatar.call(nick), "p": place, "e": str(d.get("e", "")).left(16), "f": players[nick]["f"]}
+		if players[nick]["l"] >= 0:
+			hello["l"] = players[nick]["l"]
+		if place == "kitchen":
+			room["ice"] = [store["n"], now - int(store["at"])]
+		var pairs := []
+		for led: String in hands:
+			if [led, hands[led]].any(func(o): return players.has(o) and players[o]["p"] == place):
+				pairs.append([hands[led], led])
+		if not pairs.is_empty():
+			room["hands"] = pairs
 		if d.get("i") is Array:
 			room["i"] = seat
 			hello["i"] = seat
@@ -74,6 +91,9 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 		send.call(nick, room)
 		send.call(nick, _neptr())
 		_tell(nick, hello)
+		for pair: Array in pairs:
+			if nick in pair:
+				_tell(nick, {"op": "h_hand", "nick": pair[0], "to": pair[1]})
 		if place == "store":
 			send.call(nick, {"op": "h_tv", "all": matches})
 		return
@@ -85,6 +105,8 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			leave(nick)
 		"h_go":
 			var go := _clean(d)
+			if not go.is_empty() and hands.has(nick) and d.get("w") != true:
+				_part(nick)              # their own click: they have pulled the hand away
 			if go.get("k", "") == "exit" and go["i"] == "jake" and _jake_taken(nick, now):
 				send.call(nick, {"op": "h_go", "r": "busy", "i": "jake"})
 			elif not go.is_empty():
@@ -92,6 +114,14 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 				_go(nick, now)
 		"h_ice":
 			_ice(nick, d, now)
+		"h_hand":
+			var to := str(d.get("to", ""))
+			_part(nick)
+			if to != nick and players.has(to) and players[to]["p"] == p["p"]:
+				_part(to)
+				hands[to] = nick
+				send.call(nick, {"op": "h_hand", "nick": nick, "to": to})
+				_tell(nick, {"op": "h_hand", "nick": nick, "to": to})
 		"h_pie":
 			if now - int(neptr["pie"].get(p["p"], -PIE)) >= PIE:
 				neptr["pie"][p["p"]] = now
@@ -102,6 +132,18 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			if text != "" and now - int(p["say"]) >= SAY:
 				p["say"] = now
 				_tell(nick, {"op": "h_say", "nick": nick, "text": text})
+
+
+## This one holds nobody's hand any more; those in the places of both hear it.
+func _part(nick: String) -> void:
+	for led: String in hands.keys():
+		if led == nick or hands[led] == nick:
+			var both := [led, hands[led]]
+			hands.erase(led)
+			var places := both.filter(func(o): return players.has(o)).map(func(o): return players[o]["p"])
+			for other: String in players:
+				if players[other]["p"] in places:
+					send.call(other, {"op": "h_hand", "nick": nick})
 
 
 ## The matches of two people that anybody may watch have changed (the relay knows its rooms and their watch codes).
@@ -160,6 +202,7 @@ func _away(now: int) -> bool:
 
 
 func leave(nick: String) -> void:
+	_part(nick)
 	_out(nick)
 	players.erase(nick)
 
@@ -224,8 +267,22 @@ func _ice(nick: String, d: Dictionary, now: int) -> void:
 		return
 	if seat != "" and not seat.begins_with("sofa"):
 		return
+	for who: String in threw.keys():
+		if now - int(threw[who][1]) >= ICE_REST:
+			threw.erase(who)
+	var mine: Array = threw.get(nick, [0, now])
+	var each := ICE_REST / ICE_ALL
+	var left := mini(ICE_ALL, int(store["n"]) + (now - int(store["at"])) / each)
+	if mine[0] >= ICE_ALL:
+		send.call(nick, {"op": "h_ice", "r": "rest", "n": left, "ms": ICE_REST - now + int(mine[1])})
+		return
+	if left <= 0:
+		send.call(nick, {"op": "h_ice", "r": "empty", "n": 0, "ms": each - now + int(store["at"])})
+		return
+	threw[nick] = [mine[0] + 1, now]
+	store = {"n": left - 1, "at": now}
 	p["ice"] = now
-	var say := {"op": "h_ice", "nick": nick}
+	var say := {"op": "h_ice", "nick": nick, "n": left - 1}
 	if seat == "" and randf() < bats:
 		say["bat"] = true
 		say["to"] = to

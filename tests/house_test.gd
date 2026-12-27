@@ -984,8 +984,16 @@ func _neptr() -> void:
 		var at_him: Vector2 = ne.position + Vector2(0, -300.0 * ne.k)
 		h.cam_hold = false
 		await _see(at_him)
+		var near: bool = h.me.position.distance_to(ne.position) < h.me.d * 2.5      # nothing to roll then
 		await _tap(at_him)
-		_ok(place + ": a click on him: he bakes for us", ne._who == h.me and ne._bake >= 0.0 and not ne.can(), str(ne._who))
+		_ok(place + ": a click from afar: nothing yet, we roll to him", near or ne._order.is_empty() and h.me.moving(h.clock), str(ne._order))
+		await _until(func(): return not ne._order.is_empty())
+		_ok(place + ": we are at him", absf(h.me.position.x - ne.position.x) < h.me.d * 2.2 and absf(h.me.position.y - ne.position.y) < h.me.d, str(h.me.position, ne.position))
+		await _wait(0.2)
+		_ok(place + ": he hops", ne._pic.position.y < -10.0, str(ne._pic.position))
+		await _shot("neptr_%s_push" % place)
+		await _until(func(): return ne._bake >= 0.0, 2.0)
+		_ok(place + ": he bakes for us", ne._who == h.me and ne._bake >= 0.0 and not ne.can(), str(ne._who))
 		h.me._pied_at = -99.0
 		_ok(place + ": we are quick", h.me.pace() == 1.0)
 		await _until(func(): return ne._bake >= ne.THROW - 0.5)

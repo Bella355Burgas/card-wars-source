@@ -5,7 +5,8 @@ extends Node2D
 ## floor where somebody is ("route"); to the yard and back he goes through the door by himself. He and his pie are out
 ## of his own cards (tests/house_neptr_cut.gd).
 ## Where he is at any moment is worked out from the clock of the world, so all games show the same without a message.
-## Who clicks on him gets a pie at once (order): it finds them wherever they roll, but for another floor.
+## Who clicks on him rolls to him and gives him a push (house.gd _to_neptr): he hops and bakes a pie for them (order);
+## it finds them wherever they roll, but for another floor.
 ## Whom he hits is a picture only: nobody is moved by it; they roll slowly till it has slid off.
 
 const Arm = preload("res://scripts/ui/house/house_arm.gd")
@@ -31,6 +32,7 @@ const THROW := 2.6
 const FLIES := 0.6
 const LAUGHS := 3.25
 const FLEES := 4.4
+const HOP := 0.45                    # seconds of his hop when somebody has pushed him, then he bakes
 
 ## "spots": where he drives, only over the bare floor, his tracks do not climb on anything; "gate", "hide": the way out of
 ## sight (with "door": out at the door); "skin": left of this x a skin lies on the floor down to this y; "land": where the leg puts him down and takes
@@ -442,17 +444,22 @@ func can() -> bool:
 	return visible and _bake < 0.0 and _order.is_empty() and _z == "" and _t > 4.7 and _t < slot - 22.0
 
 
-## Somebody has clicked on him: he stops where he is and bakes a pie for them, then he runs away as always.
+## Where one stands who gives him a push: at his side, the one that is nearer to `p`.
+func beside(p: Vector2, d: float) -> Vector2:
+	return position + Vector2((d + WIDE * k) * 0.5 * (1.0 if p.x >= position.x else -1.0), 4.0)
+
+
+## Somebody has pushed him: he stops where he is, hops and bakes a pie for them, then he runs away as always.
 func order(who) -> void:
 	if can():
 		orders += 1
-		_order = {"at": _t, "p": _at, "who": who, "n": -orders, "slot": number(clock_())}
+		_order = {"at": _t + HOP, "p": _at, "who": who, "n": -orders, "slot": number(clock_())}
 
 
 ## Where he is on his way out of sight after such a pie: [the place, does he drive]; he stays there till his next round.
 func _ordered(p: Dictionary) -> Array:
 	var q: float = _t - _order["at"] - FLEES
-	if q < 0.0:
+	if q < 0.0:                          # (the hop, too)
 		return [_order["p"], false]
 	var w: Dictionary = WAYS[place]
 	var a: Vector2 = _order["p"]
@@ -496,6 +503,7 @@ func tick(now: float) -> void:
 	var delta := clampf(now - _last, 0.0, 0.1) if _last >= 0.0 else 0.0
 	_last = now
 	var hides := false
+	var hop := 0.0
 	_bake = -1.0
 	modulate.a = 1.0
 	if visible:
@@ -523,7 +531,9 @@ func tick(now: float) -> void:
 			pos = o[0]
 			moving = 1.0 if o[1] else 0.0
 			var q: float = _t - _order["at"]
-			if q < FLEES:
+			if q < 0.0:
+				hop = 1.0 + q / HOP
+			elif q < FLEES:
 				_bakes(q, _order["n"], _order["who"])
 		_at = pos
 		d = Places.diameter(place, pos.y)
@@ -578,7 +588,8 @@ func tick(now: float) -> void:
 	_oven.visible = _turn <= 0.0 or _bake >= BAKED and side == 0
 	_fork.position = (PIVOT.lerp(FRONT, frontal) if side == 0 else BACK.lerp(FRONT, frontal)) - FOOT
 	_fork.scale = Vector2(cos(eased * PI) if absf(eased - 0.5) > 0.03 else 0.1, 1.0)
-	_pic.rotation = sin(now * 3.0 + 0.7) * 0.1 * up
+	_pic.rotation = sin(now * 3.0 + 0.7) * 0.1 * up + sin(hop * TAU) * 0.07
+	_pic.position.y = -4.0 * hop * (1.0 - hop) * 190.0
 	_shade.visible = up <= 0.0
 	_mat.set_shader_parameter("drive", moving)
 	_mat.set_shader_parameter("cook", 1.0 if _bake >= 0.0 and _bake < BAKED else 0.0)

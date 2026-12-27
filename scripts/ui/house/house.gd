@@ -31,6 +31,7 @@ const SAY_MAX := 60                  # characters of a phrase
 const SAY_EVERY := 1.5               # seconds between two phrases of ours
 const ICE_EVERY := 0.9                # seconds between two pieces of ice of ours
 var bats := 0.3                     # at the table Jake bats every piece of ice back, elsewhere so many of them
+const CALLS := 9.0                   # so long we roll after НЕПТР
 const KNOCKS := 3                    # so often one knocks at the lid of the fridge from inside before it opens
 const ASKS := 12.0                   # so long Jake waits for the answer, then it is the second floor
 const STEPS := ["step1", "step2", "step0", "step3"]      # the boards of the trunk one stops on, the best first
@@ -77,6 +78,7 @@ var _shake := 0.0
 var _ice_at := -9.0
 var _held := 0.0                     # till then we stay on the fridge: our ice is on its way
 var _knocks := 0
+var _calls := -1.0                   # since then we are on our way to push НЕПТР
 var _trip := {"at": -99.0, "f": 0}   # the last ride on Jake's head: he is in the rooms above by it (house_lift.gd)
 var _tv_tag: Label = null
 var _turns := 0
@@ -244,6 +246,7 @@ func _show(p: String) -> void:
 	if scene != null:
 		scene.queue_free()
 	place = p
+	_calls = -1.0
 	scene = Scene.new()
 	scene.setup(p, _texture(p), menu_shot)
 	world.add_child(scene)
@@ -626,19 +629,44 @@ func _input(e: InputEvent) -> void:
 	if scene.tv != null and scene.tv.hit(at, 3.0 + (8.0 * _unit() if TouchInput.finger else 0.0)) and me.walk.exit == "" and not me.sits:
 		_into_tv()
 		return
+	_calls = -1.0
 	if scene.neptr.hit(at, 14.0 * _unit()):
-		# he bakes one for who has clicked on him
+		# we roll to him and give him a push, then he bakes one for us
 		if scene.neptr.can():
-			if _joined:
-				_send({"op": "h_pie"})
-			else:
-				scene.neptr.order(me)
+			_calls = clock
+			_to_neptr()
 		return
 	if scene.snail != null and scene.snail.hit(at):
 		scene.snail.poke(clock)
 		UI.sfx("floop", 0.05, -6.0)
 		return
 	go(goal_at(at))
+
+
+## On our way to НЕПТР, who drives on meanwhile: after him, a push when we are there. Any other click ends it.
+func _to_neptr() -> void:
+	if _calls < 0.0:
+		return
+	var ne = scene.neptr
+	if not ne.can() or busy or me.walk == null or me.walk.exit != "" or clock - _calls > CALLS:
+		_calls = -1.0
+		return
+	if _watching() or not _next.is_empty():
+		return
+	var side: Vector2 = ne.beside(me.position, me.d)
+	var by: Vector2 = Walk.nearest(place, "floor", side)
+	var gap := Vector2(me.position.x - ne.position.x, (me.position.y - ne.position.y) * 1.6).length()
+	if me.walk.end["seat"] == "" and gap < (me.d + ne.WIDE * ne.k) * 0.5 + me.d * 0.3 or not me.moving(clock) and me.position.distance_to(by) < 6.0 and me.walk.end["seat"] == "":
+		_calls = -1.0
+		if me.moving(clock):
+			go({"k": "go", "zone": "floor", "p": Walk.nearest(place, "floor", me.position).round()})
+		if _joined:
+			_send({"op": "h_pie"})
+		else:
+			ne.order(me)
+		return
+	if not me.moving(clock) or (me.walk.end["p"] as Vector2).distance_to(by) > me.d * 0.35 and clock - me.walk_at > 0.3:
+		go({"k": "go", "zone": "floor", "p": by.round()})
 
 
 ## We are on a ladder, or Jake or the swing carry us: nothing can be picked till it is over. On Jake's head, before he
@@ -1391,7 +1419,7 @@ func _gone(a: HouseAvatar) -> void:
 ##   280 of them the server picks the next place, one where there are players (another one than now, if it can):
 ##        <- to all in the house then, and to each one after their h_room: {"op": "h_neptr", "n", "ms": into this n,
 ##           "p": [the place at n - 1, at n, at n + 1 or ""]}. All that he does there each game works out from n.
-##   -> {"op": "h_pie"}   we have clicked on him   <- to all there, us too: {"op": "h_pie", "nick"}: he bakes one for us,
+##   -> {"op": "h_pie"}   we have pushed him   <- to all there, us too: {"op": "h_pie", "nick"}: he bakes one for us,
 ##        not more often than once in PIE there.
 ##   The die ("i": "die") is thrown by the server at every h_go to it: the others get "n" (1..100) in that h_go, we get
 ##        <- {"op": "h_go", "r": "roll", "i": "die", "n"}. It is never "taken" for the one who comes: the one who sits
@@ -1761,6 +1789,7 @@ class Ticker extends Node:
 		h._flush()
 		h._line(delta)
 		h._over_all(delta)
+		h._to_neptr()
 		for a in h.others.values():
 			if a.has_meta("next") and h.clock >= a.get_meta("next")["at"]:
 				var n: Dictionary = a.get_meta("next")

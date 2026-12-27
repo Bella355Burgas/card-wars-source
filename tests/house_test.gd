@@ -1,0 +1,222 @@
+extends "res://tests/zoom_test.gd"
+## The whole walk by real clicks (and by touches with "phone"): the street → the store → the kitchen → the living room
+## → the bedroom → BMO → the main menu → the arrow back, then all the way down to the street. It checks the places,
+## every thing to sit on, a click off the floor, that no avatar stands where it cannot, the phrase, and the frames.
+##   godot --path . --resolution 1600x900 -s res://tests/house_test.gd -- <output_dir> 1 1 [phone] [--part=up|seats|down] --relay ws://127.0.0.1:9
+
+const Places = preload("res://scripts/ui/house/house_places.gd")
+const Walk = preload("res://scripts/ui/house/house_walk.gd")
+var h
+var part := "up"
+var frames := []                     # [ms, what is on]
+var what := ""
+var _t0 := 0
+
+
+func _ok(name: String, good: bool, more := "") -> void:
+	if not good:
+		fails += 1
+	print("OK   " if good else "FAIL ", name, "" if good else "  " + more)
+
+
+func _on_frame() -> void:
+	var t := Time.get_ticks_usec()
+	if _t0 > 0:
+		frames.append([(t - _t0) / 1000.0, what])
+	_t0 = t
+
+
+## A click on a point of the picture, through the window.
+func _tap(p: Vector2, button := MOUSE_BUTTON_LEFT) -> void:
+	var at: Vector2 = h.world.transform * p
+	_ok_on_screen(p, at)
+	if main.phone_layout and button == MOUSE_BUTTON_LEFT:
+		for down in [true, false]:
+			var e := InputEventScreenTouch.new()
+			e.pressed = down
+			e.position = root.get_final_transform() * at
+			Input.parse_input_event(e)
+			await process_frame
+		return
+	for down in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = button
+		e.pressed = down
+		e.position = at
+		e.global_position = at
+		root.push_input(e, true)
+		await process_frame
+
+
+func _ok_on_screen(p: Vector2, at: Vector2) -> void:
+	if not Rect2(Vector2.ZERO, h.root.size).has_point(at):
+		_ok("%s: the point %s is on the screen" % [h.place, p], false, str(at))
+
+
+func _until(cond: Callable, most := 9.0) -> bool:
+	var t := 0.0
+	while not cond.call() and t < most:
+		await process_frame
+		t += root.get_process_delta_time()
+	return cond.call()
+
+
+func _rest() -> void:
+	await _until(func(): return h.me == null or h.me.walk != null and not h.me.moving(h.clock) and h._next.is_empty())
+
+
+func _shot(name: String) -> void:
+	await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_png("%s/%s.png" % [out_dir, name])
+	_t0 = 0
+
+
+## Rolls the camera to the thing if a narrow window does not show it: a click nearer to it first.
+func _see(p: Vector2) -> void:
+	for i in 3:
+		var at: Vector2 = h.world.transform * p
+		if Rect2(Vector2.ZERO, h.root.size).grow(-4).has_point(at):
+			return
+		await _tap(h._to_picture(at.clamp(Vector2(12, 12), h.root.size - Vector2(12, 12))))
+		await _rest()
+		await _wait(0.9)
+
+
+## Clicks an exit and waits for the place behind it.
+func _through(id: String, at: Vector2, to: String) -> void:
+	await _see(at)
+	var from: String = h.place
+	what = "%s > %s" % [from, to]
+	await _tap(at)
+	_ok("%s: a click on %s goes out" % [from, id], h.me.walk.exit == id, h.me.walk.exit)
+	await _until(func(): return h.place == to and not h.busy)
+	_ok("%s > %s" % [from, to], h.place == to, h.place)
+	await _wait(0.1)
+	await _rest()
+	what = to
+	var s: Dictionary = h.me.walk.end
+	_ok("%s: stands on the floor" % to, Walk.is_free(to, s["zone"], s["p"]) or h.me.walk.end["p"].distance_to(Walk.nearest(to, s["zone"], s["p"])) < 14.0, str(s))
+
+
+func _run() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--part="):
+			part = a.get_slice("=", 1)
+	await _wait(0.6)
+	main.social.set_process(false)
+	h = main.house
+	process_frame.connect(_on_frame)
+	what = "start"
+	h.open()
+	_ok("the menu is not drawn under the house", not main.menu_layer.visible)
+	await h.entered
+	_ok("a guest is a question mark without a nick", h.me.nick == "" and h.others.is_empty())
+	match part:
+		"up": await _up()
+		"seats": await _seats()
+		"down": await _down()
+	_frames()
+	print("HOUSE %s %s fails=%d" % [part, root.size, fails])
+	quit(1 if fails > 0 else 0)
+
+
+func _up() -> void:
+	what = "street"
+	await _tap(Vector2(1240, 1000))
+	await _wait(0.25)
+	await _tap(Vector2(880, 960))                 # another click on the way
+	await _rest()
+	_ok("the last click wins", h.me.position.distance_to(Vector2(880, 960)) < 3.0, str(h.me.position))
+	await _tap(Vector2(1000, 900))                # the pond
+	await _rest()
+	_ok("not into the pond", Walk.is_free("street", "floor", h.me.position), str(h.me.position))
+	await _through("door", Vector2(848, 836), "store")
+	await _through("ladder", Vector2(1450, 560), "kitchen")
+	await _through("trunk", Vector2(560, 412), "living")
+	await _through("up", Vector2(1249, 400), "bedroom")
+	what = "bedroom > menu"
+	await _see(Vector2(1885, 795))
+	await _tap(Vector2(1885, 795))
+	_ok("a click on BMO", h.me.walk.exit == "bmo")
+	await _until(func(): return not h.is_open())
+	_ok("the house is gone, the menu is on the screen", not h.is_open() and main.menu_layer.visible and main.title_root.is_visible_in_tree())
+	await _wait(0.6)
+	what = "menu"
+	var arrow: Button = main.title_root.find_child("HouseArrow", true, false)
+	_ok("the arrow is in the menu", arrow != null and Rect2(Vector2.ZERO, root.get_visible_rect().size).encloses(_screen_rect(arrow)))
+	await _shot("menu")
+	what = "menu > bedroom"
+	arrow.pressed.emit()
+	await h.entered
+	await _rest()
+	_ok("back in the bedroom", h.place == "bedroom" and h.me.visible and h.me.walk.end["zone"] == "floor")
+	what = "bedroom"
+	await _shot("back")
+	# straight into the menu when a friend calls
+	main.social.invited.emit({"nick": "Марси", "av": "", "code": "ABCD"})
+	await process_frame
+	_ok("a call into a game closes the house", not h.is_open() and main.menu_layer.visible)
+
+
+## Every place is opened by itself; each thing is clicked, then a floor far away.
+func _seats() -> void:
+	for place: String in Places.ORDER:
+		h._change(place, Places.ALL[place]["exits"][0]["id"])
+		what = place
+		await _wait(0.4)
+		await _rest()
+		for s: Dictionary in Places.ALL[place]["seats"]:
+			var at: Vector2 = s["at"] - Vector2(0, float(s.get("round", 8.0)) * 0.5)
+			await _see(at)
+			if h.me.hit(at):
+				await _tap(Places.ALL[place]["start"])
+				await _rest()
+			await _tap(at)
+			await _wait(0.1)
+			await _rest()
+			_ok("%s: sits on %s" % [place, s["id"]], h.me.walk.end["seat"] == s["id"] and h.me.position.distance_to(s["at"]) < 1.0, str(h.me.walk.end))
+		for zone: String in Places.ALL[place]["zones"]:
+			if zone == "floor":
+				continue
+			var to: Vector2 = {"table": Vector2(800, 360), "loft": Vector2(262, 268), "root": Vector2(1660, 800), "bed": Vector2(1000, 690)}[zone]
+			await _see(to)
+			await _tap(to)
+			await _wait(0.1)
+			await _rest()
+			_ok("%s: up to %s" % [place, zone], h.me.walk.end["zone"] == zone, str(h.me.walk.end))
+			await _wait(0.9)
+			await _see(Places.ALL[place]["start"])
+			if h.me.walk.end["zone"] == zone:
+				await _tap(Places.ALL[place]["start"])
+			await _wait(0.1)
+			await _rest()
+			_ok("%s: down from %s" % [place, zone], h.me.walk.end["zone"] == "floor", str(h.me.walk.end))
+		await _tap(h.me.middle(), MOUSE_BUTTON_RIGHT)
+		_ok("%s: a right click on ourselves: the phrase" % place, h._say != null)
+		h._say.text_submitted.emit("Привет, %s" % place)
+		await process_frame
+		_ok("%s: the bubble" % place, h._say == null and h.me._said != "")
+		await _shot("say_" + place)
+		await _wait(1.3)
+
+
+func _down() -> void:
+	h._change("bedroom", "boards")
+	await _wait(0.5)
+	await _rest()
+	await _through("boards", Vector2(1360, 1130), "living")
+	await _through("boards", Vector2(1172, 738), "kitchen")
+	await _through("hole", Vector2(385, 440), "store")
+	await _through("door", Vector2(130, 520), "street")
+
+
+func _frames() -> void:
+	var by := {}
+	for f: Array in frames:
+		if not by.has(f[1]):
+			by[f[1]] = []
+		by[f[1]].append(f[0])
+	for k: String in by:
+		var l: Array = by[k]
+		l.sort()
+		print("FRAMES %-22s %4d  middle %.1f  99%% %.1f  worst %.1f ms" % [k, l.size(), l[l.size() / 2], l[int(l.size() * 0.99)], l[-1]])

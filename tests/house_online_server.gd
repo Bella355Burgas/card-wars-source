@@ -1,0 +1,118 @@
+extends SceneTree
+## A small local relay for the test of the house between several games (tests/house_online_test.gd): logs everyone in,
+## keeps the house (house_room.gd), each link with its own delay, asks all the games what they see and compares it.
+##   godot --headless --path . -s res://tests/house_online_server.gd -- <games at the start>
+
+const Room := preload("res://tests/house_room.gd")
+const PORT := 18978
+var tcp := TCPServer.new()
+var links: Array = []                # {"ws", "nick", "lag", "out": [[at, bytes]]}
+var room := Room.new()
+var games := 3
+var began := -1
+var dumps := [6.0, 8.2, 14.0, 24.0, 27.0]
+var sent := 0
+var bytes := 0
+var fails := 0
+var seen := 0
+
+
+func _initialize() -> void:
+	games = int(OS.get_cmdline_user_args()[0])
+	room.avatar = func(_nick): return ""
+	room.send = func(nick: String, d: Dictionary):
+		for l in links:
+			if l["nick"] == nick:
+				var b := var_to_bytes(d)
+				bytes += b.size()
+				sent += 1
+				l["out"].append([Time.get_ticks_msec() + l["lag"], b])
+	print("SERVER ", tcp.listen(PORT, "127.0.0.1"))
+
+
+func _process(_delta: float) -> bool:
+	var now := Time.get_ticks_msec()
+	OS.delay_msec(4)
+	while tcp.is_connection_available():
+		var ws := WebSocketPeer.new()
+		ws.accept_stream(tcp.take_connection())
+		links.append({"ws": ws, "nick": "", "lag": 0, "out": []})
+	for l in links.duplicate():
+		var ws: WebSocketPeer = l["ws"]
+		ws.poll()
+		if ws.get_ready_state() == WebSocketPeer.STATE_CLOSED:
+			links.erase(l)
+			room.leave(l["nick"])
+			continue
+		while ws.get_ready_state() == WebSocketPeer.STATE_OPEN and ws.get_available_packet_count() > 0:
+			var d = bytes_to_var(ws.get_packet())
+			if not d is Dictionary:
+				continue
+			match str(d.get("op", "")):
+				"s_hello":
+					l["nick"] = str(d["token"])
+					l["lag"] = [15, 70, 130, 40][links.size() % 4]
+					l["out"].append([now, var_to_bytes({"op": "s_ok", "n": 3, "house": true})])
+				"ping":
+					l["out"].append([now, var_to_bytes({"op": "pong", "n": 3})])
+				"h_test_seen":
+					_compare(l["nick"], d)
+				_:
+					if str(d.get("op", "")).begins_with("h_"):
+						room.handle(l["nick"], d, now)
+		while not l["out"].is_empty() and l["out"][0][0] <= now and ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+			ws.put_packet(l["out"].pop_front()[1])
+	room.tick(now)
+	if began < 0 and room.players.size() >= games:
+		began = now
+		_to_all({"op": "h_test_go"})
+	if began >= 0 and not dumps.is_empty() and now - began >= dumps[0] * 1000.0:
+		_to_all({"op": "h_test_dump", "n": dumps.pop_front()})
+	if began >= 0 and now - began > 28500 or now > 75000:
+		_ok("the games answered", seen >= 15, str(seen))
+		print("SERVER sent %d messages, %.1f KB for all" % [sent, bytes / 1024.0])
+		print("HOUSE ONLINE fails=%d" % fails)
+		quit(1 if fails > 0 else 0)
+		return true
+	return false
+
+
+func _to_all(d: Dictionary) -> void:
+	for l in links:
+		l["ws"].put_packet(var_to_bytes(d))
+
+
+func _ok(name: String, good: bool, more := "") -> void:
+	if not good:
+		fails += 1
+	print("OK   " if good else "FAIL ", name, "  ", more)
+
+
+## A game must show all of its place, and only them, where the server knows them to be.
+func _compare(nick: String, d: Dictionary) -> void:
+	seen += 1
+	var where := "%.1f s, %s in %s" % [d["n"], nick, d["place"]]
+	if not room.players.has(nick):
+		_ok(where + ": out of the house, sees nobody", d["who"].is_empty())
+		return
+	var place: String = room.players[nick]["p"]
+	var want := {}
+	for p: String in room.players:
+		if room.players[p]["p"] == place:
+			want[p] = room.players[p]["at"]
+	var good: bool = d["place"] == place and d["who"].size() == want.size()
+	for p: String in want:
+		var a: Dictionary = want[p]
+		var b = d["who"].get(p)
+		if b == null:
+			good = false
+		elif a.get("k", "") == "seat":
+			good = good and b["seat"] == a["i"]
+		elif a.get("k", "") == "go":
+			good = good and b["seat"] == "" and Vector2(b["x"], b["y"]).distance_to(Vector2(a["x"], a["y"])) < 4.0
+	if d["n"] == 6.0 and nick != "Гоша":
+		var on: Array = d["who"].values().filter(func(b): return b["seat"] != "")
+		_ok(where + ": one of the two got the seat", on.size() == 1)
+	_ok(where, good, str(d["who"]) + ("" if good else "  WANT " + str(want)))
+	if d["n"] == 8.2 and nick != "Вася":
+		_ok(where + ": the phrase", d["who"].has("Вася") and d["who"]["Вася"]["said"] == "Привет, дом!")

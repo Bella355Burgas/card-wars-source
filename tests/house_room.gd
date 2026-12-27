@@ -1,0 +1,113 @@
+extends RefCounted
+## «Дом Финна и Джейка» on the server: the whole of its side of the ops h_* (scripts/ui/house/house.gd, the comment
+## over _send). Written to be put into the relay as it is:
+##   var house := HouseRoom.new()
+##   house.send = func(nick: String, d: Dictionary): ...      # to the link of this account (as s_msg goes)
+##   house.avatar = func(nick: String) -> String: ...         # the mark of its avatar, "" = none
+##   in the answer s_ok:  "house": true                       # without it the games do not send h_*
+##   an op that begins with "h_" from a logged in link:       house.handle(nick, d, Time.get_ticks_msec())
+##   the link is lost or closed:                              house.leave(nick)
+##   10 times a second:                                       house.tick(Time.get_ticks_msec())
+## It knows nothing of the floors: only the names of the places. What a player sends is checked for its type and size
+## and told to those in the same place; a game drops what does not fit its own map.
+
+const PLACES := ["street", "store", "kitchen", "living", "bedroom"]
+const GO := 250                      # ms between two ways of a player that are sent on; the last one waits, it is not lost
+const SAY := 1000                    # ms between two phrases
+const ENTER := 400                   # ms between two places
+const SAY_MAX := 60
+
+var send := Callable()
+var avatar := Callable()
+var players := {}                    # nick -> {"p": place, "at": the last h_go, "go", "say", "in": ms of the last ones, "wait": h_go that came too early}
+
+
+func handle(nick: String, d: Dictionary, now: int) -> void:
+	var op := str(d.get("op", ""))
+	if op == "h_in":
+		var place := str(d.get("p", ""))
+		if not PLACES.has(place):
+			return
+		if players.has(nick) and now - int(players[nick]["in"]) < ENTER:
+			return
+		_out(nick)
+		players[nick] = {"p": place, "at": {}, "go": -GO, "say": -SAY, "in": now, "wait": {}}
+		var all := []
+		for other: String in players:
+			if other != nick and players[other]["p"] == place:
+				var row: Dictionary = players[other]["at"].duplicate()
+				row.erase("op")
+				row["nick"] = other
+				row["av"] = avatar.call(other)
+				all.append(row)
+		send.call(nick, {"op": "h_room", "p": place, "all": all})
+		_tell(nick, {"op": "h_in", "nick": nick, "av": avatar.call(nick), "p": place, "e": str(d.get("e", "")).left(16)})
+		return
+	if not players.has(nick):
+		return
+	var p: Dictionary = players[nick]
+	match op:
+		"h_leave":
+			leave(nick)
+		"h_go":
+			var go := _clean(d)
+			if not go.is_empty():
+				p["wait"] = go
+				_go(nick, now)
+		"h_say":
+			var text := str(d.get("text", "")).strip_edges().left(SAY_MAX)
+			if text != "" and now - int(p["say"]) >= SAY:
+				p["say"] = now
+				_tell(nick, {"op": "h_say", "nick": nick, "text": text})
+
+
+func leave(nick: String) -> void:
+	_out(nick)
+	players.erase(nick)
+
+
+func tick(now: int) -> void:
+	for nick: String in players:
+		if not players[nick]["wait"].is_empty():
+			_go(nick, now)
+
+
+func _go(nick: String, now: int) -> void:
+	var p: Dictionary = players[nick]
+	if now - int(p["go"]) < GO:
+		return
+	var go: Dictionary = p["wait"]
+	p["wait"] = {}
+	p["go"] = now
+	if go["k"] == "seat":
+		for other: String in players:
+			var o: Dictionary = players[other]
+			if other != nick and o["p"] == p["p"] and o["at"].get("k", "") == "seat" and o["at"]["i"] == go["i"]:
+				send.call(nick, {"op": "h_go", "r": "taken", "i": go["i"]})
+				return
+	p["at"] = go
+	var d := go.duplicate()
+	d["nick"] = nick
+	_tell(nick, d)
+
+
+func _clean(d: Dictionary) -> Dictionary:
+	match str(d.get("k", "")):
+		"go":
+			if d.get("x") is int and d.get("y") is int:
+				return {"op": "h_go", "k": "go", "z": str(d.get("z", "")).left(16), "x": clampi(d["x"], 0, 4000), "y": clampi(d["y"], 0, 4000)}
+		"seat", "exit":
+			return {"op": "h_go", "k": str(d["k"]), "i": str(d.get("i", "")).left(16)}
+	return {}
+
+
+func _out(nick: String) -> void:
+	if players.has(nick):
+		_tell(nick, {"op": "h_out", "nick": nick})
+
+
+## To the others in the place of this player.
+func _tell(nick: String, d: Dictionary) -> void:
+	for other: String in players:
+		if other != nick and players[other]["p"] == players[nick]["p"]:
+			send.call(other, d)

@@ -12,6 +12,9 @@ const Jake = preload("res://scripts/ui/house/house_jake.gd")
 const Snail = preload("res://scripts/ui/house/house_snail.gd")
 const Swing = preload("res://scripts/ui/house/house_swing.gd")
 const Fridge = preload("res://scripts/ui/house/house_fridge.gd")
+const Lift = preload("res://scripts/ui/house/house_lift.gd")
+const Tv = preload("res://scripts/ui/house/house_tv.gd")
+const Choice = preload("res://scripts/ui/house/house_choice.gd")
 const MASKS := "res://assets/house/masks/%s.png"
 const S_SCREEN := preload("res://shaders/house_screen.gdshader")
 const BMO := "res://assets/tutorial/characters/bmo_default.png"      # the picture of the game's own art pack
@@ -36,6 +39,9 @@ var jake: Jake = null
 var snail: Snail = null
 var swing: Swing = null
 var fridge: Fridge = null
+var lift: Lift = null                # Jake in the rooms over the first floor
+var tv: Tv = null                    # the old computer of the store shows a match
+var choice: Choice = null            # his question to us, while we sit on his head
 var _swing_glow: Node2D = null
 var _drop: Texture2D = null
 var arrows := {}                     # "up", "boards" -> the arrow in the corner while we are on the trunk
@@ -118,6 +124,16 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 		swing.setup(tex, data["size"])
 		swing.z_index = TOP - 20
 		add_child(swing)
+	if place == "store":
+		tv = Tv.new()
+		tv.z_index = 1
+		add_child(tv)
+	if Lift.ROOMS.has(place):
+		lift = Lift.new()
+		lift.setup(place)
+		# out of the hole of the kitchen he comes behind the edge of its floor; in the others the ladder is before all
+		lift.z_index = 3 if place == "kitchen" else TOP - 50
+		add_child(lift)
 	players = Node2D.new()
 	add_child(players)
 
@@ -288,6 +304,28 @@ func hover(exit_id: String) -> void:
 	for id: String in _glows:
 		for m: ShaderMaterial in _glows[id]:
 			m.set_shader_parameter("hover", 1.0 if id == exit_id else 0.0)
+
+
+## Jake's question over his head; `unit`: a unit of the screen, `top`: the upper edge of what is seen. On a low screen
+## the bubble stands beside the one who sits there.
+func ask_floor(unit: float, top: float, delta: float) -> void:
+	if choice == null:
+		choice = Choice.new()
+		choice.z_index = TOP + 50
+		choice.position = Vector2(1150, maxf(292.0, top + 124.0 * unit))
+		var tip := Vector2(1222, 520)
+		if choice.position.y + 110.0 * unit > 432.0:
+			choice.position.x = 1112.0 - 252.0 * unit
+			tip = Vector2(1122, 600)
+		choice.tip = (tip - choice.position) / unit
+		add_child(choice)
+	choice.grow(unit, delta)
+
+
+func no_choice() -> void:
+	if choice != null:
+		choice.queue_free()
+		choice = null
 
 
 # ---------------------------------------------------------------- the water
@@ -474,7 +512,9 @@ func tick(now: float, delta := 0.0) -> void:
 	if jake != null:
 		jake.tick(now)
 		# on the way he is over all of the room, but under the edge of the hatch
-		jake.z_index = _z_of("hatch") - BAND + 1 if Jake.stretch(now - jake.at) > 0.04 or now - jake.arm_at < Jake.ARM else _z_of("jake")
+		jake.z_index = _z_of("hatch") - BAND + 1 if Jake.stretch(now - jake.at, jake.f) > 0.04 or now - jake.arm_at < Jake.ARM else _z_of("jake")
+	if lift != null:
+		lift.tick(now)
 	if swing != null:
 		swing.tick(now)
 		_swing_glow.visible = not swing.visible

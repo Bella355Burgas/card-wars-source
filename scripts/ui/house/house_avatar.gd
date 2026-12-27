@@ -24,6 +24,10 @@ var walk: Walk = null
 var rides: Walk = null               # the way on which Jake has taken it
 var waits: Walk = null               # the way on which it waits for Jake, since then
 var waits_at := 0.0
+var turn := 0                        # its number in the line to Jake or to the swing; 0: the server has not said it yet
+var sits := false                    # on Jake's head, he waits for the floor
+var sits_at := 0.0
+var floor_no := 0                    # the floor they want to (house_lift.gd "f"), 0: not said yet
 var foot := Vector2.ZERO             # where it jumps on him from
 var walk_at := 0.0                   # clock of the house when it started
 var scene = null                     # house_scene.gd it is in: tells what covers it
@@ -34,6 +38,11 @@ var _tag: Node2D = null
 var _ice: Node2D = null              # the ice on it when it comes out of the fridge
 var _rings: Node2D = null            # on the water round it
 var _hidden := false                 # in the well, in the fridge
+var peeks := false:                  # in the fridge while another one holds its lid open: it is seen in there
+	set(v):
+		if v != peeks:
+			peeks = v
+			_still = false
 var _thaw: Tween = null
 var _mat := ShaderMaterial.new()
 var _leg := -1
@@ -84,6 +93,7 @@ func start(w: Walk, now: float) -> void:
 	_still = false
 	_came = false
 	_mat.set_shader_parameter("dark", 0.0)
+	_frosted()
 	tick(now)
 
 
@@ -124,9 +134,9 @@ func tick(now: float) -> void:
 	if after < 0.6:
 		squash += exp(-after * 8.0) * cos(after * 24.0) * (0.05 if s.has("firm") else 0.16)
 	var h: float = s["h"]
-	position = s["p"]
+	position = s["p"] - Vector2(0, 30.0 if peeks else 0.0)
 	var going := t < walk.length
-	_hidden = s.get("hide", false)
+	_hidden = s.get("hide", false) and not peeks
 	_body.visible = not _hidden
 	var sink: float = s.get("sink", 0.0) * d
 	_water(sink, k)
@@ -152,8 +162,7 @@ func tick(now: float) -> void:
 	if s["leg"] != _leg:
 		var was: Dictionary = walk.legs[clampi(_leg, 0, walk.legs.size() - 1)] if not walk.legs.is_empty() else {}
 		_leg = s["leg"]
-		if _leg < walk.legs.size() and walk.legs[_leg].has("frost"):
-			freeze()
+		_frosted()
 		if was.get("kind", "") == "hop":
 			_landed_at = now
 			landed.emit(was)
@@ -162,6 +171,11 @@ func tick(now: float) -> void:
 	if not going and not _came:
 		_came = true
 		arrived.emit()
+
+
+func _frosted() -> void:
+	if _leg < walk.legs.size() and walk.legs[_leg].has("frost"):
+		freeze()
 
 
 ## The rings on the water while it swims.

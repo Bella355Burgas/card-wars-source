@@ -1,11 +1,13 @@
 extends Node2D
-## Jake lies in the gold of the first floor and sleeps. Somebody jumps on his head: he wakes up, stretches to the
-## hatch, throws them out on the kitchen (house_walk.gd has the "ride" of an avatar) and pulls himself back.
+## Jake lies in the gold of the first floor and sleeps. Somebody jumps on his head: he wakes up and asks which floor
+## (house_choice.gd), stretches through the hatch and on through the rooms (house_lift.gd: there he looks out, winks and
+## throws them off; house_walk.gd has the "ride" of an avatar) and pulls himself back.
 ## He is the picture of the game's own card (tests/house_jake_cut.gd) laid along a line: below his arms a band of
 ## plain fur is pulled as long as it takes. It is drawn anew only while he moves; asleep he breathes by his scale.
 
 const ASLEEP := preload("res://assets/house/jake_asleep.png")
 const AWAKE := preload("res://assets/house/jake.png")
+const OPEN := preload("res://assets/house/jake_open.png")          # both eyes open
 const REACHES := preload("res://assets/house/jake_reach.png")      # without the arm that he stretches
 const Arm = preload("res://scripts/ui/house/house_arm.gd")
 const SHOULDER := Vector2(436, 300)  # of that arm in his picture
@@ -29,12 +31,12 @@ const FLOOR := 662.0                 # the line of the floor under him
 const WAKE := 0.28                   # seconds from the landing on his head
 const UP := 1.05                     # so long he stretches
 const RIDE := WAKE + UP              # the avatar is gone then
-const HOLD := 0.35
 const DOWN := 0.95
 const WOBBLE := 0.9
-const BUSY := RIDE + HOLD + DOWN + 0.15      # the next one can jump then
 
 var at := -99.0                      # clock of the house when somebody landed on his head
+var f := 1                           # the floor he takes them to (house_lift.gd); 0: he waits for the answer
+var rider = null                     # who sits on his head (house_avatar.gd)
 var arm_at := -99.0                  # clock of the house when his arm goes up to the kitchen: ice is thrown there
 const ARM_UP := 0.5                  # seconds to the hatch
 const ARM_BACK := 1.5                # he pulls it back then
@@ -49,7 +51,7 @@ var _now := 0.0
 # ---------------------------------------------------------------- where he is
 
 ## How far he is stretched (0..1, a little over it at the ends) `t` seconds after the landing.
-static func stretch(t: float) -> float:
+static func stretch(t: float, floor_ := 1) -> float:
 	if t < 0.0:
 		return 0.0
 	if t < WAKE:
@@ -58,7 +60,7 @@ static func stretch(t: float) -> float:
 	if t < UP:
 		var k := t / UP
 		return k * k * (3.0 - 2.0 * k)
-	t -= UP + HOLD
+	t -= down_at(floor_) - WAKE
 	if t < 0.0:
 		return 1.0
 	if t < DOWN:
@@ -66,6 +68,16 @@ static func stretch(t: float) -> float:
 		return 1.0 - k * k * (3.0 - 2.0 * k)
 	t -= DOWN
 	return -0.05 * exp(-t * 5.0) * sin(t * 16.0) if t < WOBBLE else 0.0
+
+
+## Seconds from the landing on his head till he is pulled down into the gold again: he is in the rooms above till then.
+static func down_at(floor_: int) -> float:
+	return load("res://scripts/ui/house/house_lift.gd").home(maxi(floor_, 1))
+
+
+## ... till the next one can jump.
+static func busy(floor_: int) -> float:
+	return down_at(floor_) + DOWN + 0.15
 
 
 ## The point his arms are over, and the turn of his head there.
@@ -143,16 +155,18 @@ func reach_up(now: float) -> void:
 
 ## While his arm is up he takes nobody on his head: the next one waits till then.
 func free_at() -> float:
-	return maxf(at + BUSY, arm_at + ARM)
+	return INF if f == 0 else maxf(at + busy(f), arm_at + ARM)
 
 
 func moving(now: float) -> bool:
-	return now - arm_at < ARM + 0.2 or now - at < RIDE + HOLD + DOWN + WOBBLE
+	return now - arm_at < ARM + 0.2 or now - at < down_at(f) + DOWN + WOBBLE
 
 
 func tick(now: float) -> void:
 	var t := now - at
-	var tex := AWAKE if t < RIDE + HOLD + DOWN + 0.6 or peeks or fmod(now, 8.0) > 7.2 else ASLEEP      # now and then he looks who is here
+	var tex := AWAKE if t < down_at(f) + DOWN + 0.6 or peeks or fmod(now, 8.0) > 7.2 else ASLEEP      # now and then he looks who is here
+	if f == 0:
+		tex = OPEN if fmod(now, 3.1) > 0.12 else ASLEEP            # he listens to the one on his head
 	_now = now
 	if now - arm_at < ARM:
 		tex = REACHES
@@ -172,7 +186,7 @@ func tick(now: float) -> void:
 
 
 func _draw() -> void:
-	var s := stretch(_drawn) if _drawn >= 0.0 else 0.0
+	var s := stretch(_drawn, f) if _drawn >= 0.0 else 0.0
 	var c := _chest(s)
 	_shadow()
 	# the lines across him: [the middle, the way along him, the line of the picture, how wide]
@@ -204,18 +218,25 @@ func _draw() -> void:
 	for i in 13:
 		var v := lerpf(BAND_TOP, 2.0, i / 12.0)
 		rows.append([chest + head * (BAND_TOP - v) * k1, head, v, k1])
-	# the ink of what is stretched is drawn by itself, as two smooth lines
+	paint(self, rows, _tex, far > 110.0, 2.8)
+	if _now - arm_at < ARM:
+		_draw_arm(c[0], c[1], k1)
+
+
+## The picture laid along the rows; where it is stretched (`smooth`) only fur is laid, and its ink is drawn by itself, as
+## two smooth lines.
+static func paint(on: Node2D, rows: Array, tex: Texture2D, smooth: bool, wide: float) -> void:
 	var ink := [PackedVector2Array(), PackedVector2Array()]
 	for i in range(1, rows.size()):
 		var a: Array = rows[i - 1]
 		var b: Array = rows[i]
-		var fur: bool = a.size() > 4 and far > 110.0
+		var fur: bool = a.size() > 4 and smooth
 		var x: Array = EDGES if fur else [0.0, SIZE.x]
 		var u: Array = FUR if fur else x
 		var pts := PackedVector2Array([_on(a, x[0]), _on(a, x[1]), _on(b, x[1]), _on(b, x[0])])
 		var uvs := PackedVector2Array([Vector2(u[0], a[2]) / SIZE, Vector2(u[1], a[2]) / SIZE, Vector2(u[1], b[2]) / SIZE, Vector2(u[0], b[2]) / SIZE])
 		for three: Array in [[0, 1, 2], [0, 2, 3]]:
-			draw_primitive(PackedVector2Array(three.map(func(n): return pts[n])), PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE]), PackedVector2Array(three.map(func(n): return uvs[n])), _tex)
+			on.draw_primitive(PackedVector2Array(three.map(func(n): return pts[n])), PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE]), PackedVector2Array(three.map(func(n): return uvs[n])), tex)
 		if fur:
 			for e in 2:
 				for q: Vector2 in [pts[e], pts[2 if e == 1 else 3]]:
@@ -224,9 +245,7 @@ func _draw() -> void:
 						ink[e].append(q)
 	for l: PackedVector2Array in ink:
 		if l.size() > 1:
-			draw_polyline(l, INK, 2.8, true)
-	if _now - arm_at < ARM:
-		_draw_arm(c[0], c[1], k1)
+			on.draw_polyline(l, INK, wide, true)
 
 
 ## His arm from the shoulder up into the hatch: the hand leaves his belly, the arm gets longer and longer behind it;

@@ -134,8 +134,10 @@ const KITCHEN := {
 				[Vector2(494, 291), Vector2(500, 281), Vector2(550, 269), Vector2(556, 278), Vector2(551, 291), Vector2(499, 302)], [Vector2(521, 218), Vector2(527, 208), Vector2(573, 194), Vector2(580, 204), Vector2(574, 218), Vector2(526, 233)],
 				[Vector2(480, 158), Vector2(487, 148), Vector2(545, 131), Vector2(552, 142), Vector2(547, 165), Vector2(486, 179)], [Vector2(480, 88), Vector2(486, 77), Vector2(535, 63), Vector2(542, 74), Vector2(536, 94), Vector2(486, 107)],
 				[Vector2(429, 12), Vector2(436, 5), Vector2(480, -2), Vector2(487, 8), Vector2(482, 21), Vector2(435, 31)]], "way": 1.0, "land": Vector2(600, 610)},
-		# out of the hole in a high bow: Jake has thrown us; nobody goes in here
-		{"id": "jake", "to": "store", "at": "ladder", "kind": "fly", "hidden": true, "zone": "floor", "foot": Vector2(440, 566), "under": "edge", "out": [392, 600, 430], "click": [], "glow": [], "way": 0.0, "land": Vector2(610, 625)}],
+		# here Jake throws us off (house_lift.gd); nobody goes in here
+		{"id": "jake", "to": "store", "at": "ladder", "kind": "fly", "hidden": true, "zone": "floor", "foot": Vector2(440, 566), "under": "edge", "out": [392, 600, 430], "click": [], "glow": [], "way": 0.0, "land": Vector2(640, 630)},
+		# he carries us on
+		{"id": "lift", "to": "living", "at": "jake", "kind": "up", "hidden": true, "zone": "floor", "foot": Vector2(560, 535), "out": [470, -80, 430], "click": [], "glow": [], "way": 0.0, "land": Vector2(600, 610)}],
 	"fridge": true,
 	"fronts": [
 		{"id": "edge", "base": -FAR, "poly": [Vector2(362, 499), Vector2(400, 488), Vector2(441, 477), Vector2(455, 476), Vector2(462, 486), Vector2(470, 520), Vector2(480, 640), Vector2(330, 640), Vector2(350, 550)]},
@@ -194,7 +196,9 @@ const LIVING := {
 			"way": 0.0, "trunk": true, "land": Vector2(830, 680)},
 		# the trunk goes on down under the lowest board
 		{"id": "boards", "to": "kitchen", "at": "trunk", "kind": "down", "zone": "floor", "foot": Vector2(930, 700), "under": "top", "quick": 1.15, "rungs": [[1095, 672, 985]], "out": [1130, 960, 985],
-			"click": [[Vector2(1000, 700), Vector2(1344, 700), Vector2(1344, 756), Vector2(973, 756)]], "way": -1.0, "trunk": true, "land": Vector2(780, 690)}],
+			"click": [[Vector2(1000, 700), Vector2(1344, 700), Vector2(1344, 756), Vector2(973, 756)]], "way": -1.0, "trunk": true, "land": Vector2(780, 690)},
+		{"id": "jake", "to": "kitchen", "at": "trunk", "kind": "fly", "hidden": true, "zone": "floor", "foot": Vector2(930, 700), "under": "top", "out": [1130, 960, 985], "click": [], "glow": [], "way": 0.0, "land": Vector2(690, 690)},
+		{"id": "lift", "to": "bedroom", "at": "jake", "kind": "up", "hidden": true, "zone": "floor", "foot": Vector2(930, 690), "under": "top", "out": [1235, -190, 1060], "click": [], "glow": [], "way": 0.0, "land": Vector2(830, 680)}],
 	"fronts": [
 		{"id": "sofa", "base": [432.0, 600.0, 612.0, 530.0], "poly": []},
 		{"id": "table", "base": 604.0, "poly": [Vector2(590, 546), Vector2(597, 531), Vector2(625, 522), Vector2(627, 503), Vector2(641, 502), Vector2(640, 520), Vector2(670, 519), Vector2(703, 525), Vector2(719, 538), Vector2(720, 552),
@@ -230,7 +234,8 @@ const BEDROOM := {
 			"glow": [[Vector2(1375, 1010), Vector2(1388, 992), Vector2(1412, 987), Vector2(1506, 1080), Vector2(1508, 1097), Vector2(1478, 1117), Vector2(1462, 1113)], [Vector2(1293, 1080), Vector2(1330, 1059), Vector2(1424, 1160), Vector2(1420, 1174), Vector2(1390, 1190), Vector2(1376, 1185)],
 				[Vector2(1201, 1206), Vector2(1222, 1166), Vector2(1236, 1165), Vector2(1310, 1245), Vector2(1314, 1258), Vector2(1294, 1300), Vector2(1280, 1300)], [Vector2(1136, 1345), Vector2(1152, 1307), Vector2(1168, 1307), Vector2(1256, 1390), Vector2(1247, 1430), Vector2(1235, 1432)]],
 			"way": -1.0, "land": Vector2(1040, 1070)},
-		{"id": "bmo", "to": "menu", "at": "", "kind": "bmo", "zone": "root", "foot": Vector2(1640, 900), "under": "top", "out": [1882, 850, 955], "click": [], "glow": [], "way": 0.0, "land": Vector2(1150, 1080), "land_zone": "floor"}],
+		{"id": "bmo", "to": "menu", "at": "", "kind": "bmo", "zone": "root", "foot": Vector2(1640, 900), "under": "top", "out": [1882, 850, 955], "click": [], "glow": [], "way": 0.0, "land": Vector2(1150, 1080), "land_zone": "floor"},
+		{"id": "jake", "to": "living", "at": "up", "kind": "fly", "hidden": true, "zone": "floor", "foot": Vector2(1255, 1080), "under": "top", "out": [1150, 1640, 1560], "click": [], "glow": [], "way": 0.0, "land": Vector2(880, 1050)}],
 	"bmo": {"at": Vector2(1776, 700), "scale": 0.37, "base": 1005.0},
 	"fronts": [
 		{"id": "drawer", "base": 780.0, "poly": [Vector2(1720, 410), Vector2(1737, 412), Vector2(1843, 492), Vector2(1880, 480), Vector2(1950, 460), Vector2(2020, 440), Vector2(2022, 500), Vector2(1920, 530), Vector2(1845, 549), Vector2(1790, 515), Vector2(1724, 470)]},

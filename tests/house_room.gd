@@ -17,11 +17,14 @@ const SAY := 1000                    # ms between two phrases
 const ENTER := 400                   # ms between two places
 const SAY_MAX := 60
 const ICE := 800                     # ms between two pieces of ice
-const FRIDGE := ["fridge", "cold"]   # its edge and the inside of it: one player has both
+const COLD := "cold"                 # in the fridge: there is room for all
+const LINES := ["jake", "swing"]     # one after another: the server gives the numbers
 const DIE := "die"                   # the D100 of the living room
 
 var send := Callable()
 var avatar := Callable()
+var matches: Array = []              # the television: [{"c": watch code, "n": [nick, nick]}], see set_matches
+var line := 0
 var players := {}                    # nick -> {"p": place, "at": the last h_go, "go", "say", "in": ms of the last ones, "wait": h_go that came too early}
 
 
@@ -34,7 +37,7 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 		if players.has(nick) and now - int(players[nick]["in"]) < ENTER:
 			return
 		_out(nick)
-		players[nick] = {"p": place, "at": {}, "go": -GO, "say": -SAY, "in": now, "ice": -ICE, "wait": {}}
+		players[nick] = {"p": place, "at": {}, "go": -GO, "say": -SAY, "in": now, "ice": -ICE, "wait": {}, "f": clampi(int(d["f"]), 0, 4) if d.get("f") is int else 0}
 		var all := []
 		for other: String in players:
 			if other != nick and players[other]["p"] == place:
@@ -42,9 +45,13 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 				row.erase("op")
 				row["nick"] = other
 				row["av"] = avatar.call(other)
+				if players[other]["at"].is_empty() and players[other]["f"] > 0:
+					row["f"] = players[other]["f"]
 				all.append(row)
 		send.call(nick, {"op": "h_room", "p": place, "all": all})
-		_tell(nick, {"op": "h_in", "nick": nick, "av": avatar.call(nick), "p": place, "e": str(d.get("e", "")).left(16)})
+		_tell(nick, {"op": "h_in", "nick": nick, "av": avatar.call(nick), "p": place, "e": str(d.get("e", "")).left(16), "f": players[nick]["f"]})
+		if place == "store":
+			send.call(nick, {"op": "h_tv", "all": matches})
 		return
 	if not players.has(nick):
 		return
@@ -64,6 +71,14 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			if text != "" and now - int(p["say"]) >= SAY:
 				p["say"] = now
 				_tell(nick, {"op": "h_say", "nick": nick, "text": text})
+
+
+## The matches of two people that anybody may watch have changed (the relay knows its rooms and their watch codes).
+func set_matches(all: Array) -> void:
+	matches = all
+	for nick: String in players:
+		if players[nick]["p"] == "store":
+			send.call(nick, {"op": "h_tv", "all": matches})
 
 
 func leave(nick: String) -> void:
@@ -87,7 +102,7 @@ func _go(nick: String, now: int) -> void:
 	if go["k"] == "seat":
 		for other: String in players:
 			var o: Dictionary = players[other]
-			if other != nick and o["p"] == p["p"] and o["at"].get("k", "") == "seat" and (o["at"]["i"] == go["i"] or FRIDGE.has(go["i"]) and FRIDGE.has(o["at"]["i"])):
+			if other != nick and o["p"] == p["p"] and o["at"].get("k", "") == "seat" and o["at"]["i"] == go["i"] and go["i"] != COLD:
 				if go["i"] == DIE:
 					# the die is for all: who sits on it makes room for the next one
 					send.call(other, {"op": "h_go", "r": "taken", "i": DIE})
@@ -98,6 +113,13 @@ func _go(nick: String, now: int) -> void:
 			# the server throws it: the same number for all
 			go["n"] = randi_range(1, 100)
 			send.call(nick, {"op": "h_go", "r": "roll", "i": DIE, "n": go["n"]})
+	if go["k"] == "exit" and LINES.has(go["i"]):
+		if p["at"].get("k", "") == "exit" and p["at"]["i"] == go["i"]:
+			go["n"] = p["at"]["n"]       # only the floor is new
+		else:
+			line += 1
+			go["n"] = line
+			send.call(nick, {"op": "h_go", "r": "line", "i": go["i"], "n": line})
 	p["at"] = go
 	var d := go.duplicate()
 	d["nick"] = nick
@@ -140,7 +162,10 @@ func _clean(d: Dictionary) -> Dictionary:
 			if d.get("x") is int and d.get("y") is int:
 				return {"op": "h_go", "k": str(d["k"]), "z": str(d.get("z", "")).left(16), "x": clampi(d["x"], 0, 4000), "y": clampi(d["y"], 0, 4000)}
 		"seat", "exit":
-			return {"op": "h_go", "k": str(d["k"]), "i": str(d.get("i", "")).left(16)}
+			var go := {"op": "h_go", "k": str(d["k"]), "i": str(d.get("i", "")).left(16)}
+			if d.get("f") is int:
+				go["f"] = clampi(d["f"], 0, 4)      # the floor Jake takes them to
+			return go
 	return {}
 
 

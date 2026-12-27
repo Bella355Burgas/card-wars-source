@@ -10,6 +10,7 @@ extends RefCounted
 const Places = preload("res://scripts/ui/house/house_places.gd")
 const Jake = preload("res://scripts/ui/house/house_jake.gd")
 const Swing = preload("res://scripts/ui/house/house_swing.gd")
+const Lift = preload("res://scripts/ui/house/house_lift.gd")
 const SPEED := 6.2                   # sizes of an avatar a second, rolling
 const GRAVITY := 15.0                # sizes of an avatar a second a second
 const CLEAR := 0.38                  # ... it jumps so far over the higher end of the jump
@@ -46,7 +47,7 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 		w.end = w._now
 		return w
 	if from.get("seat", "") == "cold":
-		w._thrown_out()
+		w._thrown_out(goal.get("free", false))
 		from = w._now
 	if goal["k"] == "hit":
 		w._knocked(goal["zone"], goal["p"])
@@ -69,6 +70,11 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 		w.legs[-1]["seat"] = goal["id"]
 		w.end = w._now
 		return w
+	if from.get("seat", "") == "jake":
+		# down from his head, they have changed their mind
+		var foot: Vector2 = Places.exit_of(p_place, "jake")["foot"]
+		w._jump(nearest(p_place, "floor", foot + Vector2(-20, 60)), 0.0, 1.0, "top", 0.6, 0.4)
+		from = w._now
 	if from.get("seat", "") != "" and goal["k"] == "exit" and Places.exit_of(p_place, goal["id"]).get("trunk", false) and Places.seat_of(p_place, from["seat"]).has("step"):
 		# from a board of the trunk on, up or down
 		var step: int = Places.seat_of(p_place, from["seat"])["step"]
@@ -100,9 +106,13 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 
 
 ## It comes into a place by one of its exits.
-static func arrive(p_place: String, exit_id: String):
+static func arrive(p_place: String, exit_id: String, floor_ := 1):
 	var w = new()
 	w.place = p_place
+	if exit_id == "jake":
+		w._lifted(floor_)
+		w.end = w._now
+		return w
 	var e := Places.exit_of(p_place, exit_id)
 	var o: Array = e["out"]
 	w._now = {"zone": e["zone"], "p": Vector2(o[0], o[1]), "lift": float(o[2]) - float(o[1]), "seat": ""}
@@ -125,6 +135,34 @@ static func arrive(p_place: String, exit_id: String):
 		w.legs[-1]["end"] = w._now.duplicate()
 	w.end = w._now
 	return w
+
+
+## On Jake's head through this room, or up to where he throws us off: on the floor, or right into BMO's screen.
+func _lifted(floor_: int) -> void:
+	var i := Lift.ROOMS.find(place) + 1
+	var look := Lift.rooms(floor_) <= i
+	var e := Places.exit_of(place, "jake")
+	var d: float = Lift.ROOM[place]["d"]
+	var s: float = Lift.TOSS if look else Lift.PASS
+	var from := Lift.perch(place, look, s)
+	var bmo := look and floor_ == 4
+	if bmo:
+		e = Places.exit_of(place, "bmo")
+	var to: Vector2 = Vector2(e["out"][0], e["out"][1]) if bmo else e["land"]
+	var g: float = e["out"][2] if bmo else to.y
+	_now = {"zone": "floor", "p": from, "lift": g - from.y, "seat": ""}
+	_add({"kind": "lift", "look": look, "d": d}, s)
+	if look:
+		_jump(to, g - to.y, 1.0, "top", 1.0 if bmo else 0.8, 0.9 if bmo else 0.55, 2.0)
+		legs[-1].merge({"d0": d, "d1": Places.diameter(place, g)})
+		if bmo:
+			legs[-1]["suck"] = true
+			exit = "bmo"
+	else:
+		exit = "lift"
+	for l: Dictionary in legs:
+		l["locked"] = true
+		l["show"] = true
 
 
 ## Standing somewhere, no way at all: for those who were here before we came.
@@ -193,10 +231,11 @@ func _cold(again: bool) -> void:
 		l["locked"] = true
 
 
-## The third knock: the lid flies open and it jumps out, all in ice.
-func _thrown_out() -> void:
+## The third knock: the lid flies open and it jumps out, all in ice. `free`: another one holds the lid open, no knock.
+func _thrown_out(free := false) -> void:
 	var s := Places.seat_of(place, "cold")
-	_add({"kind": "knock", "high": 1.35, "lid": [0.0, 1.0, 0.1, 0.8]}, 0.34)
+	if not free:
+		_add({"kind": "knock", "high": 1.35, "lid": [0.0, 1.0, 0.1, 0.8]}, 0.34)
 	_jump(s["from"] + Vector2(40, 22), 0.0, 1.0, "face", 0.3, 0.75, 1.0)
 	legs[-1].merge({"z2": "top", "lid": [1.0, 0.0, 0.55, 1.0], "d0": 78.0, "frost": true})
 	for l: Dictionary in legs:
@@ -418,12 +457,12 @@ func at(t: float) -> Dictionary:
 		if z.begins_with("over:") and l["lb"] > l["la"] and k < 0.3 and l["la"] < 60.0:
 			z = ""
 		var d := Places.diameter(place, g.y)
-		if l.has("suck"):
-			d *= 1.0 - 0.93 * smoothstep(0.35, 1.0, k)
-		elif l.has("grows"):
+		if l.has("grows"):
 			d *= lerpf(0.1, 1.0, smoothstep(0.0, 0.45, k))
 		if l.has("d0") or l.has("d1"):
 			d = lerpf(l.get("d0", Places.diameter(place, l["a"].y)), l.get("d1", Places.diameter(place, l["b"].y)), k)
+		if l.has("suck"):
+			d *= 1.0 - 0.93 * smoothstep(0.35, 1.0, k)
 		var sink := 0.0
 		if l.get("into", "") == "pond":
 			sink = SINK * smoothstep(0.88, 1.0, k)
@@ -435,6 +474,10 @@ func at(t: float) -> Dictionary:
 	if l["kind"] == "ride":
 		var on := Jake.perch(t - l["t"])
 		return {"p": on, "g": Jake.FLOOR, "h": 400.0, "d": l["d"], "turn": 0.0, "squash": 0.05 * sin(minf(k * 5.0, 1.0) * PI), "z": "hatch", "leg": i, "firm": true}
+	if l["kind"] == "lift":
+		var top := Lift.perch(place, l["look"], t - l["t"])
+		var under_: String = Places.exit_of(place, "jake")["under"]
+		return {"p": top, "g": Places.ALL[place]["size"].y * 0.8, "h": 0.0, "d": l["d"], "turn": 0.0, "squash": 0.0, "z": under_, "leg": i, "firm": true, "bare": true, "hide": t - l["t"] < 0.09}
 	if l["kind"] == "swing":
 		var turn := -Swing.angle(t - l["t"])
 		return {"p": Swing.hole(t - l["t"]) + Vector2(0, Swing.WIDE * 0.5), "g": 879.0, "h": 0.0, "d": Swing.WIDE, "turn": turn, "squash": 0.0, "z": "top", "leg": i, "firm": true, "bare": true}
@@ -443,7 +486,7 @@ func at(t: float) -> Dictionary:
 	if l["kind"] in ["knock", "shut"]:
 		var up2: float = 48.0 * l.get("high", 0.0) * sin(k * PI) if l["kind"] == "knock" else 0.0
 		var s2 := Places.seat_of(place, "cold")
-		return {"p": s2["at"] - Vector2(0, up2), "g": s2["at"].y + s2["lift"], "h": 0.0, "d": 78.0, "turn": 0.0, "squash": 0.12 * sin(k * PI) if l["kind"] == "knock" else 0.0, "z": "face", "leg": i, "bare": true}
+		return {"p": s2["at"] - Vector2(0, up2), "g": s2["at"].y + s2["lift"], "h": 0.0, "d": 78.0, "turn": 0.0, "squash": 0.12 * sin(k * PI) if l["kind"] == "knock" else 0.0, "z": "face", "leg": i, "bare": true, "hide": l["kind"] == "shut" or lid(t) < 0.04}
 	var e2 := k
 	if l["moving"]:
 		e2 = 1.0 - pow(1.0 - k, 1.35)

@@ -2,7 +2,7 @@ extends "res://tests/zoom_test.gd"
 ## The whole walk by real clicks (and by touches with "phone"): the street → the store → the kitchen → the living room
 ## → the bedroom → BMO → the main menu → the arrow back, then all the way down to the street. It checks the places,
 ## every thing to sit on, a click off the floor, that no avatar stands where it cannot, the phrase, and the frames.
-##   godot --path . --resolution 1600x900 -s res://tests/house_test.gd -- <output_dir> 1 1 [phone] [--part=up|seats|down|jake|die|water|swing|ice|arm|bots|walls] --relay ws://127.0.0.1:9
+##   godot --path . --resolution 1600x900 -s res://tests/house_test.gd -- <output_dir> 1 1 [phone] [--part=up|seats|down|jake|floor1..4|past|die|water|swing|ice|lid|arm|tv|tvnet|bots|walls] --relay ws://127.0.0.1:9
 
 const Places = preload("res://scripts/ui/house/house_places.gd")
 const Walk = preload("res://scripts/ui/house/house_walk.gd")
@@ -131,10 +131,15 @@ func _run() -> void:
 		"seats": await _seats()
 		"down": await _down()
 		"jake": await _jake()
+		"floor1", "floor2", "floor3", "floor4": await _floors(int(part.right(1)))
+		"past": await _past()
 		"die": await _die()
 		"water": await _water()
 		"swing": await _swing()
 		"ice": await _ice()
+		"lid": await _lid()
+		"tv": await _tv()
+		"tvnet": await _tv_net()
 		"arm": await _arm()
 		"bots": await _bots()
 		"walls": _walls()
@@ -457,6 +462,169 @@ func _ice() -> void:
 	_ok("the lid is shut", h.scene.fridge.lid == 0.0)
 
 
+## In the fridge nobody is seen, frame by frame, as long as its lid is shut; another one who opens it lets us out.
+func _lid() -> void:
+	h._change("kitchen", "trunk")
+	what = "lid"
+	await _wait(0.6)
+	await _rest()
+	var seen := []
+	var look := func():
+		if h.me.walk == null or h.scene.fridge == null or not h.me._body.visible or h.scene.fridge.lid > 0.02:
+			return
+		var i: int = h.me._leg
+		var kind: String = h.me.walk.legs[i]["kind"] if i < h.me.walk.legs.size() else ""
+		if kind in ["knock", "shut"] or not h.me.moving(h.clock) and h.me.walk.end["seat"] == "cold":
+			seen.append("%s %.3f" % [kind, h.clock - h.me.walk_at])
+	RenderingServer.frame_pre_draw.connect(look)
+	var a = h._avatar("Друг", _face(1), false)
+	h.others["друг"] = a
+	h._enter(a, "kitchen")
+	a.start(Walk.still("kitchen", "", Vector2.ZERO, "sofa6"), h.clock)
+	h.me.start(Walk.still("kitchen", "", Vector2.ZERO, "fridge"), h.clock)
+	await _wait(0.6)
+	h._ice(h.me, a, "sofa6")
+	await _until(func(): return h.me.walk.end["seat"] == "cold" and h.scene.fridge.lid < 0.9)
+	for i in 5:
+		await _shot("lid_in_%d" % i)
+	await _rest()
+	_ok("falling in: never over the shut lid", seen.is_empty(), str(seen))
+	for i in 2:
+		await _tap(Vector2(500, 600))
+		await _wait(0.1)
+		await _shot("lid_knock_%d" % i)
+		await _rest()
+	_ok("knocking: never over the shut lid", seen.is_empty(), str(seen))
+	h._send_to(a, {"k": "seat", "id": "fridge"})
+	await _until(func(): return a.walk.end["seat"] == "fridge" and not a.moving(h.clock))
+	await _wait(0.4)
+	_ok("another one has opened it: we are seen in it", h.me._body.visible and h.scene.fridge.lid > 0.9)
+	await _shot("lid_open")
+	await _tap(Vector2(700, 600))
+	await _wait(0.35)
+	await _shot("lid_jump")
+	await _rest()
+	_ok("one click: out and where we clicked", h.me.walk.end["seat"] == "" and h.me.position.distance_to(Vector2(700, 600)) < 30.0, str(h.me.walk.end))
+	_ok("they are still on the edge", a.walk.end["seat"] == "fridge" and h.scene.fridge.lid > 0.9)
+	RenderingServer.frame_pre_draw.disconnect(look)
+
+
+## The television of the store: a recorded match as if it were played now; a click on the glass: the match in full.
+func _tv() -> void:
+	h._change("store", "door")
+	what = "tv"
+	await _wait(0.8)
+	await _rest()
+	var tv = h.scene.tv
+	_ok("no match: the screen is dark", tv.now_on.is_empty() and tv._on == 0.0 and not tv.hit(tv.middle()))
+	h._play_tape(tv)
+	_ok("a match is on", await _until(func(): return tv._live and tv._noise == 0.0))
+	var was: int = tv.played
+	for i in 12:
+		await _wait(1.0)
+		await _shot("tv_%d" % i)
+		tv._port.get_texture().get_image().save_png("%s/table_%d.png" % [out_dir, i])
+	_ok("its steps are played", tv.played > was + 4 and tv.broken == "", "%d %d %s" % [was, tv.played, tv.broken])
+	await _tap(Vector2(740, 520))
+	await _wait(0.1)
+	await _rest()
+	_ok("a click on its top: we sit on it", h.me.walk.end["seat"] == "computer", str(h.me.walk.end))
+	await _shot("tv_sit")
+	if not main.phone_layout:
+		h._pointer = h.world.transform * tv.middle()
+		h._point()
+		await _wait(0.1)
+		await _shot("tv_name")
+	await _tap(tv.middle())
+	what = "tv > board"
+	await _wait(0.85)
+	await _shot("tv_into")
+	_ok("a click on the glass: the match in full", await _until(func(): return not h.is_open() and main.board != null, 6.0))
+	await _wait(3.0)
+	await _shot("tv_board")
+	_ok("it goes on there", main.board._replay_running and main.board.replay_pos() > 0, str(main.board.replay_pos()))
+
+
+## The same through a server of our own: the list in the store, the television watches by the code, a step is taken back,
+## then the match ends and the next one comes; out of the store the link is closed.
+func _tv_net() -> void:
+	what = "tvnet"
+	var Replay = load("res://scripts/core/replay.gd")
+	var d: Dictionary = Replay.read("res://tests/data/house_tv.cwreplay")
+	var steps: Array = d["steps"]
+	d.erase("steps")
+	var tcp := TCPServer.new()
+	tcp.listen(18985, "127.0.0.1")
+	main.net.relay_url = "ws://127.0.0.1:18985"
+	h.me.set_player("Я", null, true)
+	h._joined = true
+	h._change("store", "door")
+	h.on_server({"op": "h_tv", "all": [{"c": "GONE11", "n": ["А", "Б"]}, {"c": "MATCH1", "n": ["Марси", "Гюнтер"]}, {"c": "bad"}, 7]})
+	await _wait(0.3)
+	var tv = h.scene.tv
+	var links := []
+	var asked := []
+	var sent := 0
+	var undone := false
+	var t0 := Time.get_ticks_msec()
+	var next := t0
+	var seen := {}
+	while Time.get_ticks_msec() - t0 < 50000 and not (asked.count("MATCH1") >= 1 and sent >= steps.size() and tv.played > 0 and tv.now_on.is_empty()):
+		await process_frame
+		if tcp.is_connection_available():
+			var ws := WebSocketPeer.new()
+			ws.accept_stream(tcp.take_connection())
+			links.append({"ws": ws, "code": ""})
+		for l: Dictionary in links:
+			var ws: WebSocketPeer = l["ws"]
+			ws.poll()
+			while ws.get_ready_state() == WebSocketPeer.STATE_OPEN and ws.get_available_packet_count() > 0:
+				var op = bytes_to_var(ws.get_packet())
+				if op["op"] == "ping":
+					ws.put_packet(var_to_bytes({"op": "pong"}))
+				if op["op"] == "watch":
+					asked.append(op["code"])
+					l["code"] = op["code"]
+					if op["code"] != "MATCH1":
+						ws.put_packet(var_to_bytes({"op": "error", "r": "no_room"}))
+						continue
+					ws.put_packet(var_to_bytes({"op": "watching"}))
+					ws.put_packet(var_to_bytes({"op": "spec_head", "g": 5, "head": d}))
+					sent = 20
+					ws.put_packet(var_to_bytes({"op": "spec", "g": 5, "at": 0, "steps": steps.slice(0, sent)}))
+			if l["code"] == "MATCH1" and ws.get_ready_state() == WebSocketPeer.STATE_OPEN and tv._live and Time.get_ticks_msec() > next and sent < steps.size():
+				next = Time.get_ticks_msec() + 260
+				if sent == 30 and not undone:
+					undone = true
+					sent = 26
+					ws.put_packet(var_to_bytes({"op": "spec", "g": 5, "at": 26, "steps": []}))
+				else:
+					ws.put_packet(var_to_bytes({"op": "spec", "g": 5, "at": sent, "steps": steps.slice(sent, sent + 1)}))
+					sent += 1
+					if sent == steps.size():
+						ws.put_packet(var_to_bytes({"op": "room_closed"}))
+		if tv._live and not tv.view.is_empty():
+			seen = tv.view
+	_ok("the room that is gone, then the match", asked.slice(0, 2) == ["GONE11", "MATCH1"], str(asked))
+	_ok("a step was taken back", undone)
+	_ok("nothing went wrong", tv.broken == "", tv.broken)
+	_ok("all of it was seen to the end", seen["p"][0]["hp"] <= 0 or seen["p"][1]["hp"] <= 0, "%s %s" % [seen["p"][0]["hp"], seen["p"][1]["hp"]])
+	_ok("then the screen is dark", tv.now_on.is_empty() and tv._net == null)
+	tv._dead.clear()
+	tv.set_channels([{"c": "MATCH1", "n": []}])
+	await _until(func(): return tv._net != null)
+	h._change("street", "door")
+	await _wait(0.3)
+	_ok("out of the store: it is off", not is_instance_valid(tv) or tv._net == null)
+	for i in 30:
+		links.map(func(l): l["ws"].poll())
+		if tcp.is_connection_available():
+			links.append({"ws": WebSocketPeer.new(), "code": ""})
+			links[-1]["ws"].accept_stream(tcp.take_connection())
+		await process_frame
+	_ok("and its links are closed", links.all(func(l): return l["ws"].get_ready_state() != WebSocketPeer.STATE_OPEN))
+
+
 ## Players that are not real (--house-fakes): one throws ice at us from the fridge, then at us on the sofa.
 func _bots() -> void:
 	h._change("kitchen", "trunk")
@@ -512,7 +680,7 @@ func _arm() -> void:
 	_ok("nobody goes up while his arm is up", h.place == "store" and (h.me.rides == null or jake.at >= t0 + 2.15), str(jake.at - t0))
 	await _until(func(): return h.me.rides != null)
 	_ok("then he takes us", jake.at >= t0 + 2.15, str(jake.at - t0))
-	await _until(func(): return h.clock > jake.at + 0.2)
+	await _say_floor(1)
 	h._jake_reaches()
 	await _until(func(): return h.clock > jake.at + 0.75)
 	await _shot("arm_both")
@@ -557,6 +725,85 @@ func _down() -> void:
 	await _through("door", Vector2(130, 520), "street")
 
 
+## We sit on Jake's head and say the floor.
+func _say_floor(n: int) -> void:
+	_ok("he asks which floor", await _until(func(): return h.scene.choice != null and h.scene.choice._t >= 1.0, 12.0))
+	await _wait(0.2)
+	var c = h.scene.choice
+	for corner: Vector2 in [Vector2(-250, -114), Vector2(250, 108)]:
+		_ok_on_screen(corner, h.world.transform * (c.position + corner * c.scale.x))
+	await _tap(h.scene.choice.position + h.scene.choice._at(n - 1) * h.scene.choice.scale.x)
+	_ok("he heard it: %d" % n, h.scene.choice == null and h.me.floor_no == n, str(h.me.floor_no))
+
+
+## With Jake to this floor through all the rooms.
+func _floors(to: int) -> void:
+	what = "floors"
+	for f: int in [to]:
+		h._change("store", "door")
+		h._trip = {"at": -99.0, "f": 0}
+		h.scene.jake.at = -99.0
+		await _wait(0.6)
+		await _rest()
+		await _see(Vector2(1200, 590))
+		await _tap(Vector2(1200, 590))
+		if f == 1:
+			await _until(func(): return h.me.sits)
+			await _wait(0.6)
+			await _tap(Vector2(700, 800))
+			await _rest()
+			_ok("a click beside it: down from his head", h.me.walk.end["seat"] == "" and not h.me.sits and h.scene.choice == null and h.me.position.distance_to(Vector2(700, 800)) < 40.0, str(h.me.position))
+			await _wait(1.0)
+			await _tap(Vector2(1200, 590))
+		await _until(func(): return h.scene.choice != null and h.scene.choice._t >= 1.0)
+		if f == 1:
+			await _wait(0.2)
+			await _shot("ask")
+		await _say_floor(f)
+		for i in 3:
+			if i >= mini(f, 3):
+				break
+			var room: String = ["kitchen", "living", "bedroom"][i]
+			_ok("floor %d: through the %s" % [f, room], await _until(func(): return h.place == room, 5.0), h.place)
+			var t0: float = h._trip["at"] + h.Lift.begins(i + 1)
+			var last := i == mini(f, 3) - 1
+			for t: float in ([0.25, 0.6, 1.0, 1.4, 1.68, 1.8, 2.0, 2.4, 2.9] if last else [0.2, 0.5, 0.9, 1.3, 1.7, 1.95]):
+				await _until(func(): return h.clock >= t0 + t)
+				if h.place == room:
+					await _shot("f%d_%s_%.2f" % [f, room, t])
+		if f < 4:
+			await _rest()
+			_ok("floor %d: thrown off there" % f, h.place == ["kitchen", "living", "bedroom"][f - 1] and h.me.walk.end["zone"] == "floor" and h.me.walk.exit == "" and Walk.is_free(h.place, "floor", h.me.walk.end["p"]), "%s %s" % [h.place, h.me.walk.end])
+			await _wait(0.6)
+			_ok("he is gone from the room", not h.scene.lift.visible)
+		else:
+			_ok("floor 4: into the menu", await _until(func(): return not h.is_open(), 6.0))
+			h.open()
+			await h.entered
+
+
+## Another one is carried through the room we stand in.
+func _past() -> void:
+	what = "past"
+	h._change("kitchen", "trunk")
+	await _wait(0.6)
+	await _rest()
+	h._joined = true
+	h.on_server({"op": "h_in", "nick": "Марси", "p": "kitchen", "e": "jake", "f": 3})
+	var a = h.others["марси"]
+	if _face(1) != null:
+		a.set_player("Марси", _face(1), false)
+	var at: float = h.clock
+	for t: float in [0.5, 1.0, 1.6, 2.0]:
+		await _until(func(): return h.clock >= at + t)
+		await _shot("past_%.2f" % t)
+	h.on_server({"op": "h_out", "nick": "Марси"})
+	await _wait(0.5)
+	_ok("they are gone, he is still in the room", h.others.is_empty() and h.scene.lift.visible)
+	await _until(func(): return not h.scene.lift.visible, 12.0)
+	_ok("then he is pulled back", not h.scene.lift.visible)
+
+
 ## Jake: three ask him one after another; the middle one is us. Then the arrival, and the snail.
 func _jake() -> void:
 	h._change("store", "door")
@@ -573,12 +820,12 @@ func _jake() -> void:
 	var jake = h.scene.jake
 	await _see(Vector2(1200, 590))
 	what = "jake"
-	h._send_to(two[0], {"k": "exit", "id": "jake"})
+	h._send_to(two[0], {"k": "exit", "id": "jake", "f": 1})
 	await _wait(0.35)
 	await _tap(Vector2(1200, 590))
 	_ok("a click on Jake: to him", h.me.walk.exit == "jake", h.me.walk.exit)
 	await _wait(0.2)
-	h._send_to(two[1], {"k": "exit", "id": "jake"})
+	h._send_to(two[1], {"k": "exit", "id": "jake", "f": 1})
 	await _until(func(): return two[0].rides != null)
 	var first: float = jake.at
 	for i in 9:
@@ -591,10 +838,11 @@ func _jake() -> void:
 	_ok("one who waits can go away", h.me.walk.exit == "", h.me.walk.exit)
 	await _tap(Vector2(1200, 590))
 	await _until(func(): return two[1].rides != null)
-	_ok("the next one only when he is back", jake.at - first >= 2.6, str(jake.at - first))
+	_ok("the next one only when he is back", jake.at - first >= 6.0, str(jake.at - first))
 	var second: float = jake.at
 	await _until(func(): return h.me.rides != null)
-	_ok("we are the third", jake.at - second >= 2.6, str(jake.at - second))
+	_ok("we are the third", jake.at - second >= 6.0, str(jake.at - second))
+	await _say_floor(1)
 	what = "jake > kitchen"
 	await _until(func(): return h.clock >= jake.at + 0.95)
 	await _shot("jake_me")

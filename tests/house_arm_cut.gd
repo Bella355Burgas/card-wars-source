@@ -39,7 +39,29 @@ func _initialize() -> void:
 			hand.set_pixel(x, y, c)
 	hand.save_png(ProjectSettings.globalize_path("res://assets/house/jake_hand.png"))
 	_reach()
+	_eyes()
 	quit()
+
+
+## Both eyes open (jake_open.png): in his picture he winks with one; a real wink needs the other look too.
+func _eyes() -> void:
+	var out := img.duplicate() as Image
+	var ink := Color8(20, 16, 14)
+	for y in range(66, 215):
+		for x in range(180, 336):
+			var p := Vector2(x + 0.5, y + 0.5)
+			var nose := (p - Vector2(330, 235)) / Vector2(104, 81)
+			if nose.length() < 1.0 or out.get_pixel(x, y).a < 0.99:
+				continue
+			var c := img.get_pixel(200 + (x * 7 + y * 3) % 60, 430 + (x * 5 + y * 11) % 50)
+			var e := ((p - Vector2(262, 141)) / Vector2(57, 63)).length()
+			c = c.lerp(ink, 1.0 - smoothstep(0.985, 1.015, e))
+			var w := ((p - Vector2(272, 143)) / Vector2(41, 47)).length()
+			c = c.lerp(Color(0.99, 0.99, 0.98), 1.0 - smoothstep(0.98, 1.02, w))
+			var old := img.get_pixel(x, y)
+			c = c.lerp(old, 1.0 - smoothstep(1.0, 1.03, nose.length()))
+			out.set_pixel(x, y, Color(c, 1.0))
+	out.save_png(ProjectSettings.globalize_path("res://assets/house/jake_open.png"))
 
 
 func _soft(p: Vector2) -> Color:

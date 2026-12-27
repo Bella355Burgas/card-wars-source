@@ -43,6 +43,17 @@ func _run() -> void:
 					break
 				await _wait(0.1)
 			print("ICE down in the store: Jake's arm went up: %s" % (jake.arm_at > 0.0))
+		if OS.get_cmdline_user_args().has("--jake"):
+			# on the third floor: Jake comes up with the one who was the first
+			h._change("living", "boards")
+			await _wait(1.0)
+			var lift = h.scene.lift
+			for i in 300:
+				if lift.visible and h.others.size() == 1:
+					break
+				await _wait(0.1)
+			await _wait(1.0)
+			print("JAKE up in the living room: he is here %s, with %s" % [lift.visible, h.others.keys()])
 	await _wait(60.0)
 	quit(1)
 
@@ -72,9 +83,12 @@ func _play() -> void:
 		var jake = h.scene.jake
 		var other = h.others.values()[0] if h.others.size() == 1 else null
 		h.go({"k": "exit", "id": "jake"})
-		while h.me != null and h.me.rides == null:
+		while h.me != null and h.me.rides == null and (other == null or other.rides == null):
 			await process_frame
 		print("JAKE %s: in %s, the other one %s" % [nick, h.place, "went before" if other != null and other.rides != null else "waits" if other != null and other.walk.exit == "jake" else "is not here"])
+		while h.scene.choice == null:
+			await process_frame
+		h._to_floor(2)
 		return
 	if OS.get_cmdline_user_args().has("--die"):
 		h._change("living", "boards")

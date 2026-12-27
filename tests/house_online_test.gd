@@ -2,7 +2,7 @@ extends "res://tests/zoom_test.gd"
 ## One game of the test of the house between several (start house_online_server.gd first):
 ##   godot --path . -s res://tests/house_online_test.gd -- <output_dir> 1 --nick=<nick> --role=a|b|c|late --relay ws://127.0.0.1:18978
 ## a and b want the same seat at the same moment, c clicks 20 times in two seconds and says something; a and b go
-## into the store, a comes back; «late» comes in the middle; c leaves.
+## into the store, a comes back (with --jake both ask Jake at the same moment); «late» comes in the middle; c leaves.
 
 var h
 var nick := ""
@@ -57,6 +57,17 @@ func _play() -> void:
 	while h.busy:
 		await process_frame
 	var seat: String = h.scene.data["seats"][0]["id"]
+	if OS.get_cmdline_user_args().has("--jake") and _arg("role") in ["a", "b"]:
+		await _wait(8.6)
+		h.go({"k": "exit", "id": "door"})
+		await _wait(7.0)
+		var jake = h.scene.jake
+		var other = h.others.values()[0] if h.others.size() == 1 else null
+		h.go({"k": "exit", "id": "jake"})
+		while h.me != null and h.me.rides == null:
+			await process_frame
+		print("JAKE %s: in %s, the other one %s" % [nick, h.place, "went before" if other != null and other.rides != null else "waits" if other != null and other.walk.exit == "jake" else "is not here"])
+		return
 	match _arg("role"):
 		"a":
 			h.go({"k": "seat", "id": seat})

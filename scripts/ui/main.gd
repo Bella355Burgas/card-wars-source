@@ -864,6 +864,11 @@ func show_settings() -> void:
 		_save_setting("ui", "winter", Winter.on)
 		winter.text = _winter_text())
 	left.add_child(winter)
+	var tree := WoodUI.button(_house_text(), UI.PURPLE, 24, bsize)
+	tree.pressed.connect(func():
+		_save_setting("ui", "skip_house", not bool(_load_setting("ui", "skip_house", false)))
+		tree.text = _house_text())
+	left.add_child(tree)
 	var backs := WoodUI.button("Рубашка карт", UI.PURPLE, 24, bsize)
 	backs.pressed.connect(_pick_card_back)
 	left.add_child(backs)
@@ -1209,6 +1214,11 @@ func _set_phone_look(phone: bool) -> void:
 
 func _winter_text() -> String:
 	return "Новый год: " + ("вкл" if Winter.on else "выкл")
+
+
+## «Дом Финна и Джейка» before the menu; the arrow in the menu leads there anyway.
+func _house_text() -> String:
+	return "Дом при запуске: " + ("пропускать" if bool(_load_setting("ui", "skip_house", false)) else "да")
 
 
 func _foil_text() -> String:

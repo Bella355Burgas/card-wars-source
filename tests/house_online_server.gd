@@ -110,7 +110,7 @@ func _compare(nick: String, d: Dictionary) -> void:
 			good = good and b["seat"] == a["i"]
 		elif a.get("k", "") == "go":
 			good = good and b["seat"] == "" and Vector2(b["x"], b["y"]).distance_to(Vector2(a["x"], a["y"])) < 4.0
-	if d["n"] == 6.0 and nick != "Гоша":
+	if d["n"] == 6.0 and nick != "Гоша" and not OS.get_cmdline_user_args().has("--jake"):
 		var on: Array = d["who"].values().filter(func(b): return b["seat"] != "")
 		_ok(where + ": one of the two got the seat", on.size() == 1)
 	_ok(where, good, str(d["who"]) + ("" if good else "  WANT " + str(want)))

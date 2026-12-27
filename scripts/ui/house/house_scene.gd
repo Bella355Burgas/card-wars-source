@@ -5,6 +5,11 @@ extends Node2D
 
 const Places = preload("res://scripts/ui/house/house_places.gd")
 const S_GLOW := preload("res://shaders/house_glow.gdshader")
+const S_PART := preload("res://shaders/house_part.gdshader")
+const Masks = preload("res://scripts/ui/house/house_masks.gd")
+const Jake = preload("res://scripts/ui/house/house_jake.gd")
+const Snail = preload("res://scripts/ui/house/house_snail.gd")
+const MASKS := "res://assets/house/masks/%s.png"
 const S_SCREEN := preload("res://shaders/house_screen.gdshader")
 const BMO := "res://assets/tutorial/characters/bmo_default.png"      # the picture of the game's own art pack
 const BAND := 200                    # z of the front parts: BAND, 2 * BAND...; the avatars between them
@@ -22,6 +27,8 @@ var data: Dictionary = {}
 var tex: Texture2D = null
 var players: Node2D = null
 var bmo: Node2D = null
+var jake: Jake = null
+var snail: Snail = null
 var door := 0.0:                     # how far the door is open, 0..1
 	set(v):
 		if v != door:
@@ -62,6 +69,20 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 			"bmo":
 				node = _make_bmo(menu)
 				node.z_index = z
+			"jake":
+				jake = Jake.new()
+				node = jake
+				node.z_index = z
+				add_child(node)
+			_ when Masks.RECTS.has(place + "/" + f["id"]):
+				node = _mask(place + "/" + f["id"], z)
+				var m := ShaderMaterial.new()
+				m.shader = S_PART
+				m.set_shader_parameter("picture", tex)
+				var r: Rect2 = Masks.RECTS[place + "/" + f["id"]]
+				var size: Vector2 = data["size"]
+				m.set_shader_parameter("box", Vector4(r.position.x / size.x, r.position.y / size.y, r.size.x / size.x, r.size.y / size.y))
+				node.material = m
 			_:
 				if f["id"] == "die":
 					_layer(_draw_die_floor.bind(PackedVector2Array(f["poly"])), 1)
@@ -72,6 +93,19 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 		z += BAND
 	players = Node2D.new()
 	add_child(players)
+
+
+## A mask of house_masks.gd on its place in the picture.
+func _mask(id: String, z: int) -> Node2D:
+	var t: Texture2D = load(MASKS % id.replace("/", "_"))
+	return _layer(func(on: Node2D): on.draw_texture_rect(t, Masks.RECTS[id], false), z)
+
+
+func add_snail() -> void:
+	snail = Snail.new()
+	snail.setup(place)
+	add_child(snail)
+	snail.z_index = z_for({"p": snail.from, "g": (snail.from.y + snail.to.y) * 0.5, "z": ""})
 
 
 func _layer(draws: Callable, z: int) -> Node2D:
@@ -139,7 +173,22 @@ func _glow(e: Dictionary) -> void:
 	var mats := []
 	var top := INF
 	var bottom := -INF
-	var shapes: Array = e.get("glow", [])
+	var masks := Places.glow_masks(place, e["id"])
+	for id: String in masks:
+		top = minf(top, Masks.RECTS[id].position.y)
+		bottom = maxf(bottom, Masks.RECTS[id].end.y)
+	var over: bool = e.has("arrow") or e.get("under", "") == "top"
+	for id: String in masks:
+		var g := _mask(id, TOP - 60 if over else 2)
+		var m := ShaderMaterial.new()
+		m.shader = S_GLOW
+		m.set_shader_parameter("masked", true)
+		m.set_shader_parameter("wide", data["size"].x / 1600.0)
+		m.set_shader_parameter("way", e.get("way", 0.0))
+		m.set_shader_parameter("span", Vector2(top, bottom))
+		g.material = m
+		mats.append(m)
+	var shapes: Array = e.get("glow", []) if masks.is_empty() else []
 	if e.has("arrow"):
 		# the way down where nothing is painted: a soft arrow
 		var c: Vector2 = e["arrow"]
@@ -161,12 +210,14 @@ func _glow(e: Dictionary) -> void:
 		# over the walls that cover the avatars, under the avatars on their way out
 		var n := _layer(func(on: Node2D):
 			for k in 4:
-				on.draw_polyline(line, Color(1.0, 0.93, 0.55, [0.12, 0.18, 0.35, 0.95][k]), [15.0, 9.5, 5.5, 2.4][k] * w, true), 2 if not e.has("arrow") and e.get("under", "") != "top" else TOP - 60)
+				on.draw_polyline(line, Color(1.0, 0.93, 0.55, [0.12, 0.18, 0.35, 0.95][k]), [15.0, 9.5, 5.5, 2.4][k] * w, true), TOP - 60 if over else 2)
 		n.material = m
 	_glows[e["id"]] = mats
 
 
 func hover(exit_id: String) -> void:
+	if jake != null:
+		jake.peeks = exit_id == "jake"
 	for id: String in _glows:
 		for m: ShaderMaterial in _glows[id]:
 			m.set_shader_parameter("hover", 1.0 if id == exit_id else 0.0)
@@ -250,7 +301,13 @@ func rock(now: float, number: int) -> void:
 	tw.tween_callback(_number.queue_free)
 
 
-func tick(now: float) -> void:
+func tick(now: float, delta := 0.0) -> void:
+	if jake != null:
+		jake.tick(now)
+		# on the way he is over all of the room, but under the edge of the hatch
+		jake.z_index = _z_of("hatch") - BAND + 1 if Jake.stretch(now - jake.at) > 0.04 else _z_of("jake")
+	if snail != null:
+		snail.tick(now, delta)
 	var t := now - _toy_at
 	if _die != null and t < 1.4:
 		var base := Vector2(349, 716)

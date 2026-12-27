@@ -21,6 +21,10 @@ var mine := false
 var av := ""                         # the version of the avatar on the server
 var place := ""
 var walk: Walk = null
+var rides: Walk = null               # the way on which Jake has taken it
+var waits: Walk = null               # the way on which it waits for Jake, since then
+var waits_at := 0.0
+var foot := Vector2.ZERO             # where it jumps on him from
 var walk_at := 0.0                   # clock of the house when it started
 var scene = null                     # house_scene.gd it is in: tells what covers it
 var d := 60.0
@@ -73,6 +77,11 @@ func start(w: Walk, now: float) -> void:
 	_came = false
 	_mat.set_shader_parameter("dark", 0.0)
 	tick(now)
+
+
+## It is looked at once more though it stands still: it has come into another picture.
+func wake() -> void:
+	_still = false
 
 
 func moving(now: float) -> bool:

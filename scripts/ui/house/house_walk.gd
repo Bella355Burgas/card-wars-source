@@ -8,6 +8,7 @@ extends RefCounted
 ## so a jump onto a high thing is higher and longer than one over a step, and a fall from it is faster.
 
 const Places = preload("res://scripts/ui/house/house_places.gd")
+const Jake = preload("res://scripts/ui/house/house_jake.gd")
 const SPEED := 6.2                   # sizes of an avatar a second, rolling
 const GRAVITY := 15.0                # sizes of an avatar a second a second
 const CLEAR := 0.38                  # ... it jumps so far over the higher end of the jump
@@ -21,6 +22,7 @@ var length := 0.0
 var legs: Array = []                 # {"t", "s", "kind", ..., "end": the state after it, "locked"}
 var end := {}                        # {"zone", "p", "lift", "seat"}: where it stands after it
 var exit := ""                       # it goes out through this exit
+var begin := {}                      # where it stood before it
 var _now := {}                       # while it is made: where the avatar is
 
 
@@ -31,6 +33,7 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 	var w = new()
 	w.place = p_place
 	w._now = {"zone": from["zone"], "p": from["p"], "lift": from["lift"], "seat": ""}
+	w.begin = w._now.duplicate()
 	if from.get("seat", "") != "":
 		w._leave_seat(Places.seat_of(p_place, from["seat"]))
 	var turn: float = from.get("turn", 0.0)
@@ -44,7 +47,7 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 			w._take_seat(s)
 		"exit":
 			var e := Places.exit_of(p_place, goal["id"])
-			w._go(e["zone"], e["foot"], turn, moving)
+			w._go(e["zone"], goal.get("foot", e["foot"]), turn, moving)
 			w._leave(e)
 	w.end = w._now
 	return w
@@ -68,7 +71,10 @@ static func arrive(p_place: String, exit_id: String):
 		w._now["zone"] = e["zone"]
 		w._roll_to(e["land"], 0.0, false)
 	else:
-		w._jump(e["land"], zone_lift, 1.0, e.get("under", ""), 0.5, 0.75 if e["kind"] == "bmo" else 0.4, 1.0 if e["kind"] == "bmo" else 0.0)
+		var high: float = {"bmo": 0.75, "fly": 1.7}.get(e["kind"], 0.4)
+		w._jump(e["land"], zone_lift, 1.0, e.get("under", ""), 0.3 if e["kind"] == "fly" else 0.5, high, {"bmo": 1.0, "fly": 2.0}.get(e["kind"], 0.0))
+		if e["kind"] == "bmo":
+			w.legs[-1]["grows"] = true
 		w._now["zone"] = zone
 		w.legs[-1]["end"] = w._now.duplicate()
 	w.end = w._now
@@ -98,7 +104,7 @@ func _add(leg: Dictionary, seconds: float) -> void:
 
 func _take_seat(s: Dictionary) -> void:
 	for r: Array in s.get("rungs", []):
-		_jump(Vector2(r[0], r[1]), float(r[2]) - float(r[1]), 1.2, "", 1.0, 0.2)
+		_jump(Vector2(r[0], r[1]), float(r[2]) - float(r[1]), 1.2, "over:" + s["on"] if s.has("on") else "", 1.0, 0.2)
 		legs[-1]["locked"] = true
 	_jump(s["at"], s["lift"], 1.0, "over:" + s["on"] if s.has("on") else "", 1.0, CLEAR)
 	_now["seat"] = s["id"]
@@ -112,9 +118,9 @@ func _leave_seat(s: Dictionary) -> void:
 	var rungs: Array = s.get("rungs", []).duplicate()
 	rungs.reverse()
 	for r: Array in rungs:
-		_jump(Vector2(r[0], r[1]), float(r[2]) - float(r[1]), 1.2, "", 1.0, 0.2)
+		_jump(Vector2(r[0], r[1]), float(r[2]) - float(r[1]), 1.2, over, 1.0, 0.2)
 		legs[-1]["locked"] = true
-	_jump(s["from"], Places.lift(place, s["zone"]), 1.0, over, 0.7, CLEAR * 0.7)
+	_jump(s["from"], Places.lift(place, s["zone"]), 1.0, over, 1.0 if not rungs.is_empty() else 0.7, CLEAR * 0.7)
 
 
 func _leave(e: Dictionary) -> void:
@@ -122,6 +128,15 @@ func _leave(e: Dictionary) -> void:
 	if e.get("door", false):
 		_jump(Vector2(e["out"][0], e["out"][1]), 0.0, 1.0, e["under"], 1.0, 0.1)
 		legs[-1]["fade"] = true
+	elif e["id"] == "jake":
+		# onto his head, then he takes us up (house.gd holds us before the jump while he carries another one)
+		var on := Jake.perch(0.0)
+		_jump(Vector2(on.x, Jake.FLOOR), on.y - Jake.FLOOR, 1.0, "top", 1.0, 0.5)
+		_now = _now.duplicate()
+		_add({"kind": "ride"}, Jake.RIDE)
+		legs[-1]["locked"] = true
+		legs[-2]["locked"] = true
+		return
 	else:
 		for r: Array in e.get("rungs", []):
 			_jump(Vector2(r[0], r[1]), float(r[2]) - float(r[1]), e.get("quick", 1.0), e.get("under", ""), 1.0, 0.16)
@@ -265,14 +280,17 @@ func at(t: float) -> Dictionary:
 		var under: float = l["la"] if (k < 0.35 if l["lb"] > l["la"] else k < 0.6) else l["lb"]
 		var squash := 0.2 * maxf(0.0, 1.0 - k * 8.0) + 0.16 * maxf(0.0, k * 8.0 - 7.0) - 0.1 * sin(k * PI)
 		var z: String = l["z"] if k <= l["zk"] else ""
-		if z.begins_with("over:") and l["lb"] > l["la"] and k < 0.3:
+		if z.begins_with("over:") and l["lb"] > l["la"] and k < 0.3 and l["la"] < 60.0:
 			z = ""
 		var d := Places.diameter(place, g.y)
 		if l.has("suck"):
 			d *= 1.0 - 0.93 * smoothstep(0.35, 1.0, k)
-		elif l["spin"] != 0.0:
+		elif l.has("grows"):
 			d *= lerpf(0.1, 1.0, smoothstep(0.0, 0.45, k))
 		return {"p": g - Vector2(0, h), "g": g.y, "h": maxf(0.0, h - under), "d": d, "turn": l["spin"] * TAU * k, "squash": squash, "z": z, "leg": i}
+	if l["kind"] == "ride":
+		var on := Jake.perch(t - l["t"])
+		return {"p": on, "g": Jake.FLOOR, "h": 400.0, "d": Places.diameter(place, Jake.FLOOR) * lerpf(1.0, 0.8, k), "turn": 0.0, "squash": 0.14 * sin(minf(k * 5.0, 1.0) * PI), "z": "hatch", "leg": i}
 	var e2 := k
 	if l["moving"]:
 		e2 = 1.0 - pow(1.0 - k, 1.35)
@@ -294,6 +312,8 @@ func at(t: float) -> Dictionary:
 func turn_off(t: float) -> Dictionary:
 	if legs.is_empty() or t >= length:
 		return {"wait": 0.0, "from": end}
+	if t < 0.0:
+		return {"wait": 0.0, "from": begin}
 	var i := _leg(t)
 	if legs[i]["kind"] == "roll":
 		var s := at(t)

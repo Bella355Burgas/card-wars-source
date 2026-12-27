@@ -1,0 +1,216 @@
+extends Node2D
+## Jake lies in the gold of the first floor and sleeps. Somebody jumps on his head: he wakes up, stretches to the
+## hatch, throws them out on the kitchen (house_walk.gd has the "ride" of an avatar) and pulls himself back.
+## He is the picture of the game's own card (tests/house_jake_cut.gd) laid along a line: below his arms a band of
+## plain fur is pulled as long as it takes. It is drawn anew only while he moves; asleep he breathes by his scale.
+
+const ASLEEP := preload("res://assets/house/jake_asleep.png")
+const AWAKE := preload("res://assets/house/jake.png")
+const SIZE := Vector2(560, 800)      # of the picture
+const K := 0.36                      # pixels of the place in one of the picture
+const AXIS := 262.0                  # x of the middle of his body in it
+const BAND_TOP := 456.0              # the fur between these two lines is what stretches
+const BAND_LOW := 470.0
+const INK := Color8(34, 24, 14)
+const EDGES := [107.0, 421.0]        # the ink on both sides of him there
+const FUR := [117.0, 413.0]          # only fur between these
+const TOP := 16.0                    # the top of his head
+const HEAD := 190.0                  # the middle of his head, and its half width
+const HEAD_R := 172.0
+const HIP := Vector2(1262, 622)      # where the band begins when he lies
+const LIES := -1.22                  # how he lies: the turn from upright, to the left
+const HATCH := Vector2(1512, 262)    # his arms are here when his head is out on the kitchen
+const FLOOR := 662.0                 # the line of the floor under him
+
+const WAKE := 0.28                   # seconds from the landing on his head
+const UP := 1.05                     # so long he stretches
+const RIDE := WAKE + UP              # the avatar is gone then
+const HOLD := 0.35
+const DOWN := 0.95
+const WOBBLE := 0.9
+const BUSY := RIDE + HOLD + DOWN + 0.15      # the next one can jump then
+
+var at := -99.0                      # clock of the house when somebody landed on his head
+var peeks := false                   # the pointer is on him: he opens an eye
+var _tex: Texture2D = ASLEEP
+var _drawn := -1.0
+var _gold: Node2D = null
+
+
+# ---------------------------------------------------------------- where he is
+
+## How far he is stretched (0..1, a little over it at the ends) `t` seconds after the landing.
+static func stretch(t: float) -> float:
+	if t < 0.0:
+		return 0.0
+	if t < WAKE:
+		return -0.045 * sin(t / WAKE * PI)
+	t -= WAKE
+	if t < UP:
+		var k := t / UP
+		return k * k * (3.0 - 2.0 * k)
+	t -= UP + HOLD
+	if t < 0.0:
+		return 1.0
+	if t < DOWN:
+		var k := t / DOWN
+		return 1.0 - k * k * (3.0 - 2.0 * k)
+	t -= DOWN
+	return -0.05 * exp(-t * 5.0) * sin(t * 16.0) if t < WOBBLE else 0.0
+
+
+## The point his arms are over, and the turn of his head there.
+static func _chest(s: float) -> Array:
+	var up := maxf(s, 0.0)
+	var from := HIP + Vector2(0, -(BAND_LOW - BAND_TOP) * K).rotated(LIES)
+	# first up from the gold, then in a bow to the hatch
+	var a := from
+	var b := from + Vector2(-50, -170)
+	var c := Vector2(1575, 470)
+	var p := a.bezier_interpolate(b, c, HATCH, up)
+	var turn := lerpf(LIES, 0.0, smoothstep(0.0, 0.42, up)) + 0.24 * sin(PI * clampf((up - 0.35) / 0.65, 0.0, 1.0))
+	if s < 0.0:
+		p += Vector2(0, -s * 90.0)
+	return [p, turn]
+
+
+static func _thin(s: float) -> float:
+	return lerpf(1.0, 0.8, clampf(s, 0.0, 1.0))
+
+
+## Where an avatar stands on his head: always on the side that is up.
+static func perch(t: float) -> Vector2:
+	var c := _chest(stretch(t))
+	var k := K * _thin(stretch(t))
+	var middle: Vector2 = c[0] + Vector2(0, -(BAND_TOP - HEAD) * k).rotated(c[1])
+	return middle + Vector2(0, -HEAD_R * k)
+
+
+# ---------------------------------------------------------------- drawing
+
+## The gold he has raked over his belly: it stays when he stretches.
+func _init() -> void:
+	_gold = Node2D.new()
+	_gold.z_index = 1
+	_gold.draw.connect(_draw_gold)
+	add_child(_gold)
+
+
+func _draw_gold() -> void:
+	var line := Curve2D.new()
+	for p: Array in [[Vector2(1128, 676), Vector2(18, -10)], [Vector2(1186, 652), Vector2(24, -6)], [Vector2(1238, 628), Vector2(22, -8)], [Vector2(1296, 624), Vector2(22, 4)], [Vector2(1340, 652), Vector2(14, 14)], [Vector2(1372, 690), Vector2(4, 8)], [Vector2(1330, 702), Vector2(-30, 3)], [Vector2(1240, 700), Vector2(-36, -2)], [Vector2(1160, 692), Vector2(-20, -3)], [Vector2(1128, 676), Vector2(-4, -8)]]:
+		line.add_point(p[0], -p[1], p[1])
+	var pts := line.tessellate(4, 3)
+	pts.remove_at(pts.size() - 1)
+	_gold.draw_colored_polygon(pts, Color8(247, 170, 12))
+	var low := PackedVector2Array([Vector2(1100, 684), Vector2(1190, 684), Vector2(1290, 690), Vector2(1400, 676), Vector2(1400, 720), Vector2(1100, 720)])
+	for p in Geometry2D.intersect_polygons(pts, low):
+		_gold.draw_colored_polygon(p, Color8(222, 136, 10))
+	for c: Vector2 in [Vector2(1180, 670), Vector2(1222, 652), Vector2(1262, 676), Vector2(1290, 644), Vector2(1322, 672), Vector2(1156, 682)]:
+		for k: Array in [[8.0, Color8(176, 100, 14)], [6.4, Color8(255, 212, 26)]]:
+			_gold.draw_set_transform(c, -0.1, Vector2(1.0, 0.64))
+			_gold.draw_circle(Vector2.ZERO, k[0], k[1], true, -1.0, true)
+	_gold.draw_set_transform(Vector2.ZERO)
+	pts.append(pts[0])
+	_gold.draw_polyline(pts, Color8(168, 92, 14), 2.6, true)
+
+
+func hit(p: Vector2) -> bool:
+	return Geometry2D.is_point_in_polygon(p, _hull())
+
+
+func _hull() -> PackedVector2Array:
+	var r := PackedVector2Array()
+	for q: Vector2 in [Vector2(100, 420), Vector2(85, 230), Vector2(150, 80), Vector2(280, 20), Vector2(420, 70), Vector2(505, 190), Vector2(480, 390), Vector2(425, 500), Vector2(400, 780), Vector2(125, 780)]:
+		r.append(HIP + ((q - Vector2(AXIS, BAND_LOW)) * K).rotated(LIES))
+	return r
+
+
+func moving(now: float) -> bool:
+	return now - at < RIDE + HOLD + DOWN + WOBBLE
+
+
+func tick(now: float) -> void:
+	var t := now - at
+	var tex := AWAKE if t < RIDE + HOLD + DOWN + 0.6 or peeks or fmod(now, 8.0) > 7.2 else ASLEEP      # now and then he looks who is here
+	if tex != _tex:
+		_tex = tex
+		queue_redraw()
+	if moving(now):
+		_drawn = t
+		queue_redraw()
+	elif _drawn >= 0.0:
+		_drawn = -1.0
+		queue_redraw()
+	# he breathes, on the gold he lies on
+	var s := sin(now * 1.7) * 0.012 if _drawn < 0.0 else 0.0
+	transform = Transform2D(0.0, Vector2(1.0 + s * 0.4, 1.0 + s), 0.0, Vector2(HIP.x * -s * 0.4, FLOOR * -s))
+	_gold.transform = transform.affine_inverse()
+
+
+func _draw() -> void:
+	var s := stretch(_drawn) if _drawn >= 0.0 else 0.0
+	var c := _chest(s)
+	_shadow()
+	# the lines across him: [the middle, the way along him, the line of the picture, how wide]
+	var rows := []
+	var along := Vector2.UP.rotated(LIES)
+	# on the way up his back leaves the gold steeper than he lies (the gold hides the bend)
+	var steep := lerpf(0.0, 1.0, smoothstep(0.0, 0.5, s))
+	for i in 9:
+		var v := lerpf(SIZE.y - 4.0, BAND_LOW, i / 8.0)
+		rows.append([HIP - along * (v - BAND_LOW) * K, along.rotated(steep * 0.75 * smoothstep(0.55, 1.0, i / 8.0)), v, K])
+	along = along.rotated(steep * 0.75)
+	var chest: Vector2 = c[0]
+	var head := Vector2.UP.rotated(c[1])
+	var far := HIP.distance_to(chest)
+	var k1 := K * _thin(s)
+	if far > 12.0:
+		var pull := far * 0.42
+		var a := HIP + along * pull
+		var b := chest - head * pull
+		var narrow := lerpf(1.0, 0.5, clampf(far / 260.0, 0.0, 1.0))
+		for i in range(1, 28):
+			var u := i / 28.0
+			var p := HIP.bezier_interpolate(a, b, chest, u)
+			var way := HIP.bezier_derivative(a, b, chest, u).normalized()
+			var w := lerpf(K, k1, u) * lerpf(narrow, 1.0, pow(absf(u * 2.0 - 1.0), 3.0))
+			rows.append([p, way, lerpf(BAND_LOW, BAND_TOP, u), w, true])
+	if far > 12.0:
+		rows[8].append(true)
+	for i in 13:
+		var v := lerpf(BAND_TOP, 2.0, i / 12.0)
+		rows.append([chest + head * (BAND_TOP - v) * k1, head, v, k1])
+	# the ink of what is stretched is drawn by itself, as two smooth lines
+	var ink := [PackedVector2Array(), PackedVector2Array()]
+	for i in range(1, rows.size()):
+		var a: Array = rows[i - 1]
+		var b: Array = rows[i]
+		var fur: bool = a.size() > 4 and far > 110.0
+		var x: Array = EDGES if fur else [0.0, SIZE.x]
+		var u: Array = FUR if fur else x
+		var pts := PackedVector2Array([_on(a, x[0]), _on(a, x[1]), _on(b, x[1]), _on(b, x[0])])
+		var uvs := PackedVector2Array([Vector2(u[0], a[2]) / SIZE, Vector2(u[1], a[2]) / SIZE, Vector2(u[1], b[2]) / SIZE, Vector2(u[0], b[2]) / SIZE])
+		for three: Array in [[0, 1, 2], [0, 2, 3]]:
+			draw_primitive(PackedVector2Array(three.map(func(n): return pts[n])), PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE]), PackedVector2Array(three.map(func(n): return uvs[n])), _tex)
+		if fur:
+			for e in 2:
+				for q: Vector2 in [pts[e], pts[2 if e == 1 else 3]]:
+					# on the inner side of a bend the rows cross: what goes back is left out
+					if ink[e].is_empty() or (q - ink[e][-1]).dot(b[1]) > 0.5:
+						ink[e].append(q)
+	for l: PackedVector2Array in ink:
+		if l.size() > 1:
+			draw_polyline(l, INK, 2.8, true)
+
+
+## The point of a row at this x of the picture.
+static func _on(row: Array, x: float) -> Vector2:
+	return row[0] - (row[1] as Vector2).orthogonal() * (x - AXIS) * row[3]
+
+
+func _shadow() -> void:
+	draw_set_transform(Vector2(1262, 664), 0.1, Vector2(1.0, 0.16))
+	for i in 4:
+		draw_circle(Vector2.ZERO, 178.0 - 22.0 * i, Color(0.25, 0.1, 0.0, 0.1))
+	draw_set_transform(Vector2.ZERO)

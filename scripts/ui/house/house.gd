@@ -16,6 +16,7 @@ const Main = preload("res://scripts/ui/main.gd")
 const Places = preload("res://scripts/ui/house/house_places.gd")
 const Walk = preload("res://scripts/ui/house/house_walk.gd")
 const Scene = preload("res://scripts/ui/house/house_scene.gd")
+const Jake = preload("res://scripts/ui/house/house_jake.gd")
 const HouseAvatar = preload("res://scripts/ui/house/house_avatar.gd")
 const Avatar = preload("res://scripts/net/avatar.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
@@ -63,6 +64,7 @@ var _to_send := {}
 var _said_at := -9.0
 var _bots := {}                      # nick -> clock when it does something next
 var _shake := 0.0
+var _snail_in := ""                   # the place where the snail hides this time
 
 
 func _init(main: Main) -> void:
@@ -84,7 +86,7 @@ static func wanted(main: Main) -> bool:
 	for a: String in OS.get_cmdline_args():
 		if main.is_launch_file(a):
 			return false
-	# TODO: the setting «Пропускать заставку» writes this value (settings.cfg, [ui] skip_house)
+	# «Дом при запуске» in the settings
 	return not bool(main._load_setting("ui", "skip_house", false))
 
 
@@ -131,6 +133,8 @@ func open(from_menu := false) -> void:
 	root.resized.connect(func(): _camera(0.0, true))
 	clock = 0.0
 	busy = true
+	if _snail_in == "" or not from_menu:
+		_snail_in = Places.ORDER.pick_random()
 	_next = {}
 	_shake = 0.0
 	me = _avatar(m.account.nick if m.account.logged_in() else "", m.account.texture() if m.account.logged_in() else null, true)
@@ -223,6 +227,8 @@ func _show(p: String) -> void:
 	scene = Scene.new()
 	scene.setup(p, _texture(p), menu_shot)
 	world.add_child(scene)
+	if p == _snail_in:
+		scene.add_snail()
 	_hover_exit = ""
 	_enter(me, p)
 	for a: HouseAvatar in others.values():
@@ -233,6 +239,7 @@ func _show(p: String) -> void:
 
 func _enter(a: HouseAvatar, p: String) -> void:
 	a.place = p
+	a.wake()
 	if p == place and scene != null:
 		if a.get_parent() == null:
 			scene.players.add_child(a)
@@ -355,6 +362,10 @@ func _input(e: InputEvent) -> void:
 			a.hover(a != me and a.hit(at))
 			if a.hit(at):
 				return
+	if scene.snail != null and scene.snail.hit(at):
+		scene.snail.poke(clock)
+		UI.sfx("floop", 0.05, -6.0)
+		return
 	go(goal_at(at))
 
 
@@ -362,6 +373,8 @@ func _input(e: InputEvent) -> void:
 func goal_at(at: Vector2) -> Dictionary:
 	if scene.on_bmo(at):
 		return {"k": "exit", "id": "bmo"}
+	if scene.jake != null and scene.jake.hit(at):
+		return {"k": "exit", "id": "jake"}
 	var best := {}
 	var near := INF
 	for s: Dictionary in scene.data["seats"]:
@@ -428,7 +441,7 @@ func _do_next() -> void:
 		return
 	var n := _next
 	_next = {}
-	me.start(Walk.plan(place, n["from"], n["goal"]), clock)
+	me.start(Walk.plan(place, n["from"], _by_jake(n["goal"], me)), clock)
 	_tell(n["goal"])
 
 
@@ -447,13 +460,16 @@ func _point() -> void:
 	var id := ""
 	var hand := false
 	if top == null:
-		if scene.on_bmo(at):
+		if scene.on_bmo(at) or scene.snail != null and scene.snail.hit(at):
 			hand = true
 		for e: Dictionary in scene.data["exits"]:
 			for poly: Array in e["click"]:
 				if Places.inside(poly, at):
 					id = e["id"]
 					hand = true
+		if scene.jake != null and scene.jake.hit(at):
+			id = "jake"
+			hand = true
 	root.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if hand else Control.CURSOR_ARROW
 	if id != _hover_exit:
 		_hover_exit = id
@@ -480,6 +496,52 @@ func _on_arrived(a: HouseAvatar) -> void:
 		_go_out(a.walk.exit)
 	else:
 		_gone(a)
+
+
+## Jake carries one at a time: who comes to him while he is busy waits before the jump; then they go one by one.
+func _jake_line(delta: float) -> void:
+	if scene.jake == null:
+		return
+	var line := []
+	for a: HouseAvatar in _here():
+		if a.walk == null or a.walk.exit != "jake" or a.rides == a.walk:
+			continue
+		if clock - a.walk_at + delta < a.walk.legs[-2]["t"]:
+			continue
+		if a.waits != a.walk:
+			a.waits = a.walk
+			a.waits_at = clock
+		line.append(a)
+	if line.size() > 1:
+		line.sort_custom(func(x, y): return x.waits_at < y.waits_at)
+	for a: HouseAvatar in line:
+		var hop: Dictionary = a.walk.legs[-2]
+		var lands: float = clock + hop["s"]
+		if lands < scene.jake.at + Jake.BUSY:
+			a.walk_at = clock - hop["t"] + 0.001
+			continue
+		a.rides = a.walk
+		a.walk_at = clock - hop["t"]
+		scene.jake.at = lands
+		if a == me:
+			m.get_node("/root/Sfx").hero_voice("jake", "floop", 1.0, true)
+		UI.sfx("floop", 0.05, 0.0 if a == me else -8.0)
+
+
+## Those who come to Jake while others are there stop beside them, not on them.
+func _by_jake(goal: Dictionary, who: HouseAvatar) -> Dictionary:
+	if goal["k"] == "exit" and goal["id"] == "jake":
+		var foot: Vector2 = Places.exit_of(place, "jake")["foot"]
+		var free := func(p: Vector2) -> bool:
+			return not _here().any(func(a): return a != who and a.walk != null and a.rides != a.walk and a.walk.exit == "jake" and a.foot.distance_to(p) < 60.0)
+		for by: Vector2 in [Vector2.ZERO, Vector2(-70, 65), Vector2(75, 85), Vector2(-115, -20), Vector2(-15, 150), Vector2(-170, 90), Vector2(150, 130)]:
+			if free.call(foot + by):
+				foot += by
+				break
+		who.foot = foot
+		goal = goal.duplicate()
+		goal["foot"] = foot
+	return goal
 
 
 ## The door of the street and of the store opens before the one who comes to it.
@@ -884,13 +946,13 @@ func _bot_tick() -> void:
 		var luck := randf()
 		if a.place != place:
 			if luck < 0.3:
-				var e: Dictionary = data["exits"].pick_random()
+				var e: Dictionary = data["exits"].filter(func(x): return not x.has("hidden")).pick_random()
 				if e["to"] != "menu":
 					_bot_in(a, e["to"], e["at"])
 			continue
 		var goal := {}
 		if luck < 0.22 and not busy:
-			goal = {"k": "exit", "id": data["exits"].pick_random()["id"]}
+			goal = {"k": "exit", "id": data["exits"].filter(func(e): return not e.has("hidden")).pick_random()["id"]}
 		elif luck < 0.45:
 			var s: Dictionary = data["seats"].pick_random()
 			if _taken(s["id"]) == null and me.walk.end["seat"] != s["id"]:
@@ -925,17 +987,18 @@ class Ticker extends Node:
 		h.clock += delta
 		h._do_next()
 		h._flush()
+		h._jake_line(delta)
 		for a in h.others.values():
 			if a.has_meta("next") and h.clock >= a.get_meta("next")["at"]:
 				var n: Dictionary = a.get_meta("next")
 				a.remove_meta("next")
-				a.start(Walk.plan(a.place, n["from"], n["goal"]), h.clock)
+				a.start(Walk.plan(a.place, n["from"], h._by_jake(n["goal"], a) if a.place == h.place else n["goal"]), h.clock)
 			if a.place == h.place:
 				a.tick(h.clock)
 		if h.me.walk != null:
 			h.me.tick(h.clock)
 		h._doors()
-		h.scene.tick(h.clock)
+		h.scene.tick(h.clock, delta)
 		h._camera(delta)
 		h._take_loaded()
 		if h.fakes:

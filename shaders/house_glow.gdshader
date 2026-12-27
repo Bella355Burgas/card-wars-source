@@ -1,17 +1,38 @@
 shader_type canvas_item;
-// The outline of what can be clicked: it winks now and then, brighter under the pointer. A light runs along
-// it up or down (way), where the ladder leads.
+// The outline of what can be clicked, along the ink of the thing itself: a mask of it (tests/house_masks.gd) gives the
+// line and the light round it. Every PERIOD seconds a light runs along it once, up or down (way), where the ladder
+// leads; under the pointer it is all lit.
 uniform float way = 0.0;
 uniform float hover = 0.0;
-uniform vec2 span = vec2(0.0, 100.0);      // the top and the bottom of the outline
+uniform vec2 span = vec2(0.0, 100.0);      // the top and the bottom of all of the outline
+uniform float wide = 1.0;                  // pixels of the picture in a unit of the line
+uniform bool masked = false;
 varying float y;
+const float PERIOD = 7.0;
 
 void vertex() {
 	y = (VERTEX.y - span.x) / max(span.y - span.x, 1.0);
 }
 
 void fragment() {
-	float wink = 0.5 + 0.5 * sin(TIME * 2.4);
-	float run = way == 0.0 ? wink : pow(0.5 + 0.5 * cos((y * way + TIME * 0.42) * 6.2831), 4.0);
-	COLOR.a *= mix(0.12 + 0.6 * run * (way == 0.0 ? 1.0 : 1.15), 0.75 + 0.25 * run, hover);
+	float t = mod(TIME, PERIOD);
+	float wink = smoothstep(0.0, 0.5, t) * (1.0 - smoothstep(0.7, 1.6, t));
+	float at = way > 0.0 ? 1.2 - t / 1.6 * 1.4 : -0.2 + t / 1.6 * 1.4;
+	float run = way == 0.0 ? wink : exp(-pow((y - at) * 4.5, 2.0)) * step(t, 1.7);
+	float power = mix(0.85 * run, 0.85, hover);
+	if (masked) {
+		vec2 px = TEXTURE_PIXEL_SIZE * wide;
+		float in_ = texture(TEXTURE, UV).r;
+		float line = 0.0;
+		float halo = 0.0;
+		for (int i = 0; i < 12; i++) {
+			vec2 d = vec2(cos(float(i) * 0.5236), sin(float(i) * 0.5236)) * px;
+			line = max(line, texture(TEXTURE, UV + d * 1.7).r);
+			halo += texture(TEXTURE, UV + d * 4.0).r + texture(TEXTURE, UV + d * 7.0).r;
+		}
+		line *= 1.0 - in_;
+		halo *= (1.0 - in_) / 24.0;
+		COLOR = vec4(1.0, 0.93, 0.55, clamp(line * 0.95 + halo * 0.8, 0.0, 1.0));
+	}
+	COLOR.a *= power;
 }

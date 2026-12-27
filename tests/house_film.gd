@@ -35,6 +35,7 @@ func _to(p: Vector2, place: String) -> void:
 
 
 func _run() -> void:
+	main.house._snail_in = "store"
 	create_timer(120.0).timeout.connect(quit)
 	await _wait(0.3)
 	main.social.set_process(false)
@@ -55,8 +56,11 @@ func _one() -> void:
 	h.say("Я первый!")
 	await _wait(1.0)
 	await _to(Vector2(848, 836), "store")
+	h.scene.snail.poke(h.clock)
+	await _wait(0.6)
 	await _tap(Vector2(1026, 480), 0.4)
-	await _to(Vector2(1450, 560), "kitchen")
+	await _wait(0.8)
+	await _to(Vector2(1200, 590), "kitchen")
 	await _tap(Vector2(808, 275), 0.7)
 	await _tap(Vector2(1085, 405), 0.4)
 	await _to(Vector2(560, 412), "living")

@@ -1,0 +1,31 @@
+extends RefCounted
+## Made by tests/house_masks.gd: where the masks of assets/house/masks lie in the pictures of the places.
+
+const RECTS := {
+	"kitchen/trunk_0": Rect2(503, 375, 111, 82),
+	"kitchen/trunk_1": Rect2(490, 300, 111, 80),
+	"kitchen/trunk_2": Rect2(471, 246, 106, 77),
+	"kitchen/trunk_3": Rect2(499, 171, 103, 84),
+	"kitchen/trunk_4": Rect2(458, 108, 115, 93),
+	"kitchen/trunk_5": Rect2(458, 40, 105, 89),
+	"kitchen/trunk_6": Rect2(406, 0, 102, 54),
+	"living/up_0": Rect2(1005, 612, 177, 127),
+	"living/up_1": Rect2(1056, 480, 169, 117),
+	"living/up_2": Rect2(1162, 351, 173, 103),
+	"living/up_3": Rect2(1180, 197, 164, 98),
+	"living/up_4": Rect2(1102, 61, 173, 106),
+	"bedroom/boards_0": Rect2(1342, 957, 194, 188),
+	"bedroom/boards_1": Rect2(1256, 1026, 196, 192),
+	"bedroom/boards_2": Rect2(1169, 1136, 173, 191),
+	"bedroom/boards_3": Rect2(1104, 1279, 180, 176),
+	"store/ladder": Rect2(1340, 213, 252, 552),
+	"kitchen/hole": Rect2(347, 411, 76, 88),
+	"kitchen/trunk_a": Rect2(997, 0, 147, 450),
+	"kitchen/trunk_b": Rect2(1091, 0, 115, 497),
+	"kitchen/trunk_c": Rect2(1073, 0, 258, 649),
+	"kitchen/table": Rect2(679, 302, 235, 184),
+	"kitchen/sofa_leg": Rect2(596, 404, 88, 74),
+	"living/sofa": Rect2(368, 338, 259, 266),
+	"living/table": Rect2(579, 496, 161, 126),
+	"bedroom/drawer": Rect2(1715, 402, 310, 153),
+}

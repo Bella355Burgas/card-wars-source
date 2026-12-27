@@ -2,7 +2,7 @@ extends "res://tests/zoom_test.gd"
 ## The whole walk by real clicks (and by touches with "phone"): the street → the store → the kitchen → the living room
 ## → the bedroom → BMO → the main menu → the arrow back, then all the way down to the street. It checks the places,
 ## every thing to sit on, a click off the floor, that no avatar stands where it cannot, the phrase, and the frames.
-##   godot --path . --resolution 1600x900 -s res://tests/house_test.gd -- <output_dir> 1 1 [phone] [--part=up|seats|down] --relay ws://127.0.0.1:9
+##   godot --path . --resolution 1600x900 -s res://tests/house_test.gd -- <output_dir> 1 1 [phone] [--part=up|seats|down|jake] --relay ws://127.0.0.1:9
 
 const Places = preload("res://scripts/ui/house/house_places.gd")
 const Walk = preload("res://scripts/ui/house/house_walk.gd")
@@ -77,7 +77,10 @@ func _see(p: Vector2) -> void:
 		var at: Vector2 = h.world.transform * p
 		if Rect2(Vector2.ZERO, h.root.size).grow(-4).has_point(at):
 			return
-		await _tap(h._to_picture(at.clamp(Vector2(12, 12), h.root.size - Vector2(12, 12))))
+		var by: Vector2 = h._to_picture(at.clamp(Vector2(12, 12), h.root.size - Vector2(12, 12)))
+		while h.goal_at(by)["k"] == "exit" and by.y < h.scene.data["size"].y - 60.0:
+			by.y += 40.0                     # not into Jake or out of the place on the way
+		await _tap(by)
 		await _rest()
 		await _wait(0.9)
 
@@ -115,9 +118,17 @@ func _run() -> void:
 		"up": await _up()
 		"seats": await _seats()
 		"down": await _down()
+		"jake": await _jake()
 	_frames()
 	print("HOUSE %s %s fails=%d" % [part, root.size, fails])
 	quit(1 if fails > 0 else 0)
+
+
+func _button(text: String) -> Button:
+	for x: Button in main.find_children("*", "Button", true, false):
+		if x.is_visible_in_tree() and x.text == text:
+			return x
+	return null
 
 
 func _up() -> void:
@@ -145,6 +156,21 @@ func _up() -> void:
 	var arrow: Button = main.title_root.find_child("HouseArrow", true, false)
 	_ok("the arrow is in the menu", arrow != null and Rect2(Vector2.ZERO, root.get_visible_rect().size).encloses(_screen_rect(arrow)))
 	await _shot("menu")
+	# the setting: the house before the menu or not
+	main.show_settings()
+	await _wait(0.4)
+	var b: Button = null
+	for x: Button in main.find_children("*", "Button", true, false):
+		if x.is_visible_in_tree() and str(x.get_meta("game", x.text)).begins_with("Дом при запуске"):
+			b = x
+	_ok("the setting is there and on the screen", b != null and Rect2(Vector2.ZERO, root.get_visible_rect().size).encloses(_screen_rect(b)))
+	await _shot("settings")
+	b.pressed.emit()
+	_ok("it skips the house", main._load_setting("ui", "skip_house", false) == true and b.text.ends_with("пропускать"), b.text)
+	b.pressed.emit()
+	_ok("and shows it again", main._load_setting("ui", "skip_house", true) == false and b.text.ends_with("да"), b.text)
+	_button("Готово").pressed.emit()
+	await _wait(0.4)
 	what = "menu > bedroom"
 	arrow.pressed.emit()
 	await h.entered
@@ -208,6 +234,75 @@ func _down() -> void:
 	await _through("boards", Vector2(1172, 738), "kitchen")
 	await _through("hole", Vector2(385, 440), "store")
 	await _through("door", Vector2(130, 520), "street")
+
+
+## Jake: three ask him one after another; the middle one is us. Then the arrival, and the snail.
+func _jake() -> void:
+	h._change("store", "door")
+	what = "store"
+	await _wait(0.6)
+	await _rest()
+	var two := []
+	for i in 2:
+		var a = h._avatar("Друг%d" % i, null, false)
+		h.others[a.nick.to_lower()] = a
+		h._enter(a, "store")
+		a.start(Walk.still("store", "floor", Walk.nearest("store", "floor", Vector2(900 - 160 * i, 760 + 60 * i))), h.clock)
+		two.append(a)
+	var jake = h.scene.jake
+	await _see(Vector2(1200, 590))
+	what = "jake"
+	h._send_to(two[0], {"k": "exit", "id": "jake"})
+	await _wait(0.35)
+	await _tap(Vector2(1200, 590))
+	_ok("a click on Jake: to him", h.me.walk.exit == "jake", h.me.walk.exit)
+	await _wait(0.2)
+	h._send_to(two[1], {"k": "exit", "id": "jake"})
+	await _until(func(): return two[0].rides != null)
+	var first: float = jake.at
+	for i in 9:
+		await _until(func(): return h.clock >= first + i * 0.24)
+		await _shot("jake_%d" % i)
+	_ok("the first is up", two[0].get_parent() == null)
+	_ok("we wait beside him", h.me.rides == null and h.me.walk.exit == "jake" and h.place == "store")
+	await _tap(Vector2(700, 800))
+	await _wait(0.1)
+	_ok("one who waits can go away", h.me.walk.exit == "", h.me.walk.exit)
+	await _tap(Vector2(1200, 590))
+	await _until(func(): return two[1].rides != null)
+	_ok("the next one only when he is back", jake.at - first >= 2.6, str(jake.at - first))
+	var second: float = jake.at
+	await _until(func(): return h.me.rides != null)
+	_ok("we are the third", jake.at - second >= 2.6, str(jake.at - second))
+	what = "jake > kitchen"
+	await _until(func(): return h.clock >= jake.at + 0.95)
+	await _shot("jake_me")
+	await _until(func(): return h.place == "kitchen" and not h.busy)
+	_ok("he throws us on the kitchen", h.place == "kitchen", h.place)
+	for i in 6:
+		await _until(func(): return h.clock - h.me.walk_at >= 0.12 + i * 0.16)
+		await _shot("fly_%d" % i)
+	await _rest()
+	var s: Dictionary = h.me.walk.end
+	_ok("we stand on the floor of the kitchen", s["zone"] == "floor" and Walk.is_free("kitchen", "floor", s["p"]), str(s))
+	what = "snail"
+	if h.scene.snail == null:
+		h.scene.add_snail()
+	var was: Vector2 = h.scene.snail.position
+	await _wait(1.2)
+	_ok("the snail crawls", was.distance_to(h.scene.snail.position) > 0.5, str(h.scene.snail.position))
+	var stood: Vector2 = h.me.position
+	await _see(h.scene.snail.position)
+	stood = h.me.position
+	await _shot("snail_0")
+	await _tap(h.scene.snail.position + Vector2(0, -20))
+	await _wait(0.5)
+	_ok("a click: into the shell, and we stay", not h.scene.snail._body.visible and h.me.position == stood)
+	await _shot("snail_1")
+	await _wait(2.1)
+	await _shot("snail_2")
+	await _wait(1.9)
+	_ok("it is out again", h.scene.snail._body.visible)
 
 
 func _frames() -> void:

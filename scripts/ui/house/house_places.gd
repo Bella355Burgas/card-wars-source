@@ -11,6 +11,8 @@ extends RefCounted
 ##   zones     where one can roll: "poly"; "holes" what stands in it; "lift" the height; "on": the front part it is over
 ##   seats     a point on a thing: "at", "lift", "from" the point of a zone it is jumped onto from
 ##   links     the ways between zones: by a jump, or by boards ("rungs")
+##   seats     "edge": how far from "at" its front edge is: there one with legs sits, they hang down (house_limbs.gd);
+##             "look": where the seat faces, radians: 0 to us, more to the right
 ##   exits     to the other places: "rungs" [x, y, floor line], "out" where it leaves the picture
 ##   fronts    what covers an avatar that is behind it, cut out of the picture by "poly"; "base" the line it
 ##             stands on (a number, or [x0, y0, x1, y1] for a thing that stands aslant)
@@ -35,9 +37,9 @@ const STREET := {
 		"pond": {"water": true, "poly": [Vector2(981.3, 897.5), Vector2(990.0, 887.5), Vector2(1012.5, 882.5), Vector2(1037.5, 878.0), Vector2(1062.5, 877.0), Vector2(1090.0, 880.0), Vector2(1115.0, 887.5), Vector2(1131.3, 895.5), Vector2(1155.0, 893.3), Vector2(1180.0, 894.3), Vector2(1195.0, 898.8), Vector2(1217.5, 897.5), Vector2(1237.5, 899.3), Vector2(1257.5, 907.0), Vector2(1272.5, 917.5), Vector2(1280.5, 927.5), Vector2(1278.8, 936.3), Vector2(1265.0, 945.0), Vector2(1230.0, 955.0), Vector2(1192.5, 958.8), Vector2(1165.0, 957.5), Vector2(1147.5, 952.5), Vector2(1139.5, 946.3), Vector2(1142.5, 940.0), Vector2(1130.0, 937.5), Vector2(1105.0, 934.5), Vector2(1092.5, 927.5), Vector2(1070.0, 925.5), Vector2(1030.0, 920.0), Vector2(1005.0, 913.8), Vector2(987.5, 905.5)]}},
 	"links": [{"a": "floor", "b": "pond", "jump": true}],
 	"seats": [
-		{"id": "bench", "at": Vector2(1184, 866), "lift": 13.0, "zone": "floor", "from": Vector2(1110, 868), "on": "bench",
+		{"id": "bench", "at": Vector2(1184, 866), "look": 0.35, "edge": Vector2(0, 3), "lift": 13.0, "zone": "floor", "from": Vector2(1110, 868), "on": "bench",
 			"click": [Vector2(1145, 840), Vector2(1220, 840), Vector2(1220, 886), Vector2(1145, 886)]},
-		{"id": "roof", "at": Vector2(684, 918), "lift": 102.0, "zone": "floor", "from": Vector2(820, 1030), "on": "feeder",
+		{"id": "roof", "at": Vector2(684, 918), "look": 0.4, "edge": Vector2(0, 22), "lift": 102.0, "zone": "floor", "from": Vector2(820, 1030), "on": "feeder",
 			"click": [Vector2(630, 932), Vector2(650, 885), Vector2(720, 885), Vector2(736, 930), Vector2(734, 990), Vector2(634, 990)]}],
 	"exits": [{"id": "door", "to": "store", "at": "door", "kind": "fade", "zone": "floor", "foot": Vector2(866, 876), "out": [857, 858, 858], "door": true,
 		"under": "door", "click": [[Vector2(822, 800), Vector2(870, 800), Vector2(884, 868), Vector2(836, 868)]], "glow": [[Vector2(827, 810), Vector2(864, 810), Vector2(875, 859), Vector2(841, 860)]],
@@ -75,9 +77,9 @@ const STORE := {
 			Vector2(1575, 752), Vector2(1580, 850), Vector2(1660, 872), Vector2(1660, 932), Vector2(20, 932), Vector2(20, 830)],
 		"holes": [[Vector2(1562, 780), Vector2(1672, 740), Vector2(1672, 842), Vector2(1600, 838), Vector2(1572, 820)]]}},
 	"seats": [
-		{"id": "toolbox", "at": Vector2(650, 608), "lift": 44.0, "zone": "floor", "from": Vector2(660, 715), "click": [Vector2(610, 570), Vector2(690, 570), Vector2(690, 662), Vector2(610, 662)]},
-		{"id": "computer", "at": Vector2(765, 535), "lift": 105.0, "zone": "floor", "from": Vector2(800, 700), "click": [Vector2(704, 500), Vector2(826, 500), Vector2(826, 630), Vector2(714, 648)]},
-		{"id": "chest", "at": Vector2(1026, 466), "lift": 112.0, "zone": "floor", "from": Vector2(1040, 615), "click": [Vector2(905, 440), Vector2(1100, 440), Vector2(1096, 575), Vector2(985, 578)]}],
+		{"id": "toolbox", "at": Vector2(650, 608), "look": -0.35, "edge": Vector2(-4, 8), "lift": 44.0, "zone": "floor", "from": Vector2(660, 715), "click": [Vector2(610, 570), Vector2(690, 570), Vector2(690, 662), Vector2(610, 662)]},
+		{"id": "computer", "at": Vector2(765, 535), "look": -0.7, "edge": Vector2(-20, 10), "lift": 105.0, "zone": "floor", "from": Vector2(800, 700), "click": [Vector2(704, 500), Vector2(826, 500), Vector2(826, 630), Vector2(714, 648)]},
+		{"id": "chest", "at": Vector2(1026, 466), "look": 0.3, "edge": Vector2(0, 50), "lift": 112.0, "zone": "floor", "from": Vector2(1040, 615), "click": [Vector2(905, 440), Vector2(1100, 440), Vector2(1096, 575), Vector2(985, 578)]}],
 	"exits": [
 		{"id": "door", "to": "street", "at": "door", "kind": "fade", "zone": "floor", "foot": Vector2(150, 775), "out": [82, 706, 706], "door": true, "under": "door",
 			"click": [[Vector2(43, 345), Vector2(220, 345), Vector2(220, 675), Vector2(43, 740)]], "glow": [[Vector2(70, 361), Vector2(216, 376), Vector2(198, 668), Vector2(43, 726)]], "way": 0.0,
@@ -113,16 +115,16 @@ const KITCHEN := {
 		"table": {"lift": 78.0, "on": "table", "poly": [Vector2(715, 372), Vector2(735, 345), Vector2(800, 326), Vector2(865, 334), Vector2(890, 356), Vector2(870, 385), Vector2(790, 402), Vector2(735, 394)]}},
 	"links": [{"a": "floor", "b": "table", "jump": true}],
 	"seats": [
-		{"id": "sofa1", "at": Vector2(648, 390), "lift": 62.0, "zone": "floor", "from": Vector2(670, 505), "round": 34.0},
-		{"id": "sofa2", "at": Vector2(660, 338), "lift": 66.0, "zone": "table", "from": Vector2(735, 370), "round": 27.0},
-		{"id": "sofa3", "at": Vector2(702, 306), "lift": 66.0, "zone": "table", "from": Vector2(745, 350), "round": 27.0},
-		{"id": "sofa4", "at": Vector2(754, 290), "lift": 66.0, "zone": "table", "from": Vector2(775, 338), "round": 27.0},
-		{"id": "sofa5", "at": Vector2(808, 287), "lift": 66.0, "zone": "table", "from": Vector2(805, 335), "round": 27.0},
-		{"id": "sofa6", "at": Vector2(863, 292), "lift": 66.0, "zone": "table", "from": Vector2(850, 340), "round": 27.0},
-		{"id": "sofa7", "at": Vector2(918, 322), "lift": 62.0, "zone": "floor", "from": Vector2(945, 428), "round": 32.0},
+		{"id": "sofa1", "at": Vector2(648, 390), "look": 0.9, "edge": Vector2(0, 20), "lift": 62.0, "zone": "floor", "from": Vector2(670, 505), "round": 34.0},
+		{"id": "sofa2", "at": Vector2(660, 338), "look": 0.8, "edge": Vector2(22, 8), "lift": 66.0, "zone": "table", "from": Vector2(735, 370), "round": 27.0},
+		{"id": "sofa3", "at": Vector2(702, 306), "look": 0.55, "edge": Vector2(4, 16), "lift": 66.0, "zone": "table", "from": Vector2(745, 350), "round": 27.0},
+		{"id": "sofa4", "at": Vector2(754, 290), "look": 0.35, "edge": Vector2(0, 10), "lift": 66.0, "zone": "table", "from": Vector2(775, 338), "round": 27.0},
+		{"id": "sofa5", "at": Vector2(808, 287), "look": -0.2, "edge": Vector2(0, 9), "lift": 66.0, "zone": "table", "from": Vector2(805, 335), "round": 27.0},
+		{"id": "sofa6", "at": Vector2(863, 292), "look": -0.4, "edge": Vector2(0, 8), "lift": 66.0, "zone": "table", "from": Vector2(850, 340), "round": 27.0},
+		{"id": "sofa7", "at": Vector2(918, 322), "look": -0.4, "edge": Vector2(20, 29), "lift": 62.0, "zone": "floor", "from": Vector2(945, 428), "round": 32.0},
 		# on its front edge, the lid stands open behind: from there one throws ice; "cold": in it, the lid is shut
 		{"id": "cold", "at": Vector2(235, 590), "lift": 15.0, "zone": "floor", "from": Vector2(330, 625), "hidden": true, "click": []},
-		{"id": "fridge", "at": Vector2(300, 478), "lift": 97.0, "zone": "floor", "from": Vector2(330, 625), "on": "face",
+		{"id": "fridge", "at": Vector2(300, 478), "look": 0.45, "edge": Vector2(-4, 14), "lift": 97.0, "zone": "floor", "from": Vector2(330, 625), "on": "face",
 			"click": [Vector2(110, 500), Vector2(290, 400), Vector2(350, 430), Vector2(365, 540), Vector2(190, 624), Vector2(106, 600)]}],
 	"exits": [
 		{"id": "hole", "to": "store", "at": "ladder", "kind": "down", "zone": "floor", "foot": Vector2(440, 566), "under": "edge", "rungs": [[394, 455, 430], [387, 480, 430]], "out": [383, 575, 430], "quick": 1.3,
@@ -176,19 +178,19 @@ const LIVING := {
 		{"a": "floor", "b": "loft", "foot": Vector2(276, 580), "rungs": [[250, 462, 556], [248, 413, 550], [260, 368, 544], [282, 338, 536], [304, 309, 528]], "land": Vector2(296, 272), "quick": 1.3},
 		{"a": "loft", "b": "floor", "leap": true, "foot": Vector2(300, 274), "land": Vector2(452, 672)}],
 	"seats": [
-		{"id": "sofa1", "at": Vector2(472, 516), "lift": 62.0, "zone": "floor", "from": Vector2(500, 628), "on": "sofa", "round": 40.0},
-		{"id": "sofa2", "at": Vector2(548, 494), "lift": 66.0, "zone": "floor", "from": Vector2(565, 606), "on": "sofa", "round": 40.0},
+		{"id": "sofa1", "at": Vector2(472, 516), "look": 0.55, "edge": Vector2(8, 8), "lift": 62.0, "zone": "floor", "from": Vector2(500, 628), "on": "sofa", "round": 40.0},
+		{"id": "sofa2", "at": Vector2(548, 494), "look": 0.55, "edge": Vector2(0, 11), "lift": 66.0, "zone": "floor", "from": Vector2(565, 606), "on": "sofa", "round": 40.0},
 		{"id": "die", "at": Vector2(349, 650), "lift": 58.0, "zone": "floor", "from": Vector2(440, 716), "on": "die", "toy": "die",
 			"click": [Vector2(300, 690), Vector2(312, 645), Vector2(350, 625), Vector2(385, 645), Vector2(396, 690), Vector2(372, 720), Vector2(325, 722)]},
-		{"id": "table", "at": Vector2(655, 545), "lift": 50.0, "zone": "floor", "from": Vector2(700, 640), "on": "table",
+		{"id": "table", "at": Vector2(655, 545), "look": 0.35, "edge": Vector2(0, 19), "lift": 50.0, "zone": "floor", "from": Vector2(700, 640), "on": "table",
 			"click": [Vector2(588, 545), Vector2(605, 515), Vector2(700, 515), Vector2(722, 545), Vector2(738, 600), Vector2(640, 618), Vector2(588, 602)]},
-		{"id": "stove", "at": Vector2(935, 432), "lift": 94.0, "zone": "floor", "from": Vector2(930, 590), "click": [Vector2(874, 430), Vector2(930, 400), Vector2(1020, 430), Vector2(1015, 515), Vector2(975, 535), Vector2(880, 512)]},
+		{"id": "stove", "at": Vector2(935, 432), "look": -0.5, "edge": Vector2(-12, 17), "lift": 94.0, "zone": "floor", "from": Vector2(930, 590), "click": [Vector2(874, 430), Vector2(930, 400), Vector2(1020, 430), Vector2(1015, 515), Vector2(975, 535), Vector2(880, 512)]},
 		# the boards of the trunk: a click on the trunk leads to a free one of them (house.gd _on_trunk), there two arrows
 		# ask up or down; "step" is its number from below
-		{"id": "step1", "step": 1, "at": Vector2(1141, 536), "lift": 464.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r", "rungs": [[1095, 672, 985]]},
-		{"id": "step2", "step": 2, "at": Vector2(1249, 400), "lift": 615.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r", "rungs": [[1095, 672, 985], [1141, 536, 1000]]},
-		{"id": "step0", "step": 0, "at": Vector2(1095, 672), "lift": 313.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r"},
-		{"id": "step3", "step": 3, "at": Vector2(1264, 244), "lift": 786.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r", "rungs": [[1095, 672, 985], [1141, 536, 1000], [1249, 400, 1015]]}],
+		{"id": "step1", "step": 1, "at": Vector2(1141, 536), "look": -0.45, "edge": Vector2(0, 3), "lift": 464.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r", "rungs": [[1095, 672, 985]]},
+		{"id": "step2", "step": 2, "at": Vector2(1249, 400), "look": -0.45, "edge": Vector2(0, 3), "lift": 615.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r", "rungs": [[1095, 672, 985], [1141, 536, 1000]]},
+		{"id": "step0", "step": 0, "at": Vector2(1095, 672), "look": -0.45, "edge": Vector2(0, 3), "lift": 313.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r"},
+		{"id": "step3", "step": 3, "at": Vector2(1264, 244), "look": -0.45, "edge": Vector2(0, 3), "lift": 786.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r", "rungs": [[1095, 672, 985], [1141, 536, 1000], [1249, 400, 1015]]}],
 	"exits": [
 		{"id": "up", "to": "bedroom", "at": "boards", "kind": "up", "zone": "floor", "foot": Vector2(930, 690), "under": "top", "quick": 1.15,
 			"rungs": [[1095, 672, 985], [1141, 536, 1000], [1249, 400, 1015], [1264, 244, 1030], [1190, 113, 1045]], "out": [1235, -190, 1060],
@@ -227,7 +229,7 @@ const BEDROOM := {
 			Vector2(1580, 740), Vector2(1540, 680), Vector2(1430, 628)]},
 		"bed": {"lift": 185.0, "on": "bed", "poly": [Vector2(790, 650), Vector2(880, 610), Vector2(1230, 640), Vector2(1420, 690), Vector2(1440, 740), Vector2(1280, 750), Vector2(1000, 740), Vector2(810, 730)]}},
 	"links": [{"a": "floor", "b": "root", "jump": true}, {"a": "root", "b": "floor", "jump": true}, {"a": "floor", "b": "bed", "jump": true}, {"a": "root", "b": "bed", "jump": true}],
-	"seats": [{"id": "drawer", "at": Vector2(1862, 462), "lift": 230.0, "zone": "root", "from": Vector2(1700, 690), "on": "drawer", "rungs": [[1738, 605, 700], [1748, 548, 698]],
+	"seats": [{"id": "drawer", "at": Vector2(1862, 462), "look": 0.6, "edge": Vector2(24, 18), "lift": 230.0, "zone": "root", "from": Vector2(1700, 690), "on": "drawer", "rungs": [[1738, 605, 700], [1748, 548, 698]],
 		"click": [Vector2(1715, 400), Vector2(1890, 345), Vector2(2025, 435), Vector2(2020, 500), Vector2(1845, 550), Vector2(1770, 660), Vector2(1700, 640)]}],
 	"exits": [
 		{"id": "boards", "to": "living", "at": "up", "kind": "down", "zone": "floor", "foot": Vector2(1255, 1080), "under": "top", "quick": 1.3,

@@ -163,6 +163,8 @@ func open(from_menu := false) -> void:
 	others.clear()
 	if fakes:
 		_make_fakes()
+	if args.has("--house-legs"):
+		_legs_button()
 	if m.account.logged_in() and not fakes:
 		m.social.house.connect(on_server)
 		m.social.changed.connect(_join)
@@ -1691,6 +1693,44 @@ static func _hero_face(id: String) -> Texture2D:
 	img.resize(192, 192, Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
+
+
+## --house-legs, a trial: we have arms and legs, the others roll; a button gives them to all or to nobody.
+func _legs_button() -> void:
+	var names := ["Ножки: только я", "Ножки: у всех", "Ножки: ни у кого"]
+	var b := WoodUI.button_fixed(names[0], UI.BLUE, 22, Vector2(250, 50))
+	b.focus_mode = Control.FOCUS_NONE
+	b.z_index = 4080
+	root.add_child(b)
+	b.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	b.offset_left = -264
+	b.offset_right = -14
+	b.offset_top = 14
+	b.offset_bottom = 64
+	var kinds: Array = HouseAvatar.Limbs.STYLES
+	var c := WoodUI.button_fixed("Вид 1: " + kinds[0]["name"], UI.PURPLE, 22, Vector2(250, 50))
+	c.focus_mode = Control.FOCUS_NONE
+	c.z_index = 4080
+	root.add_child(c)
+	c.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	c.offset_left = -264
+	c.offset_right = -14
+	c.offset_top = 72
+	c.offset_bottom = 122
+	var now := [0, 0]                    # who has legs, how they look
+	var dress := func():
+		b.text = names[now[0]]
+		c.text = "Вид %d: %s" % [now[1] + 1, kinds[now[1]]["name"]]
+		me.on_legs(now[0] < 2, now[1])
+		for a: HouseAvatar in others.values():
+			a.on_legs(now[0] == 1, now[1])
+	dress.call()
+	c.pressed.connect(func():
+		now[1] = (now[1] + 1) % kinds.size()
+		dress.call())
+	b.pressed.connect(func():
+		now[0] = (now[0] + 1) % names.size()
+		dress.call())
 
 
 func _make_fakes() -> void:

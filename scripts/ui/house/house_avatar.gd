@@ -7,6 +7,7 @@ const UI = preload("res://scripts/ui/ui_kit.gd")
 const AvatarView = preload("res://scripts/ui/avatar_view.gd")
 const Places = preload("res://scripts/ui/house/house_places.gd")
 const Walk = preload("res://scripts/ui/house/house_walk.gd")
+const Limbs = preload("res://scripts/ui/house/house_limbs.gd")
 const SPRITES := preload("res://assets/ny/sprites.png")
 const S_IDLE := preload("res://shaders/house_idle.gdshader")
 const R := 50.0                      # it is drawn 100 wide and scaled to its size
@@ -46,6 +47,7 @@ var peeks := false:                  # in the fridge while another one holds its
 			_still = false
 var _thaw: Tween = null
 var _mat := ShaderMaterial.new()
+var limbs: Limbs = null              # it walks on legs; null: it rolls
 var _leg := -1
 var _said := ""
 var _said_until := 0.0
@@ -83,8 +85,29 @@ func set_player(p_nick: String, p_tex: Texture2D, p_mine: bool) -> void:
 	nick = p_nick
 	tex = p_tex
 	mine = p_mine
+	if limbs != null:
+		limbs.gold = mine and nick != ""
+		limbs.colors(nick)
 	_body.queue_redraw()
 	_tag.queue_redraw()
+
+
+## Arms and legs, or none again.
+func on_legs(on: bool, style := 0) -> void:
+	if limbs != null:
+		limbs.back.queue_free()
+		limbs.front.queue_free()
+		limbs = null
+	if on:
+		limbs = Limbs.new()
+		limbs.style = Limbs.STYLES[style]
+		limbs.gold = mine and nick != ""
+		limbs.colors(nick)
+		add_child(limbs.back)
+		move_child(limbs.back, _body.get_index())
+		add_child(limbs.front)
+		move_child(limbs.front, _body.get_index() + 1)
+	_still = false
 
 
 func start(w: Walk, now: float) -> void:
@@ -93,6 +116,9 @@ func start(w: Walk, now: float) -> void:
 	_leg = 0
 	_still = false
 	_came = false
+	if limbs != null:
+		limbs.back.modulate = Color.WHITE
+		limbs.front.modulate = Color.WHITE
 	_mat.set_shader_parameter("dark", 0.0)
 	_frosted()
 	tick(now)
@@ -126,6 +152,7 @@ func tick(now: float) -> void:
 	if walk == null or _still:
 		return
 	var t := now - walk_at
+	_t = t
 	var s := walk.at(t)
 	d = s["d"]
 	var k := d / (R * 2.0)
@@ -134,6 +161,12 @@ func tick(now: float) -> void:
 	var after := now - _landed_at
 	if after < 0.6:
 		squash += exp(-after * 8.0) * cos(after * 24.0) * (0.05 if s.has("firm") else 0.16)
+	var pose := {}
+	if limbs != null:
+		pose = limbs.tick(self, s, t, now, squash)
+		squash *= 0.4
+		k *= limbs.style["ball"]
+		s["p"] += pose["shift"]
 	var h: float = s["h"]
 	position = s["p"] - Vector2(0, 30.0 if peeks else 0.0)
 	var going := t < walk.length
@@ -144,12 +177,15 @@ func tick(now: float) -> void:
 	_body.position = Vector2(0, sink - d * 0.5 * (1.0 - squash))
 	_body.scale = Vector2(k * (1.0 + squash * 0.6), k * (1.0 - squash))
 	_body.rotation = s["turn"]
+	if limbs != null:
+		_body.transform = Transform2D(0.0, pose["mid"] * d + pose["edge"]) * pose["ball"] * Transform2D().scaled(Vector2(k * (1.0 + squash * 0.6), k * (1.0 - squash)))
 	# the line of the water, or of the wall of the well, in the pixels of the body
 	var line: float = 0.0 if sink > 0.0 else s.get("cut", INF) - position.y
 	var up := Vector2.DOWN.rotated(-_body.rotation)
 	_mat.set_shader_parameter("cut", Vector3(up.x, up.y, minf(1000.0, (line - _body.position.y) / maxf(k, 0.01))))
 	_mat.set_shader_parameter("wet", 1.0 if sink > 0.0 else 0.0)
-	_shade.position = Vector2(0, h)
+	k = d / (R * 2.0)
+	_shade.position = Vector2(0, h) + pose.get("edge", Vector2.ZERO)
 	var air := 1.0 / (1.0 + h / d * 0.9)
 	_shade.scale = Vector2(k, k) * (0.55 + 0.45 * air)
 	_shade.modulate.a = 0.0 if sink > 0.0 or _hidden or s.has("bare") or s.get("cut", INF) < INF else air * (0.0 if s["z"] == "top" and walk.exit != "" else 1.0)
@@ -159,7 +195,11 @@ func tick(now: float) -> void:
 		z_index = scene.z_for(s)
 	if going and walk.legs[s["leg"]].get("fade", false):
 		var l: Dictionary = walk.legs[s["leg"]]
-		_mat.set_shader_parameter("dark", clampf((t - l["t"]) / l["s"], 0.0, 1.0) * 0.8)
+		var dark := clampf((t - l["t"]) / l["s"], 0.0, 1.0) * 0.8
+		_mat.set_shader_parameter("dark", dark)
+		if limbs != null:
+			limbs.back.modulate = Color(1.0 - dark, 1.0 - dark, 1.0 - dark)
+			limbs.front.modulate = limbs.back.modulate
 	if s["leg"] != _leg:
 		var was: Dictionary = walk.legs[clampi(_leg, 0, walk.legs.size() - 1)] if not walk.legs.is_empty() else {}
 		_leg = s["leg"]
@@ -167,7 +207,7 @@ func tick(now: float) -> void:
 		if was.get("kind", "") == "hop":
 			_landed_at = now
 			landed.emit(was)
-	if not going and after >= 0.6 and now - _landed_at >= 0.6:
+	if not going and after >= 0.6 and now - _landed_at >= 0.6 and (limbs == null or not limbs.busy(now)):
 		_still = true
 	if not going and not _came:
 		_came = true
@@ -200,6 +240,7 @@ func _water(sink: float, k: float) -> void:
 
 const THAW := 9.0                    # seconds
 const SLOW := 0.38                   # so much of its speed is left
+var _t := 0.0                        # how long it is on its way
 var _frozen_at := -99.0
 var _pied_at := -99.0
 
@@ -217,6 +258,10 @@ func freeze() -> void:
 	_thaw.tween_method(func(v: float): _mat.set_shader_parameter("frost", v), 1.0, 0.0, THAW - 1.2)
 	_thaw.parallel().tween_property(_ice, "modulate:a", 0.0, (THAW - 1.2) * 0.75)
 	_thaw.tween_callback(func(): _ice.visible = false)
+	if limbs != null:
+		for n: Node2D in [limbs.back, limbs.front]:
+			n.self_modulate = Color(0.62, 0.86, 1.1)
+			_thaw.parallel().tween_property(n, "self_modulate", Color.WHITE, 1.0)
 	var drops := CPUParticles2D.new()
 	drops.amount = 9
 	drops.lifetime = 0.75
@@ -239,7 +284,10 @@ func freeze() -> void:
 ## How fast it rolls: slowly in ice till it has thawed, and with a pie on it till that has slid off.
 func pace() -> float:
 	var now := Time.get_ticks_msec() * 0.001
-	return minf(lerpf(SLOW, 1.0, smoothstep(THAW * 0.55, THAW * 0.95, now - _frozen_at)), lerpf(SLOW, 1.0, smoothstep(4.0, 6.6, now - _pied_at)))
+	var most := 1.0
+	if limbs != null and walk != null and walk.rolls(_t):
+		most = Limbs.pace(walk, _t)
+	return most * minf(lerpf(SLOW, 1.0, smoothstep(THAW * 0.55, THAW * 0.95, now - _frozen_at)), lerpf(SLOW, 1.0, smoothstep(4.0, 6.6, now - _pied_at)))
 
 
 ## A pie of НЕПТР right into the face: the crust and the filling slide down it and are gone after a while.
@@ -324,6 +372,9 @@ func _draw_ice() -> void:
 func say(text: String, now: float) -> void:
 	_said = text
 	_said_until = now + SAY_SECONDS
+	if limbs != null:
+		limbs.waves_until = now + 1.6
+		_still = false
 	_tag.queue_redraw()
 
 

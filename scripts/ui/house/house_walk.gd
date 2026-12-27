@@ -123,7 +123,7 @@ static func arrive(p_place: String, exit_id: String, floor_ := 1, seat := ""):
 		if not stop.is_empty() and rungs.size() - 1 - i == stop["step"]:
 			w._jump(stop["at"], stop["lift"], e.get("quick", 1.0), "top", 1.0, 0.16)
 			w._now["seat"] = seat
-			w.legs[-1].merge({"end": w._now.duplicate(), "seat": seat, "show": true}, true)
+			w.legs[-1].merge({"end": w._now.duplicate(), "seat": seat, "show": true, "rung": true}, true)
 			w.end = w._now
 			return w
 		w._climb(rungs[i], e.get("quick", 1.0), e.get("under", ""), 0.16)
@@ -202,6 +202,8 @@ func _take_seat(s: Dictionary) -> void:
 	for r: Array in s.get("rungs", []):
 		_climb(r, 1.2, _over(s), 0.2)
 	_jump(s["at"], s["lift"], 1.0, _over(s), 1.0, CLEAR if not s.has("step") else 0.2)
+	if s.has("rungs"):
+		legs[-1]["rung"] = true
 	if s.has("step") or s.has("rungs"):
 		legs[-1]["show"] = true
 	if s["id"] == "fridge":
@@ -214,7 +216,7 @@ func _take_seat(s: Dictionary) -> void:
 ## A jump to the next rung of a ladder. On a ladder nobody changes their mind: it would leave them in the air.
 func _climb(r: Array, quick: float, z: String, clear: float) -> void:
 	_jump(Vector2(r[0], r[1]), float(r[2]) - float(r[1]), quick, z, 1.0, clear)
-	legs[-1].merge({"locked": true, "show": true})
+	legs[-1].merge({"locked": true, "show": true, "rung": true})
 
 
 func _leave_seat(s: Dictionary) -> void:
@@ -320,11 +322,14 @@ func _leave(e: Dictionary, rungs: Array = e.get("rungs", [])) -> void:
 	else:
 		for r: Array in rungs:
 			_jump(Vector2(r[0], r[1]), float(r[2]) - float(r[1]), e.get("quick", 1.0), e.get("under", ""), 1.0, 0.16)
+			legs[-1]["rung"] = true
 		var o: Array = e["out"]
 		var small: bool = e["kind"] == "bmo"
 		_jump(Vector2(o[0], o[1]), float(o[2]) - float(o[1]), 0.75 if small else e.get("quick", 1.0), e.get("under", ""), 1.0, 0.8 if small else 0.16, 1.0 if small else 0.0)
 		if small:
 			legs[-1]["suck"] = true
+		elif not rungs.is_empty():
+			legs[-1]["rung"] = true
 	# from the first jump of the way out there is no way back
 	var i: int = legs.size() - 1 - (0 if e.get("door", false) else rungs.size())
 	for k in range(maxi(i, 0), legs.size()):
@@ -521,7 +526,7 @@ func at(t: float) -> Dictionary:
 	var p := pts[j - 1].lerp(pts[j], f)
 	var on2: String = Places.ALL[place]["zones"][l["end"]["zone"]].get("on", "")
 	var g2: float = p.y + l["lift"]
-	return {"sink": SINK if water(place, l["end"]["zone"]) else 0.0, "p": p, "g": g2, "h": 0.0, "d": Places.diameter(place, g2), "turn": lerpf(l["turns"][j - 1], l["turns"][j], f), "squash": 0.0, "z": "over:" + on2 if on2 != "" else "", "leg": i}
+	return {"sink": SINK if water(place, l["end"]["zone"]) else 0.0, "p": p, "g": g2, "h": 0.0, "d": Places.diameter(place, g2), "turn": lerpf(l["turns"][j - 1], l["turns"][j], f), "squash": 0.0, "z": "over:" + on2 if on2 != "" else "", "leg": i, "way": at_time, "dir": pts[j - 1].direction_to(pts[j])}
 
 
 ## How far the lid of the fridge is open for the one on this way; -1: it has nothing to do with it.

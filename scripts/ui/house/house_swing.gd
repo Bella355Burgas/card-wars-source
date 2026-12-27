@@ -18,6 +18,7 @@ const BUSY := RIDE + 3.0             # the next one can land in it then
 
 var at := -99.0                      # clock of the house when somebody landed in it
 var _on := false
+var _turns: Node2D = null
 var _thing: Node2D = null
 var _pic: Texture2D = null
 
@@ -40,16 +41,20 @@ static func hole(t: float) -> Vector2:
 func setup(pic: Texture2D, size: Vector2) -> void:
 	_pic = pic
 	visible = false
-	draw.connect(func():
-		# the sky and the leaves from beside it
-		draw_texture_rect_region(_pic, Rect2(1264.5, 476, 9, 180), Rect2(1262.0, 476, 1.5, 180))
-		draw_texture_rect_region(_pic, Rect2(1226, 654, 90, 124), Rect2(1317, 654, 1.5, 124)))
+	# the sky and the leaves from beside it: a part of the picture, all that walks in the yard is before it
+	var empty := Node2D.new()
+	empty.z_as_relative = false
+	empty.draw.connect(func():
+		empty.draw_texture_rect_region(_pic, Rect2(1264.5, 476, 9, 180), Rect2(1262.0, 476, 1.5, 180))
+		empty.draw_texture_rect_region(_pic, Rect2(1226, 654, 90, 124), Rect2(1317, 654, 1.5, 124)))
+	add_child(empty)
 	var turns := Node2D.new()
 	turns.position = ROPE
 	turns.draw.connect(func():
 		turns.draw_line(Vector2.ZERO, Vector2(0, 190), Color8(92, 84, 98), 3.4, true)
 		turns.draw_line(Vector2.ZERO, Vector2(0, 190), Color8(152, 134, 150), 1.6, true))
 	add_child(turns)
+	_turns = turns
 	_thing = Node2D.new()
 	_thing.position = -ROPE
 	var r: Rect2 = Masks.RECTS["street/swing"]
@@ -70,4 +75,4 @@ func tick(now: float) -> void:
 		_on = on
 		visible = on
 	if on:
-		get_child(0).rotation = -angle(t)
+		_turns.rotation = -angle(t)

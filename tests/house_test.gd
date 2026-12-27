@@ -128,6 +128,7 @@ func _run() -> void:
 	await _wait(0.6)
 	main.social.set_process(false)
 	h = main.house
+	h.night_is = 1.0 if OS.get_cmdline_user_args().has("--night") else 0.0
 	process_frame.connect(_on_frame)
 	what = "start"
 	h.open()
@@ -152,9 +153,13 @@ func _run() -> void:
 		"tvnet": await _tv_net()
 		"arm": await _arm()
 		"leg": await _leg()
+		"bat": await _bat()
 		"ladders": await _ladders()
 		"bots": await _bots()
 		"walls": _walls()
+		"night": await _night()
+		"james": await _james()
+		"cost": await _cost()
 	_frames()
 	print("HOUSE %s %s fails=%d" % [part, root.size, fails])
 	quit(1 if fails > 0 else 0)
@@ -412,6 +417,7 @@ func _swing() -> void:
 
 ## Ice from the fridge: at one on the table, at one on the floor, at one who sits; into the fridge and out of it.
 func _ice() -> void:
+	h.bats = 0.0
 	h._change("kitchen", "trunk")
 	what = "ice"
 	await _wait(0.6)
@@ -639,6 +645,7 @@ func _tv_net() -> void:
 
 ## Players that are not real (--house-fakes): one throws ice at us from the fridge, then at us on the sofa.
 func _bots() -> void:
+	h.bats = 0.0
 	h._change("kitchen", "trunk")
 	what = "bots"
 	h.fakes = true
@@ -783,6 +790,125 @@ func _leg() -> void:
 		await _until(func(): return not h.scene.fridge.busy())
 		await _until(func(): return not h._jake_gone(), 14.0)
 		b.start(Walk.still("kitchen", "", Vector2.ZERO, "fridge"), h.clock)
+
+
+## Of ten throws at anybody Jake bats back three, wherever they are; who threw it falls into the fridge.
+func _bat() -> void:
+	h._change("kitchen", "trunk")
+	what = "bat"
+	await _wait(0.6)
+	await _rest()
+	var a = h._avatar("Марси", _face(1), false)
+	h.others["марси"] = a
+	h._enter(a, "kitchen")
+	for k in 2:
+		a.start(Walk.still("kitchen", "floor", Vector2(980, 700)), h.clock)
+		h.me.start(Walk.still("kitchen", "", Vector2.ZERO, "fridge"), h.clock)
+		h._held = 0.0
+		h._ice_at = -9.0
+		h.bats = 1.0
+		await _wait(0.3)
+		if k == 1:
+			h._send_to(a, {"k": "go", "zone": "floor", "p": Vector2(620, 600)})
+			await _wait(0.1)
+		h._throw(a.middle())
+		var t0: float = h.clock
+		for t: float in [0.45, 0.7, 0.9, 1.1]:
+			await _until(func(): return h.clock >= t0 + t)
+			await _shot("bat_%d_%.2f" % [k, t])
+		await _until(func(): return not h.scene.fridge.busy())
+		await _rest()
+		_ok("batted back: %s stays, we are in the fridge" % ("the one who runs" if k == 1 else "the one who stands"), h.me.walk.end["seat"] == "cold" and a.walk.end["p"].distance_to([Vector2(980, 700), Vector2(620, 600)][k]) < 3.0, "%s %s" % [h.me.walk.end, a.walk.end])
+	h.bats = 0.3
+	var n := 0
+	for i in 2000:
+		n += 1 if randf() < h.bats else 0
+	_ok("three of ten", n > 520 and n < 680, str(n))
+
+
+## James Baxter in the yard: his whole visit in pictures; how often he comes.
+func _james() -> void:
+	h._change("street", "door")
+	what = "james"
+	await _wait(0.5)
+	await _rest()
+	await _tap(Vector2(1010, 975))
+	await _rest()
+	h.cam_hold = true
+	var t0: float = h.clock
+	h.scene.james_at = t0
+	var spin := 0.0
+	var was: float = h.scene.james._ball.rotation
+	for t: float in [3.0, 3.15, 3.3, 3.45, 7.55, 10.0, 13.0, 18.8, 20.95, 21.1, 21.27, 21.45, 21.6, 24.6, 29.0, 31.0]:
+		while h.clock < t0 + t:
+			await process_frame
+			spin += absf(angle_difference(was, h.scene.james._ball.rotation))
+			was = h.scene.james._ball.rotation
+		h.zoom = 2.2
+		h.cam = h._clamped(Vector2(h.scene.james.x, 900), 2.2)
+		h._apply_camera()
+		await _shot("james_%05.2f" % t)
+	_ok("his ball rolls as far as he goes", spin > 40.0, str(spin))
+	await _until(func(): return h.clock > t0 + 25.0)
+	h.zoom = 1.0
+	h._apply_camera()
+	h.cam_hold = false
+	await _until(func(): return h.clock > t0 + 35.6)
+	_ok("he has left", not h.scene.james.visible)
+	var n := 0
+	for i in 4000:
+		n += 1 if h.scene.James.visit(1.8e9 + i * 37.0) >= 0.0 else 0
+	_ok("he is here one minute of sixteen", n > 180 and n < 320, str(n))
+
+
+## What the night and James Baxter cost: the time of a frame without a limit, by day and by night.
+func _cost() -> void:
+	what = "cost"
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	for place: String in ["street", "kitchen"]:
+		h._change(place, "door" if place == "street" else "trunk")
+		await _wait(1.0)
+		await _rest()
+		for k: Array in [["day", 0.0, false], ["night", 1.0, false], ["night and James", 1.0, true]]:
+			if k[2] and place != "street":
+				continue
+			Engine.max_fps = 0
+			h.night_is = k[1]
+			h._dark(true)
+			if place == "street":
+				h.scene.james_at = h.clock if k[2] else h.clock + 1000.0
+			await _wait(0.5)
+			var t0 := Time.get_ticks_usec()
+			for i in 600:
+				Engine.max_fps = 0
+				await process_frame
+			print("COST %s, %s: %.2f ms" % [place, k[0], (Time.get_ticks_usec() - t0) / 600000.0])
+
+
+## The night in every place, by the clock: pictures, and the hours of a year.
+func _night() -> void:
+	for v: Array in [[0.0, 10.0, 1.0], [12.0, 10.0, 0.0], [17.0, 172.0, 0.0], [17.9, 355.0, 1.0], [23.5, 172.0, 1.0], [3.0, 100.0, 1.0]]:
+		_ok("%.1f o'clock, day %d: dark %.0f" % v, absf(h.Scene.Night.at_hour(v[0], v[1]) - v[2]) < 0.02, str(h.Scene.Night.at_hour(v[0], v[1])))
+	h.night_is = 1.0
+	for place: String in Places.ORDER:
+		what = "night " + place
+		h._change(place, {"street": "door", "store": "ladder", "kitchen": "trunk", "living": "boards", "bedroom": "boards"}[place])
+		await _wait(0.6)
+		await _rest()
+		await _tap(Places.ALL[place]["start"])
+		await _rest()
+		_ok(place + ": it is dark", h.scene.night.amount == 1.0)
+		h.cam_hold = true
+		h.zoom = 1.0
+		h.cam = h._clamped(h.scene.data["focus"], 1.0)
+		h._apply_camera()
+		await _wait(0.5)
+		await _shot("night_" + place)
+		h.cam_hold = false
+	h.night_is = 0.0
+	h._dark_at = 0.0
+	await _wait(0.1)
+	_ok("the day has come", h.scene.night.amount == 0.0 and h.scene.night._hidden.all(func(n): return not n.visible))
 
 
 ## On a ladder nothing can be picked: wherever we click, we come where we were going; the size never jumps.

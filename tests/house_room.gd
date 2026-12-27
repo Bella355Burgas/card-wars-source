@@ -17,6 +17,7 @@ const SAY := 1000                    # ms between two phrases
 const ENTER := 400                   # ms between two places
 const SAY_MAX := 60
 const ICE := 800                     # ms between two pieces of ice
+var bats := 0.3                    # so many of those at players who do not sit at the table Jake bats back too
 const COLD := "cold"                 # in the fridge: there is room for all
 const LINES := ["jake", "swing"]     # one after another: the server gives the numbers
 const AWAY := [0, 6300, 9750, 13200, 13200]      # ms Jake is upstairs with somebody, by the floor (house_jake.gd: gone)
@@ -165,8 +166,12 @@ func _ice(nick: String, d: Dictionary, now: int) -> void:
 		return
 	p["ice"] = now
 	var say := {"op": "h_ice", "nick": nick}
-	if seat != "":
-		say["i"] = seat
+	if seat == "" and randf() < bats:
+		say["bat"] = true
+		say["to"] = to
+	if seat != "" or say.has("bat"):
+		if seat != "":
+			say["i"] = seat
 		say["leg"] = _away(now)
 		p["wait"] = {}
 		p["at"] = {"op": "h_go", "k": "seat", "i": "cold"}

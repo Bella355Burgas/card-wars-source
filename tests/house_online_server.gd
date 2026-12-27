@@ -22,6 +22,7 @@ func _initialize() -> void:
 		if a.begins_with("--port="):
 			port = int(a.get_slice("=", 1))
 	if OS.get_cmdline_user_args().has("--ice"):
+		room.bats = 1.0 if OS.get_cmdline_user_args().has("--bat") else 0.0
 		dumps = [10.5, 12.5, 15.6, 20.8, 27.0]      # between the ways: nobody can be stopped on a ladder
 	games = int(OS.get_cmdline_user_args()[0])
 	room.avatar = func(_nick): return ""

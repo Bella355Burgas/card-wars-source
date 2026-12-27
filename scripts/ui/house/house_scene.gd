@@ -14,6 +14,8 @@ const Swing = preload("res://scripts/ui/house/house_swing.gd")
 const Fridge = preload("res://scripts/ui/house/house_fridge.gd")
 const Lift = preload("res://scripts/ui/house/house_lift.gd")
 const Tv = preload("res://scripts/ui/house/house_tv.gd")
+const James = preload("res://scripts/ui/house/house_james.gd")
+const Night = preload("res://scripts/ui/house/house_night.gd")
 const Choice = preload("res://scripts/ui/house/house_choice.gd")
 const MASKS := "res://assets/house/masks/%s.png"
 const S_SCREEN := preload("res://shaders/house_screen.gdshader")
@@ -41,6 +43,9 @@ var swing: Swing = null
 var fridge: Fridge = null
 var lift: Lift = null                # Jake in the rooms over the first floor
 var tv: Tv = null                    # the old computer of the store shows a match
+var james: James = null              # in the yard, now and then
+var james_at := -1.0                 # tests: his visit begins at this moment of the clock
+var night: Night = null              # the dark and the fires, when it is night where the player is
 var choice: Choice = null            # his question to us, while we sit on his head
 var _swing_glow: Node2D = null
 var _drop: Texture2D = null
@@ -134,6 +139,13 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 		# out of the hole of the kitchen he comes behind the edge of its floor; in the others the ladder is before all
 		lift.z_index = 3 if place == "kitchen" else TOP - 50
 		add_child(lift)
+	if place == "street":
+		james = James.new()
+		add_child(james)
+		james.setup()
+	night = Night.new()
+	add_child(night)
+	night.setup(place, tex, data["size"], TOP, _z_of)
 	players = Node2D.new()
 	add_child(players)
 
@@ -384,6 +396,8 @@ func _draw_gap(on: Node2D) -> void:
 		return
 	var q := PackedVector2Array(_corners())
 	var c: Color = data["door"]["gap"]
+	if night != null and night.amount > 0.0:
+		c = c.lerp(Color(1.0, 0.78, 0.4) if place == "street" else Color(0.14, 0.24, 0.42), night.amount)
 	var dark := c.darkened(0.25)
 	on.draw_polygon(q, PackedColorArray([c, c, dark, dark]))
 	on.draw_polyline(PackedVector2Array([q[0], q[1], q[2], q[3], q[0]]), Color(0.08, 0.03, 0.02), data["size"].x / 900.0, true)
@@ -520,6 +534,10 @@ func tick(now: float, delta := 0.0) -> void:
 		fridge.tick(now)
 	if snail != null:
 		snail.tick(now, delta)
+	if james != null:
+		james.tick(now - james_at if james_at >= 0.0 else James.visit(Time.get_unix_time_from_system()), now)
+		if james.visible:
+			james.z_index = z_for({"p": james.position, "g": James.GROUND, "z": ""})
 	if not arrows.is_empty():
 		if _arrow_at < 0.0:
 			_arrow_at = now

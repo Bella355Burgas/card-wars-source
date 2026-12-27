@@ -191,20 +191,20 @@ func busy() -> bool:
 
 
 ## `by`, `to`: avatars (to may be null); `seat`: the place at the table it flies to, "" = at a player who does not sit;
-## `spot`: the middle of who sits there.
-func throw(by: Node2D, to: Node2D, seat: String, spot: Vector2, now: float, leg := false) -> void:
-	if seat != "" and _reach <= 0.0:
+## `spot`: the middle of who sits there; `bat`: Jake bats it back, with his `leg` when his arms are upstairs.
+func throw(by: Node2D, to: Node2D, seat: String, spot: Vector2, now: float, leg := false, bat := false) -> void:
+	if bat and _reach <= 0.0:
 		_leg = leg
 	var n := Node2D.new()
 	n.z_index = _arm.z_index + 1
 	n.draw.connect(func(): _cube(n, Vector2.ZERO, 15.0, 0.4))
 	add_child(n)
 	var from: Vector2 = by.middle()
-	var end := spot
-	if seat != "":
-		end = spot + (from - spot).normalized() * 46.0
-	var d := {"node": n, "by": by, "to": to, "seat": seat, "back": false, "from": from, "end": end, "t0": now, "s": clampf(from.distance_to(end) / 620.0, 0.45, 0.95)}
-	if seat != "":
+	var end := spot if seat != "" or to == null else to.middle() as Vector2
+	if bat:
+		end += (from - end).normalized() * 46.0
+	var d := {"node": n, "by": by, "to": to, "seat": seat, "bat": bat, "back": false, "from": from, "end": end, "t0": now, "s": clampf(from.distance_to(end) / 620.0, 0.45, 0.95)}
+	if bat:
 		d["s"] = maxf(d["s"], REACH + 0.12)
 	_fly.append(d)
 
@@ -215,7 +215,7 @@ func tick(now: float) -> void:
 	var reach := 0.0
 	for d: Dictionary in _fly.duplicate():
 		var k: float = minf(1.0, (now - d["t0"]) / d["s"])
-		if d["seat"] != "" and not d["back"]:
+		if d["bat"] and not d["back"]:
 			reach = clampf((now - d["t0"] - (d["s"] - REACH)) / REACH, 0.0, 1.0)
 			_hand = d["end"]
 			_swat = smoothstep(0.86, 1.0, k)
@@ -225,13 +225,16 @@ func tick(now: float) -> void:
 		var who: Node2D = d["by"] if d["back"] else d["to"]
 		if d["seat"] == "" or d["back"]:
 			if who != null and is_instance_valid(who) and who.is_inside_tree():
-				d["end"] = who.middle()
+				var at: Vector2 = who.middle()
+				d["end"] = at if d["back"] or not d["bat"] else at + (d["from"] - at).normalized() * 46.0
+				if d["bat"] and not d["back"]:
+					_hand = d["end"]
 		var p: Vector2 = d["from"].lerp(d["end"], k) - Vector2(0, 4.0 * (34.0 if d["back"] else 74.0) * k * (1.0 - k))
 		d["node"].position = p
 		d["node"].rotation = k * (-14.0 if d["back"] else 9.0)
 		if k < 1.0:
 			continue
-		if d["seat"] != "" and not d["back"]:
+		if d["bat"] and not d["back"]:
 			# Jake's hand
 			d["back"] = true
 			d["from"] = d["end"]

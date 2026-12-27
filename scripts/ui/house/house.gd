@@ -30,6 +30,7 @@ const LAYER := 40                    # over the menu, the windows and the player
 const SAY_MAX := 60                  # characters of a phrase
 const SAY_EVERY := 1.5               # seconds between two phrases of ours
 const ICE_EVERY := 0.9                # seconds between two pieces of ice of ours
+var bats := 0.3                     # at the table Jake bats every piece of ice back, elsewhere so many of them
 const KNOCKS := 3                    # so often one knocks at the lid of the fridge from inside before it opens
 const ASKS := 12.0                   # so long Jake waits for the answer, then it is the second floor
 const STEPS := ["step1", "step2", "step0", "step3"]      # the boards of the trunk one stops on, the best first
@@ -62,6 +63,8 @@ var _say: LineEdit = null
 var _next := {}                      # what was clicked during a jump: {"at", "goal", "from"}
 var _hover_exit := ""
 var _could := []
+var night_is := -1.0                 # tests: so dark it is; -1: by the clock
+var _dark_at := 0.0
 var _pointer := Vector2.INF
 var _loading := {}                   # place -> path: the pictures a thread reads
 var _tasks: Array = []               # the floors a thread works out
@@ -241,6 +244,7 @@ func _show(p: String) -> void:
 	scene = Scene.new()
 	scene.setup(p, _texture(p), menu_shot)
 	world.add_child(scene)
+	_dark(true)
 	if scene.tv != null:
 		_tv_on()
 	if scene.lift != null:
@@ -256,6 +260,16 @@ func _show(p: String) -> void:
 		if a.place == p:
 			_enter(a, p)
 	_preload_near()
+
+
+## Day and night by the clock of the player; it gets dark slowly while they are here.
+func _dark(at_once := false) -> void:
+	if not at_once and clock < _dark_at:
+		return
+	_dark_at = clock + 15.0
+	var v := night_is if night_is >= 0.0 else Scene.Night.outside()
+	if absf(v - scene.night.amount) > 0.002:
+		scene.night.set_amount(v)
 
 
 func _enter(a: HouseAvatar, p: String) -> void:
@@ -485,6 +499,9 @@ func _input(e: InputEvent) -> void:
 				return
 	if scene.tv != null and scene.tv.hit(at, 3.0 + (8.0 * _unit() if TouchInput.finger else 0.0)) and me.walk.exit == "" and not me.sits:
 		_into_tv()
+		return
+	if scene.james != null and scene.james.hit(at):
+		scene.james.poke(clock)
 		return
 	if scene.snail != null and scene.snail.hit(at):
 		scene.snail.poke(clock)
@@ -741,7 +758,7 @@ func _point() -> void:
 	if top != null and top != me and me.walk != null and me.walk.end["seat"] == "fridge":
 		hand = true                      # ice at them
 	if top == null:
-		if scene.on_bmo(at) or scene.snail != null and scene.snail.hit(at):
+		if scene.on_bmo(at) or scene.snail != null and scene.snail.hit(at) or scene.james != null and scene.james.hit(at):
 			hand = true
 		for e: Dictionary in scene.data["exits"]:
 			for poly: Array in e["click"]:
@@ -868,19 +885,20 @@ func _jake_reaches(leg := _jake_gone()) -> void:
 		UI.sfx("floop", 0.05, -8.0)
 
 
-func _ice(by: HouseAvatar, to: HouseAvatar, seat: String, leg := _jake_gone()) -> void:
+func _ice(by: HouseAvatar, to: HouseAvatar, seat: String, leg := _jake_gone(), bat := randf() < bats) -> void:
+	bat = bat or seat != ""
 	var spot := Vector2.ZERO
 	if seat != "":
 		var s := Places.seat_of(place, seat)
 		if s.is_empty():
 			return
 		spot = s["at"] - Vector2(0, Places.diameter(place, s["at"].y + s["lift"]) * 0.5)
-	if by == me and seat != "":
+	if by == me and bat:
 		_held = clock + 3.0
 	if not scene.fridge.hit.is_connected(_ice_hits):
 		scene.fridge.hit.connect(_ice_hits)
 	by.bounce(clock)
-	scene.fridge.throw(by, to, seat, spot, clock, leg)
+	scene.fridge.throw(by, to, seat, spot, clock, leg, bat)
 	UI.sfx("attack", 0.08, 0.0 if by == me else -8.0)
 
 
@@ -1234,7 +1252,7 @@ func _gone(a: HouseAvatar) -> void:
 ##   -> {"op": "h_ice", "to": nick} at a player | {"op": "h_ice", "i": seat} at a place at the table (free or not)
 ##        <- to all there, us too: {"op": "h_ice", "nick": who threw, "to": nick} it hits: the game of the one who is hit
 ##           sends {"op": "h_go", "k": "hit", "z", "x", "y"}, where it falls: it is a "go" that is drawn as a fall
-##        <- or {"op": "h_ice", "nick", "i": seat}: Jake bats it back. The server writes that the thrower is on "cold" now,
+##        <- or {"op": "h_ice", "nick", "i": seat}, or 3 times of 10 at a player anywhere "to" with "bat": true: Jake bats it back. The server writes that the thrower is on "cold" now,
 ##           each game draws it by itself. In it every h_go to "cold" is a knock at the lid; the way out is a usual "go".
 ##        both have "leg": true while Jake is upstairs with somebody (AWAY): he does it with his leg then.
 ##        <- to those in the store then: {"op": "h_arm"}: they see Jake's arm go up through the hatch
@@ -1383,7 +1401,7 @@ func on_server(d: Dictionary) -> void:
 			var at := str(d.get("to", "")).to_lower()
 			var to: HouseAvatar = me if at == me.nick.to_lower() else others.get(at)
 			if seat != "" or to != null and to.place == place:
-				_ice(by, to, seat, d["leg"] if d.get("leg") is bool else _jake_gone())
+				_ice(by, to, seat, d["leg"] if d.get("leg") is bool else _jake_gone(), d.get("bat") == true)
 		"h_tv":
 			if scene.tv != null and d.get("all") is Array:
 				scene.tv.set_channels(d["all"])
@@ -1587,6 +1605,7 @@ class Ticker extends Node:
 		h._camera(delta)
 		h._ask_way()
 		h._still_points()
+		h._dark()
 		h._take_loaded()
 		if h.fakes:
 			h._bot_tick()

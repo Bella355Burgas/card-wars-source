@@ -33,6 +33,7 @@ var _z := 0
 var _reach := 0.0
 var _hand := Vector2.ZERO
 var _swat := 0.0
+var _right := 1.0                    # its bow over somebody near the hole: 1 on the right, 0 on the left, for the whole throw
 var _leg := false                    # it is his leg this time: his arms are upstairs
 var _mist: CPUParticles2D = null
 var _bit: Texture2D = null
@@ -212,23 +213,16 @@ func throw(by: Node2D, to: Node2D, seat: String, spot: Vector2, now: float, leg 
 func tick(now: float) -> void:
 	if _fly.is_empty() and _reach <= 0.0:
 		return
-	var reach := 0.0
+	var delta := get_process_delta_time()
 	for d: Dictionary in _fly.duplicate():
 		var k: float = minf(1.0, (now - d["t0"]) / d["s"])
-		if d["bat"] and not d["back"]:
-			reach = clampf((now - d["t0"] - (d["s"] - REACH)) / REACH, 0.0, 1.0)
-			_hand = d["end"]
-			_swat = smoothstep(0.86, 1.0, k)
-		elif d.has("since"):
-			reach = 1.0
 		# at a player: where they are now
-		var who: Node2D = d["by"] if d["back"] else d["to"]
-		if d["seat"] == "" or d["back"]:
-			if who != null and is_instance_valid(who) and who.is_inside_tree():
-				var at: Vector2 = who.middle()
-				d["end"] = at if d["back"] or not d["bat"] else at + (d["from"] - at).normalized() * 46.0
-				if d["bat"] and not d["back"]:
-					_hand = d["end"]
+		var who = d["by"] if d["back"] else d["to"]
+		if (d["seat"] == "" or d["back"]) and is_instance_valid(who) and who.is_inside_tree():
+			var at: Vector2 = who.middle()
+			d["end"] = at if d["back"] or not d["bat"] else at + (d["from"] - at).normalized() * 46.0
+		if d["bat"] and not d["back"]:
+			_guard(d, now, delta)
 		var p: Vector2 = d["from"].lerp(d["end"], k) - Vector2(0, 4.0 * (34.0 if d["back"] else 74.0) * k * (1.0 - k))
 		d["node"].position = p
 		d["node"].rotation = k * (-14.0 if d["back"] else 9.0)
@@ -240,7 +234,6 @@ func tick(now: float) -> void:
 			d["from"] = d["end"]
 			d["t0"] = now
 			d["s"] = 0.42
-			d["since"] = now
 			burst(p, 7)
 			hit.emit({"swat": true, "by": d["by"]})
 			continue
@@ -248,13 +241,32 @@ func tick(now: float) -> void:
 		d["node"].queue_free()
 		burst(p, 22)
 		hit.emit({"by": d["by"], "to": d["to"], "seat": d["seat"], "back": d["back"]})
-	if reach <= 0.0 and _reach > 0.0:
-		reach = maxf(0.0, _reach - get_process_delta_time() / BACK)
-	if reach != _reach or _swat > 0.0:
-		_reach = reach
-		if reach < 1.0 and _fly.is_empty():
-			_swat = maxf(0.0, _swat - 0.1)
-		_arm.queue_redraw()
+	if _reach <= 0.0:
+		return
+	if not _fly.any(func(d): return d["bat"]):
+		# nobody is in danger any more: back into the hole, all the way
+		_reach = maxf(0.0, _reach - delta / BACK)
+		_swat = maxf(0.0, _swat - 6.0 * delta)
+	_arm.queue_redraw()
+
+
+## His hand to the point where it bats this piece of ice: there in time wherever it is now, it never jumps.
+func _guard(d: Dictionary, now: float, delta: float) -> void:
+	if _fly.any(func(o): return o["bat"] and not o["back"] and o["t0"] + o["s"] < d["t0"] + d["s"]):
+		return                           # another one comes first
+	var left: float = d["t0"] + d["s"] - now
+	if _reach <= 0.0:
+		_hand = d["end"]
+		# where they roll to counts, so the bow need not turn over on the way
+		var goal: float = _hand.x
+		if d["seat"] == "" and is_instance_valid(d["to"]) and d["to"].walk != null:
+			goal = (goal + d["to"].walk.end["p"].x) * 0.5
+		_right = 1.0 if goal > HOLE.x - 35.0 else 0.0
+	else:
+		_hand += (d["end"] - _hand) * (1.0 if left <= delta else delta / left)
+	_reach = clampf(maxf(_reach, 1.0 - left / REACH), 0.0, 1.0)
+	var swat := smoothstep(0.86, 1.0, 1.0 - left / d["s"])
+	_swat = swat if swat > _swat else move_toward(_swat, swat, 6.0 * delta)
 
 
 ## Splinters.
@@ -282,12 +294,20 @@ func burst(at: Vector2, n: int) -> void:
 func _draw_arm() -> void:
 	if _reach <= 0.0:
 		return
+	# before the ice comes the hand is held back, then it bats it away
+	Arm.draw(_arm, way(), 0.52, lerpf(-0.45, 0.4, _swat), PackedVector2Array(EDGE), _leg, 1, true)
+
+
+## Its way, as much of it as there is now.
+func way() -> PackedVector2Array:
 	var k := 1.0 - pow(1.0 - _reach, 2.2)
-	var a := HOLE + Vector2(-10, -230)
-	var b := _hand + Vector2(-150, -110)
-	# a part of the whole way: the curve is cut at k
+	# to somebody right before the hole it goes in a wide bow over them, else it would be bent like a pin
+	var by := _hand.x - HOLE.x
+	var near := (smoothstep(-260.0, -190.0, by) if _right > 0.0 else smoothstep(-130.0, -50.0, by)) * (1.0 - smoothstep(60.0, 230.0, by)) * smoothstep(480.0, 540.0, _hand.y)
+	var a := HOLE + Vector2(-10, -230).lerp(Vector2(lerpf(110.0, -110.0, _right), -270), near)
+	var b := _hand + Vector2(-150, -110).lerp(Vector2(lerpf(-190.0, 210.0, _right), -230), near)
+	# the curve is cut at k
 	var line := PackedVector2Array()
 	for i in 41:
 		line.append(HOLE.bezier_interpolate(a, b, _hand + Vector2(-20, -4), k * i / 40.0))
-	# before the ice comes the hand is held back, then it bats it away
-	Arm.draw(_arm, line, 0.52, lerpf(-0.45, 0.4, _swat), PackedVector2Array(EDGE), _leg)
+	return line

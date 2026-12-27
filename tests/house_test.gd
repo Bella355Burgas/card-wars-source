@@ -156,6 +156,7 @@ func _run() -> void:
 		"arm": await _arm()
 		"leg": await _leg()
 		"bat": await _bat()
+		"guard", "guard2", "guard3", "guard4": await _guard(part in ["guard2", "guard4"], part in ["guard3", "guard4"])
 		"ladders": await _ladders()
 		"bots": await _bots()
 		"walls": _walls()
@@ -852,6 +853,115 @@ func _bat() -> void:
 	for i in 2000:
 		n += 1 if randf() < h.bats else 0
 	_ok("three of ten", n > 520 and n < 680, str(n))
+
+
+## Jake protects somebody at every place of the kitchen, with others round them: his arm (leg) is whole and over all.
+func _guard(leg: bool, runs: bool) -> void:
+	h._change("kitchen", "trunk")
+	what = "guard"
+	await _wait(0.6)
+	await _rest()
+	h.go({"k": "seat", "id": "sofa1"})
+	await _rest()
+	h.cam_hold = true
+	h.zoom = 1.0
+	h.cam = h._clamped(h.scene.data["focus"], 1.0)
+	h._apply_camera()
+	var f = h.scene.fridge
+	var by = h._avatar("Марси", _face(1), false)
+	var to = h._avatar("Бубльгум", _face(2), false)
+	var near = h._avatar("Граф", _face(3), false)
+	for a in [by, to, near]:
+		h.others[a.nick.to_lower()] = a
+		h._enter(a, "kitchen")
+	var at := []
+	for s: Dictionary in Places.KITCHEN["seats"]:
+		if not s.has("hidden") and s["id"] not in ["fridge", "cold", "sofa1"]:
+			at.append(["", s["id"], Vector2.ZERO])
+	for p: Vector2 in [Vector2(800, 365), Vector2(700, 350), Vector2(900, 390)]:
+		at.append(["table", "", p])
+	for p: Vector2 in [Vector2(330, 660), Vector2(420, 620), Vector2(480, 580), Vector2(480, 700), Vector2(560, 560), Vector2(250, 700), Vector2(640, 640), Vector2(820, 690), Vector2(980, 620), Vector2(1150, 700), Vector2(1020, 540), Vector2(150, 720)]:
+		at.append(["floor", "", Walk.nearest("kitchen", "floor", p)])
+	for i in (0 if runs else at.size()):
+		var one: Array = at[i]
+		by.start(Walk.still("kitchen", "", Vector2.ZERO, "fridge"), h.clock)
+		to.start(Walk.still("kitchen", one[0], one[2], one[1]), h.clock)
+		await process_frame
+		var g: Vector2 = to.position
+		near.start(Walk.still("kitchen", "floor", Walk.nearest("kitchen", "floor", g + Vector2(-70, 12))), h.clock)
+		await process_frame
+		h._ice(by, to, one[1] if one[1].begins_with("sofa") else "", leg, true)
+		var t0: float = h.clock
+		var d: Dictionary = f._fly[-1]
+		var name := "%s_%02d" % ["leg" if leg else "arm", i]
+		await _until(func(): return h.clock >= t0 + d["s"] - 0.2)
+		await _shot(name + "_a")
+		await _until(func(): return d["back"])
+		await _shot(name + "_b")
+		_ok(name + ": the hand is at them", f._reach >= 1.0 and f._hand.distance_to(to.middle()) < 90.0, str(one, f._reach, f._hand, to.middle()))
+		_ok(name + ": over all who are there", [by, to, near, h.me].all(func(a): return a.z_index < f._arm.z_index), str([by.z_index, to.z_index, near.z_index, f._arm.z_index]))
+		_ok(name + ": it is whole", _arm_seen(f) > 0.97, str(_arm_seen(f)))
+		await _until(func(): return not f.busy() and f._reach <= 0.0)
+	# they roll and jump past the hole, others jump right before it, a second piece comes on the heels of the first
+	for i in (6 if runs else 0):
+		by.start(Walk.still("kitchen", "", Vector2.ZERO, "fridge"), h.clock)
+		to.start(Walk.still("kitchen", "floor", Walk.nearest("kitchen", "floor", [Vector2(620, 560), Vector2(330, 690)][i % 2])), h.clock)
+		near.start(Walk.still("kitchen", "floor", Walk.nearest("kitchen", "floor", Vector2(520, 560))), h.clock)
+		await process_frame
+		h._send_to(to, {"k": "go", "zone": "floor", "p": Walk.nearest("kitchen", "floor", [Vector2(330, 690), Vector2(620, 560)][i % 2])} if i < 4 else {"k": "seat", "id": "sofa2"})
+		h._send_to(near, {"k": "seat", "id": "sofa3"})
+		h._ice(by, to, "", leg, true)
+		var worst := 1.0
+		var step := 0.0
+		var covered := true
+		var second := false
+		var last = null
+		var t0: float = h.clock
+		var n := 0
+		while f.busy() or f._reach > 0.0:
+			await RenderingServer.frame_post_draw
+			if f._reach > 0.0:
+				if last != null and f._reach > 0.3:
+					step = maxf(step, last.distance_to(f._hand) / maxf(root.get_process_delta_time(), 0.001))
+				last = f._hand
+				for a in [by, to, near, h.me]:
+					covered = covered and (a.z_index < f._arm.z_index or h._rides(a))
+				if n % 60 == 30 and i < 4:
+					await _shot("%s_run_%d_%d" % ["leg" if leg else "arm", i, n / 60])
+				if n % 9 == 0:
+					worst = minf(worst, _arm_seen(f))
+				n += 1
+			if i % 2 == 1 and not second and h.clock - t0 > 0.55:
+				second = true
+				h._ice(by, to, "", leg, true)
+			await process_frame
+		var name := "%s on the move %d" % ["leg" if leg else "arm", i]
+		_ok(name + ": whole all the time (but for a splinter)", worst > 0.85 and n > 20, "%.2f, %d frames" % [worst, n])
+		_ok(name + ": over all", covered)
+		_ok(name + ": the hand never jumps", step < 3200.0, str(step))
+	h.cam_hold = false
+
+
+## So much of Jake's arm is on the screen in his own colour: of its way from the edge of the hole to the hand.
+func _arm_seen(f) -> float:
+	var img := root.get_texture().get_image()
+	var line: PackedVector2Array = f.way()
+	var out := false
+	var n := 0
+	var seen := 0
+	for i in line.size() - 5:
+		out = out or not Geometry2D.is_point_in_polygon(line[i] + Vector2(0, 14), PackedVector2Array(f.EDGE)) and not Geometry2D.is_point_in_polygon(line[i], PackedVector2Array(f.EDGE))
+		# (the ice may be before it)
+		if not out or f._fly.any(func(d): return d["node"].position.distance_to(line[i]) < 34.0):
+			continue
+		var at: Vector2 = root.get_final_transform() * (h.world.transform * line[i])
+		if not Rect2(Vector2.ZERO, Vector2(img.get_size())).has_point(at):
+			continue
+		n += 1
+		var c := img.get_pixelv(Vector2i(at))
+		if absf(c.r - 0.94) < 0.12 and absf(c.g - 0.68) < 0.12 and c.b < 0.2 or maxf(c.r, maxf(c.g, c.b)) < 0.2:
+			seen += 1                    # (his ink, too, where it lies over itself)
+	return float(seen) / n if n > 0 else 1.0
 
 
 ## James Baxter in the yard: his whole visit in pictures; how often he comes.

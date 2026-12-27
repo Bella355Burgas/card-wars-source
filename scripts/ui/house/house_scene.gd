@@ -108,7 +108,7 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 			"face":
 				fridge = Fridge.new()
 				add_child(fridge)
-				fridge.setup(tex, data["size"], _z_of("fridge"), z, TOP - 30)
+				fridge.setup(tex, data["size"], _z_of("fridge"), z, TOP + 4)      # his arm: over all, their names too
 				node = fridge.face
 			_ when Masks.RECTS.has(place + "/" + f["id"]):
 				node = _mask(place + "/" + f["id"], z)

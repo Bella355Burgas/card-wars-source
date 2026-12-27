@@ -1,0 +1,972 @@
+extends RefCounted
+## «Дом Финна и Джейка»: before the main menu the player rolls as a round avatar through the tree house, from the
+## street up to BMO, who holds the menu on his screen (main.gd opens it at the start; the arrow in the menu comes
+## back here). Five places (house_places.gd: the floors, the heights, the ladders), one is shown at a time. A click
+## anywhere: the avatar rolls there (house_walk.gd), round the furniture, jumping where the floor is higher. A click
+## on a door or a ladder leads to the next place and back. A right click (a long press) on ourselves: a phrase.
+##
+## Nothing but the picture and the avatars is on the screen. A guest is a question mark and is alone; players
+## with an account see each other when the server has the house ("house": true in its s_ok; tests/house_room.gd is
+## the whole of its side, the protocol is written over _send). «--house-fakes»: players that are not real.
+##
+## Costs: the pictures are drawn once, the glow, the breath and the blinks are shaders; a script moves only those
+## who are on their way. The next pictures and floors are read in a thread before they are needed.
+
+const Main = preload("res://scripts/ui/main.gd")
+const Places = preload("res://scripts/ui/house/house_places.gd")
+const Walk = preload("res://scripts/ui/house/house_walk.gd")
+const Scene = preload("res://scripts/ui/house/house_scene.gd")
+const HouseAvatar = preload("res://scripts/ui/house/house_avatar.gd")
+const Avatar = preload("res://scripts/net/avatar.gd")
+const WoodUI = preload("res://scripts/ui/wood_ui.gd")
+const UI = preload("res://scripts/ui/ui_kit.gd")
+const CardDB = preload("res://scripts/core/card_db.gd")
+const TouchInput = preload("res://scripts/ui/touch_input.gd")
+
+const LAYER := 40                    # over the menu, the windows and the players online
+const SAY_MAX := 60                  # characters of a phrase
+const SAY_EVERY := 1.5               # seconds between two phrases of ours
+const SEND_EVERY := 0.3              # seconds between two messages about where we go: the last one goes
+const BAND_SECONDS := 0.42           # the black band covers the screen, and so long it leaves it
+const MENU_SHOT := "res://assets/house/menu.jpg"
+const FAKES := [["Марси", "marceline"], ["Бубльгум", "pb"], ["Гантер", "gunter"], ["Лимонхват", "lemongrab"]]
+
+signal entered(place: String)        # the place is on the screen (tests)
+signal left                          # the real main menu is on the screen
+
+var m: Main
+var layer: CanvasLayer = null
+var root: Control = null
+var world: Node2D = null             # the place, scaled to the screen
+var scene: Scene = null
+var place := ""
+var me: HouseAvatar = null
+var others := {}                     # nick (small letters) -> HouseAvatar; those in other places are not in the scene
+var clock := 0.0
+var busy := false                    # a transition is on: clicks do nothing
+var fakes := false
+var zoom := 1.0                      # over the scale that fills the screen
+var cam := Vector2.ZERO              # the point of the picture in the middle of the screen
+var cam_hold := false                # the zoom into BMO moves the camera
+var textures := {}                   # place -> Texture2D
+var menu_shot: Texture2D = null
+var _band: Control = null
+var _say: LineEdit = null
+var _next := {}                      # what was clicked during a jump: {"at", "goal", "from"}
+var _hover_exit := ""
+var _pointer := Vector2.INF
+var _loading := {}                   # place -> path: the pictures a thread reads
+var _tasks: Array = []               # the floors a thread works out
+var _joined := false
+var _sent_at := -9.0
+var _to_send := {}
+var _said_at := -9.0
+var _bots := {}                      # nick -> clock when it does something next
+var _shake := 0.0
+
+
+func _init(main: Main) -> void:
+	m = main
+
+
+# ================================================================ the start and the end
+
+## Does the game begin in the house? Not when a file, a test or a flag of the command line wants something else.
+static func wanted(main: Main) -> bool:
+	var args := OS.get_cmdline_user_args()
+	if args.has("--house") or args.has("--house-fakes"):
+		return true
+	if args.has("--no-house") or main.get_tree().get_script() != null or main.get_parent() != main.get_tree().root:
+		return false                     # godot -s <test>, or a scene that holds the game
+	for a: String in args:
+		if a.begins_with("--ny-"):
+			return false
+	for a: String in OS.get_cmdline_args():
+		if main.is_launch_file(a):
+			return false
+	# TODO: the setting «Пропускать заставку» writes this value (settings.cfg, [ui] skip_house)
+	return not bool(main._load_setting("ui", "skip_house", false))
+
+
+func is_open() -> bool:
+	return root != null and is_instance_valid(root)
+
+
+## `from_menu`: the arrow of the main menu: out of BMO's screen into the bedroom.
+func open(from_menu := false) -> void:
+	if is_open():
+		return
+	var args := OS.get_cmdline_user_args()
+	fakes = args.has("--house-fakes") and m.account.logged_in()
+	if from_menu:
+		_take_menu_shot()
+	if menu_shot == null:
+		menu_shot = load(MENU_SHOT)
+	layer = CanvasLayer.new()
+	layer.layer = LAYER
+	m.add_child(layer)
+	root = Control.new()
+	root.name = "House"
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.clip_contents = true
+	layer.add_child(root)
+	var black := ColorRect.new()
+	black.color = Color(0.03, 0.02, 0.02)
+	black.set_anchors_preset(Control.PRESET_FULL_RECT)
+	black.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(black)
+	world = Node2D.new()
+	root.add_child(world)
+	_band = Band.new()
+	_band.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_band.z_index = 4090
+	root.add_child(_band)
+	var ticker := Ticker.new()
+	ticker.house = self
+	root.add_child(ticker)
+	root.gui_input.connect(_input)
+	root.mouse_exited.connect(func(): _pointer = Vector2.INF)
+	root.resized.connect(func(): _camera(0.0, true))
+	clock = 0.0
+	busy = true
+	_next = {}
+	_shake = 0.0
+	me = _avatar(m.account.nick if m.account.logged_in() else "", m.account.texture() if m.account.logged_in() else null, true)
+	others.clear()
+	if fakes:
+		_make_fakes()
+	if m.account.logged_in() and not fakes:
+		m.social.house.connect(on_server)
+		m.social.changed.connect(_join)
+	m.account.changed.connect(_my_face)
+	if from_menu:
+		_show("bedroom")
+		me.visible = false
+		zoom = _zoom_into_screen()
+		cam = scene.screen_middle()
+		cam_hold = true
+		scene.awake(1.0)
+		_apply_camera()
+		root.modulate.a = 0.0
+		var tw := root.create_tween()
+		tw.tween_property(root, "modulate:a", 1.0, 0.18)
+		tw.tween_callback(func(): _menu_drawn(false))
+		tw.tween_callback(_out_of_bmo)
+	else:
+		_menu_drawn(false)
+		_show("street")
+		var at: Vector2 = Places.STREET["start"]
+		if m.social.has_house and me.nick != "":
+			at += Vector2(randf_range(-150, 130), randf_range(-20, 20))      # not all on one spot
+		me.start(Walk.still("street", "floor", Walk.nearest("street", "floor", at.round())), clock)
+		_band.cover = 1.0
+		_camera(0.0, true)
+		var tw := root.create_tween()
+		tw.tween_interval(0.15)
+		tw.tween_property(_band, "cover", 0.0, 0.6)
+		tw.tween_callback(func():
+			busy = false
+			entered.emit(place))
+	_join()
+
+
+## The house is gone at once: a friend calls into a game, a file was dropped on the window.
+func close() -> void:
+	if not is_open():
+		return
+	_send({"op": "h_leave"})
+	if m.social.house.is_connected(on_server):
+		m.social.house.disconnect(on_server)
+		m.social.changed.disconnect(_join)
+	if m.account.changed.is_connected(_my_face):
+		m.account.changed.disconnect(_my_face)
+	_joined = false
+	_menu_drawn(true)
+	for a: HouseAvatar in others.values():
+		if not a.is_inside_tree():
+			a.free()
+	others.clear()
+	layer.queue_free()
+	layer = null
+	root = null
+	world = null
+	scene = null
+	me = null
+	_say = null
+	# only the way back is kept: the bedroom
+	for p: String in textures.keys():
+		if p != "bedroom":
+			textures.erase(p)
+	left.emit()
+
+
+## The menu and its picture are not drawn while the house covers them.
+func _menu_drawn(on: bool) -> void:
+	m.menu_layer.visible = on
+	(m.backdrop.get_parent() as CanvasLayer).visible = on
+	m.overlay.visible = on
+	m.social_ui.get_parent().visible = on
+
+
+# ================================================================ the places
+
+## Puts a place on the screen; the avatars that are in it are taken into it.
+func _show(p: String) -> void:
+	for a: HouseAvatar in others.values() + [me]:
+		if a.get_parent() != null:
+			a.get_parent().remove_child(a)
+	if scene != null:
+		scene.queue_free()
+	place = p
+	scene = Scene.new()
+	scene.setup(p, _texture(p), menu_shot)
+	world.add_child(scene)
+	_hover_exit = ""
+	_enter(me, p)
+	for a: HouseAvatar in others.values():
+		if a.place == p:
+			_enter(a, p)
+	_preload_near()
+
+
+func _enter(a: HouseAvatar, p: String) -> void:
+	a.place = p
+	if p == place and scene != null:
+		if a.get_parent() == null:
+			scene.players.add_child(a)
+		a.scene = scene
+		a.unit = _unit()
+
+
+func _texture(p: String) -> Texture2D:
+	var path: String = Places.ALL[p]["picture"]
+	if _loading.has(p):
+		_loading.erase(p)
+		textures[p] = ResourceLoader.load_threaded_get(path)
+	if not textures.has(p):
+		textures[p] = load(path)
+	return textures[p]
+
+
+## The pictures and the floors of the places next to this one, in threads.
+func _preload_near() -> void:
+	var i: int = Places.ORDER.find(place)
+	for j in [i, i + 1, i - 1]:
+		if j < 0 or j >= Places.ORDER.size():
+			continue
+		var p: String = Places.ORDER[j]
+		if not textures.has(p) and not _loading.has(p) and ResourceLoader.load_threaded_request(Places.ALL[p]["picture"]) == OK:
+			_loading[p] = true
+		_tasks.append(WorkerThreadPool.add_task(Walk.prepare.bind(p)))
+
+
+func _take_loaded() -> void:
+	for p: String in _loading.keys():
+		if ResourceLoader.load_threaded_get_status(Places.ALL[p]["picture"]) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			_texture(p)
+			return                       # one a frame
+	for t: int in _tasks.duplicate():
+		if WorkerThreadPool.is_task_completed(t):
+			WorkerThreadPool.wait_for_task_completion(t)
+			_tasks.erase(t)
+
+
+## Our avatar went out through this exit: to the place behind it.
+func _go_out(exit_id: String) -> void:
+	var e := Places.exit_of(place, exit_id)
+	if e["kind"] == "bmo":
+		_into_menu()
+		return
+	var to: String = e["to"]
+	var tw := root.create_tween()
+	if e["kind"] == "fade":
+		tw.tween_property(_band, "cover", 1.0, 0.35)
+		tw.tween_callback(_change.bind(to, e["at"]))
+		tw.tween_interval(0.12)
+		tw.tween_property(_band, "cover", 0.0, 0.45)
+	else:
+		# the camera goes up (down): the band runs over the screen from the top to the bottom (the other way)
+		var way := 1.0 if e["kind"] == "up" else -1.0
+		_band.way = way
+		_band.run = 0.0
+		tw.tween_property(_band, "run", 1.0, BAND_SECONDS).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+		tw.parallel().tween_property(self, "_shake", way * 0.22, BAND_SECONDS).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+		tw.tween_callback(func(): _shake = -way * 0.22)
+		tw.tween_callback(_change.bind(to, e["at"]))
+		tw.tween_interval(0.05)
+		tw.tween_property(_band, "run", 2.0, BAND_SECONDS).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		tw.parallel().tween_property(self, "_shake", 0.0, BAND_SECONDS * 1.4).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		tw.tween_callback(func(): _band.run = 0.0)
+
+
+## In the dark: the other place, and we come into it.
+func _change(to: String, exit_id: String) -> void:
+	_show(to)
+	_send({"op": "h_in", "p": to, "e": exit_id})
+	var e := Places.exit_of(to, exit_id)
+	me.visible = true
+	if e.get("door", false):
+		scene.door = 1.0
+		var tw := root.create_tween()
+		tw.tween_interval(0.95)
+		tw.tween_property(scene, "door", 0.0, 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+		tw.tween_callback(UI.sfx.bind("place", 0.05, -8.0))
+	me.start(Walk.arrive(to, exit_id), clock + 0.3)
+	cam = _wish()
+	_camera(0.0, true)
+	busy = false
+	entered.emit(to)
+
+
+# ================================================================ clicks
+
+func _to_picture(p: Vector2) -> Vector2:
+	return world.transform.affine_inverse() * p
+
+
+func _input(e: InputEvent) -> void:
+	if e is InputEventMouseMotion:
+		_pointer = e.position
+		_point()
+		return
+	if not (e is InputEventMouseButton and e.pressed):
+		return
+	var at := _to_picture(e.position)
+	if e.button_index == MOUSE_BUTTON_RIGHT:
+		root.accept_event()
+		if me.visible and me.hit(at, 44.0 * _unit()):
+			_open_say()
+		return
+	if e.button_index != MOUSE_BUTTON_LEFT:
+		return
+	root.accept_event()
+	if _say != null:
+		_close_say()
+		return
+	if busy or not me.visible:
+		return
+	if me.hit(at):
+		return
+	if TouchInput.finger:
+		# a finger does not hover: a tap on a player shows the nick for a while
+		for a: HouseAvatar in _here():
+			a.hover(a != me and a.hit(at))
+			if a.hit(at):
+				return
+	go(goal_at(at))
+
+
+## What a click on this point of the picture means.
+func goal_at(at: Vector2) -> Dictionary:
+	if scene.on_bmo(at):
+		return {"k": "exit", "id": "bmo"}
+	var best := {}
+	var near := INF
+	for s: Dictionary in scene.data["seats"]:
+		if s.has("click"):
+			if Places.inside(s["click"], at) and near == INF:
+				best = {"k": "seat", "id": s["id"]}
+		else:
+			var middle: Vector2 = s["at"] - Vector2(0, float(s["round"]) * 0.5)
+			var d: float = at.distance_to(middle)
+			if d < float(s["round"]) and d < near:
+				near = d
+				best = {"k": "seat", "id": s["id"]}
+	if not best.is_empty() and _taken(best["id"]) == null:
+		return best
+	for e: Dictionary in scene.data["exits"]:
+		for poly: Array in e["click"]:
+			if Places.inside(poly, at):
+				return {"k": "exit", "id": e["id"]}
+	var p := Walk.pick(place, at)
+	return {"k": "go", "zone": p["zone"], "p": p["p"].round()}
+
+
+## Who sits there (or is on the way there).
+func _taken(seat: String) -> HouseAvatar:
+	for a: HouseAvatar in _here():
+		if a != me and a.walk != null and a.walk.end["seat"] == seat:
+			return a
+	return null
+
+
+func _here() -> Array:
+	return ([me] + others.values()).filter(func(a): return a.place == place and a.get_parent() != null)
+
+
+## Our avatar goes there: at once, or when the jump it is in is over.
+func go(goal: Dictionary) -> void:
+	if busy or me.walk == null:
+		return
+	if goal["k"] == "seat" and me.walk.end["seat"] == goal["id"] and _next.is_empty():
+		if not me.moving(clock):
+			_again(goal["id"])
+		return
+	var turn: Dictionary = me.walk.turn_off(clock - me.walk_at)
+	if turn.is_empty():
+		return
+	_next = {"at": clock + turn["wait"], "goal": goal, "from": turn["from"]}
+	_do_next()
+
+
+## A click on the thing we sit on: one more jump on the spot.
+func _again(seat: String) -> void:
+	var s := Places.seat_of(place, seat)
+	var w = Walk.still(place, "", Vector2.ZERO, seat)
+	w._jump(s["at"], s["lift"], 1.0, "over:" + s["on"] if s.has("on") else "", 1.0, 0.55)
+	w._now["seat"] = seat
+	w.legs[-1]["seat"] = seat
+	w.end = w._now
+	me.start(w, clock)
+	_tell({"k": "seat", "id": seat})
+
+
+func _do_next() -> void:
+	if _next.is_empty() or clock < _next["at"]:
+		return
+	var n := _next
+	_next = {}
+	me.start(Walk.plan(place, n["from"], n["goal"]), clock)
+	_tell(n["goal"])
+
+
+## What glows and whose nick shows under the pointer.
+func _point() -> void:
+	if scene == null or busy or _pointer == Vector2.INF:
+		return
+	var at := _to_picture(_pointer)
+	var top: HouseAvatar = null
+	for a: HouseAvatar in _here():
+		if a.hit(at) and (top == null or a.z_index > top.z_index):
+			top = a
+	if not TouchInput.finger:
+		for a: HouseAvatar in _here():
+			a.hover(a == top)
+	var id := ""
+	var hand := false
+	if top == null:
+		if scene.on_bmo(at):
+			hand = true
+		for e: Dictionary in scene.data["exits"]:
+			for poly: Array in e["click"]:
+				if Places.inside(poly, at):
+					id = e["id"]
+					hand = true
+	root.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if hand else Control.CURSOR_ARROW
+	if id != _hover_exit:
+		_hover_exit = id
+		scene.hover(id)
+
+
+func _landed(leg: Dictionary, a: HouseAvatar) -> void:
+	if a.place != place:
+		return
+	var quiet := 0.0 if a == me else -8.0
+	if leg.get("seat", "") == "die":
+		scene.rock(clock, [randi_range(1, 12), 100][int(randf() < 0.12)])
+		UI.sfx("coin_tick", 0.08, quiet)
+	elif not leg.has("suck"):
+		UI.sfx("place", 0.08, -10.0 + quiet)
+
+
+func _on_arrived(a: HouseAvatar) -> void:
+	if a.walk.exit == "":
+		return
+	if a == me:
+		busy = true
+		me.visible = false
+		_go_out(a.walk.exit)
+	else:
+		_gone(a)
+
+
+## The door of the street and of the store opens before the one who comes to it.
+func _doors() -> void:
+	if not scene.data.has("door") or busy:
+		return
+	var open := false
+	for a: HouseAvatar in _here():
+		if a.walk != null and a.walk.exit == "door":
+			var left_ : float = a.walk.length - (clock - a.walk_at)
+			open = open or left_ < 0.75
+	if open and scene.door <= 0.0:
+		scene.door = 0.001
+		var tw := root.create_tween()
+		tw.tween_property(scene, "door", 1.0, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_interval(1.1)
+		tw.tween_property(scene, "door", 0.0, 0.4)
+		UI.sfx("flip", 0.05, -6.0)
+
+
+# ================================================================ BMO and the menu
+
+func _zoom_into_screen() -> float:
+	var k: float = Scene.SCREEN_SIZE.y * float(Places.BEDROOM["bmo"]["scale"])
+	return (root.size.y / (k * 0.86)) / _fit()
+
+
+## We are in BMO's screen: the camera comes right up to it, behind it is the real menu.
+func _into_menu() -> void:
+	busy = true
+	cam_hold = true
+	m.get_node("/root/Sfx").hero_voice("bmo", "opening", 1.0, true)
+	var to := scene.screen_middle()
+	var tw := root.create_tween()
+	tw.tween_method(_fly.bind(zoom, cam, _zoom_into_screen(), to), 0.0, 1.0, 1.15).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	tw.parallel().tween_method(scene.awake, 0.0, 1.0, 0.7).set_delay(0.3)
+	tw.tween_callback(func():
+		_menu_drawn(true)
+		UI.sfx("floop"))
+	tw.tween_property(root, "modulate:a", 0.0, 0.3)
+	tw.tween_callback(close)
+
+
+## The camera on its way: the scale changes evenly to the eye, the point goes with it.
+func _fly(k: float, z0: float, c0: Vector2, z1: float, c1: Vector2) -> void:
+	zoom = z0 * pow(z1 / z0, k)
+	# the point of the picture stays under the middle in step with the scale
+	var part := (1.0 / z0 - 1.0 / zoom) / (1.0 / z0 - 1.0 / z1) if not is_equal_approx(z0, z1) else k
+	cam = c0.lerp(c1, clampf(part, 0.0, 1.0))
+	_apply_camera()
+
+
+func _out_of_bmo() -> void:
+	var e := Places.exit_of("bedroom", "bmo")
+	cam_hold = false
+	me.start(Walk.arrive("bedroom", "bmo"), clock + 99.0)
+	var to: Vector2 = _clamped(e["land"].lerp(scene.data["focus"], 0.4), 1.0)
+	cam_hold = true
+	_send({"op": "h_in", "p": "bedroom", "e": "bmo"})
+	var tw := root.create_tween()
+	tw.tween_method(_fly.bind(zoom, cam, 1.0, to), 0.0, 1.0, 1.2).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	tw.parallel().tween_method(scene.awake, 1.0, 0.0, 0.6).set_delay(0.5)
+	tw.parallel().tween_callback(func():
+		me.visible = true
+		me.start(Walk.arrive("bedroom", "bmo"), clock)
+		UI.sfx("floop")).set_delay(0.8)
+	tw.tween_callback(func():
+		cam_hold = false
+		busy = false
+		entered.emit(place))
+
+
+## The menu as it is now, for BMO's screen.
+func _take_menu_shot() -> void:
+	var img := m.get_viewport().get_texture().get_image()
+	if img == null or img.is_empty():
+		return
+	var h := img.get_height()
+	var w := mini(img.get_width(), roundi(h * Scene.SCREEN_SIZE.x / Scene.SCREEN_SIZE.y))
+	img = img.get_region(Rect2i((img.get_width() - w) / 2, 0, w, h))
+	img.generate_mipmaps()                 # it is shown small
+	menu_shot = ImageTexture.create_from_image(img)
+
+
+# ================================================================ the camera
+
+## The scale that fills the screen with the picture.
+func _fit() -> float:
+	var s: Vector2 = scene.data["size"]
+	return maxf(root.size.x / s.x, root.size.y / s.y)
+
+
+func _unit() -> float:
+	return 1.0 / maxf(_fit(), 0.01)
+
+
+func _clamped(p: Vector2, z: float) -> Vector2:
+	var half := root.size * 0.5 / (_fit() * z)
+	var size: Vector2 = scene.data["size"]
+	return p.clamp(half.min(size * 0.5), (size - half).max(size * 0.5))
+
+
+## Where the camera wants to be: by the avatar, and a little to where the place leads.
+func _wish() -> Vector2:
+	var a: Vector2 = me.position if me.walk != null else scene.data["focus"]
+	return _clamped(a.lerp(scene.data["focus"], 0.3), 1.0)
+
+
+func _camera(delta: float, at_once := false) -> void:
+	if scene == null or cam_hold:
+		if scene != null and at_once:
+			_apply_camera()
+		return
+	if at_once:
+		zoom = 1.0
+		cam = _wish()
+		for a: HouseAvatar in _here():
+			a.unit = _unit()
+			a._tag.queue_redraw()
+		_apply_camera()
+		return
+	var to := _wish()
+	if cam.distance_squared_to(to) > 0.05:
+		cam = cam.lerp(to, 1.0 - exp(-delta * 3.5))
+		_apply_camera()
+	elif _shake != 0.0:
+		_apply_camera()
+
+
+func _apply_camera() -> void:
+	var k := _fit() * zoom
+	world.scale = Vector2(k, k)
+	world.position = root.size * 0.5 - cam * k + Vector2(0, _shake * root.size.y)
+
+
+# ================================================================ phrases
+
+func _open_say() -> void:
+	if _say != null:
+		return
+	_say = LineEdit.new()
+	WoodUI.edit(_say, 24)
+	_say.max_length = SAY_MAX
+	_say.placeholder_text = "Сказать…"
+	_say.size = Vector2(320, 52)
+	_say.z_index = 4080
+	root.add_child(_say)
+	var at: Vector2 = world.transform * me.middle()
+	_say.position = (at + Vector2(-160, -me.d * 0.5 * world.scale.x - 66)).clamp(Vector2(8, 8), root.size - _say.size - Vector2(8, 8))
+	_say.text_submitted.connect(func(t: String):
+		say(t)
+		_close_say())
+	_say.gui_input.connect(func(e: InputEvent):
+		if e is InputEventKey and e.pressed and e.keycode == KEY_ESCAPE:
+			_say.accept_event()
+			_close_say())
+	_say.grab_focus.call_deferred()
+
+
+func _close_say() -> void:
+	if _say != null:
+		_say.queue_free()
+	_say = null
+
+
+func say(text: String) -> void:
+	text = text.strip_edges().left(SAY_MAX)
+	if text == "" or clock - _said_at < SAY_EVERY:
+		return
+	_said_at = clock
+	me.say(text, clock)
+	_send({"op": "h_say", "text": text})
+
+
+# ================================================================ players
+
+func _avatar(nick: String, tex: Texture2D, mine: bool) -> HouseAvatar:
+	var a := HouseAvatar.new()
+	a.set_player(nick, tex, mine)
+	a.landed.connect(_landed.bind(a))
+	a.arrived.connect(_on_arrived.bind(a))
+	return a
+
+
+## Our avatar came from the server, or we are known only now.
+func _my_face() -> void:
+	if me != null:
+		me.set_player(m.account.nick if m.account.logged_in() else "", m.account.texture() if m.account.logged_in() else null, true)
+
+
+## Another player went out of this place.
+func _gone(a: HouseAvatar) -> void:
+	var e := Places.exit_of(a.place, a.walk.exit)
+	if a.get_parent() != null:
+		a.get_parent().remove_child(a)
+	a.scene = null
+	if a.has_meta("gone"):
+		others.erase(a.nick.to_lower())
+		a.queue_free()
+	elif fakes:
+		a.place = e["to"]
+		if e["to"] == "menu":
+			_bots[a.nick] = clock + randf_range(5.0, 9.0)
+		else:
+			_bot_in(a, e["to"], e["at"])
+
+
+## The house on the server (tests/house_room.gd is the whole of its side). It keeps for each player the place and
+## where they went last, and sends every change to those in the same place only. Points are pixels of the picture.
+##   -> {"op": "h_in", "p": place, "e": exit}    we came into a place by its exit ("" = we are there: the start)
+##        <- to us:     {"op": "h_room", "p", "all": [{"nick", "av", "k", "z", "x", "y", "i"}, ...]}   who is here, where they went last
+##        <- to the others there: {"op": "h_in", "nick", "av", "p", "e"}
+##        <- to those in the place we left: {"op": "h_out", "nick"}
+##   -> {"op": "h_go", "k": "go", "z": zone, "x": int, "y": int}   we roll there
+##   -> {"op": "h_go", "k": "seat" | "exit", "i": id}              we go to sit there, or out of the place
+##        <- to the others there: the same with "nick". Each game works the way out by itself (house_walk.gd), the
+##           same way: from where it shows the player to the point. No message is sent on the way.
+##        <- to us alone, when the seat is not free: {"op": "h_go", "r": "taken", "i": id}
+##   -> {"op": "h_say", "text": up to 60 characters}   <- to the others there: {"op": "h_say", "nick", "text"}
+##   -> {"op": "h_leave"}  (the menu; a lost link too)  <- to the others there: {"op": "h_out", "nick"}
+## A message is 40-90 bytes. The client sends h_go not more often than once in SEND_EVERY (the last click wins),
+## h_say once in SAY_EVERY; the server sends on 4 h_go a second (the last one waits,
+## it is never lost) and a phrase a second. A server that has the
+## house says "house": true in s_ok; a guest has no link and sees nobody.
+func _send(op: Dictionary) -> void:
+	if _joined:
+		m.social.send_house(op)
+
+
+## Where we go, not more often than SEND_EVERY; what was sent too early goes later (_flush).
+func _tell(goal: Dictionary) -> void:
+	var op := {"op": "h_go", "k": goal["k"]}
+	if goal["k"] == "go":
+		op["z"] = goal["zone"]
+		op["x"] = int(goal["p"].x)
+		op["y"] = int(goal["p"].y)
+	else:
+		op["i"] = goal["id"]
+	_to_send = op
+	_flush()
+
+
+func _flush() -> void:
+	if not _to_send.is_empty() and clock - _sent_at >= SEND_EVERY:
+		_sent_at = clock
+		_send(_to_send)
+		_to_send = {}
+
+
+## The link is up (or came back): we say where we are, the server says who is here.
+func _join() -> void:
+	if not is_open() or fakes:
+		return
+	if not m.social.link_up or not m.social.has_house:
+		_joined = false
+	elif not _joined:
+		_joined = true
+		_send({"op": "h_in", "p": place, "e": ""})
+		if me.walk != null and me.walk.exit == "":
+			var e: Dictionary = me.walk.end
+			_tell({"k": "seat", "id": e["seat"]} if e["seat"] != "" else {"k": "go", "zone": e["zone"], "p": e["p"]})
+
+
+func on_server(d: Dictionary) -> void:
+	if not is_open():
+		return
+	var nick := str(d.get("nick", ""))
+	match str(d.get("op", "")):
+		"h_room":
+			if str(d.get("p", "")) != place:
+				return
+			for a: HouseAvatar in others.values():
+				a.queue_free()
+			others.clear()
+			for e in d.get("all", []):
+				if e is Dictionary:
+					var a := _other(str(e.get("nick", "")), str(e.get("av", "")))
+					if a != null:
+						_enter(a, place)
+						a.start(_where(e), clock)
+			_faces()
+		"h_in":
+			var a := _other(nick, str(d.get("av", "")))
+			if a != null and str(d.get("p", "")) == place:
+				a.remove_meta("gone")
+				a.remove_meta("next")
+				_enter(a, place)
+				var id := str(d.get("e", ""))
+				if Places.exit_of(place, id).is_empty():
+					a.start(Walk.still(place, "floor", scene.data["start"]), clock)
+				else:
+					a.start(Walk.arrive(place, id), clock)
+				_faces()
+		"h_out":
+			var a: HouseAvatar = others.get(nick.to_lower())
+			# one who is on the way out is taken away when the way is over
+			if a != null and (a.walk == null or a.walk.exit == "" or not a.moving(clock)):
+				others.erase(nick.to_lower())
+				a.queue_free()
+			elif a != null:
+				a.set_meta("gone", true)
+		"h_go":
+			if str(d.get("r", "")) == "taken":
+				if me.walk != null and me.walk.end["seat"] == str(d.get("i", "")):
+					var s := Places.seat_of(place, str(d["i"]))
+					go({"k": "go", "zone": s["zone"], "p": s["from"]})
+				return
+			var a: HouseAvatar = others.get(nick.to_lower())
+			var goal := _goal(d)
+			if a != null and a.place == place and a.walk != null and not goal.is_empty():
+				_send_to(a, goal)
+		"h_say":
+			var a: HouseAvatar = others.get(nick.to_lower())
+			if a != null:
+				a.say(str(d.get("text", "")).left(SAY_MAX), clock)
+
+
+## What a message says about where a player goes; {} when it is not of this place.
+func _goal(d: Dictionary) -> Dictionary:
+	var k := str(d.get("k", ""))
+	if k == "go":
+		var zone := str(d.get("z", ""))
+		if scene.data["zones"].has(zone):
+			return {"k": "go", "zone": zone, "p": Walk.nearest(place, zone, Vector2(float(d.get("x", 0)), float(d.get("y", 0))))}
+	elif k == "seat" and not Places.seat_of(place, str(d.get("i", ""))).is_empty():
+		return {"k": "seat", "id": str(d["i"])}
+	elif k == "exit" and not Places.exit_of(place, str(d.get("i", ""))).is_empty():
+		return {"k": "exit", "id": str(d["i"])}
+	return {}
+
+
+func _where(d: Dictionary) -> Walk:
+	var g := _goal(d)
+	if g.is_empty() or g["k"] == "exit":
+		return Walk.still(place, "floor", scene.data["start"])
+	return Walk.still(place, "", Vector2.ZERO, g["id"]) if g["k"] == "seat" else Walk.still(place, g["zone"], g["p"])
+
+
+## Another player goes: from where we show them; in a jump, when it is over.
+func _send_to(a: HouseAvatar, goal: Dictionary) -> void:
+	var turn: Dictionary = a.walk.turn_off(clock - a.walk_at)
+	if turn.is_empty():
+		return
+	a.set_meta("next", {"at": clock + turn["wait"], "goal": goal, "from": turn["from"]})
+
+
+func _other(nick: String, av: String) -> HouseAvatar:
+	if nick == "" or nick.to_lower() == m.account.nick.to_lower():
+		return null
+	var key := nick.to_lower()
+	if not others.has(key):
+		others[key] = _avatar(nick, Avatar.cached(nick, av), false)
+		others[key].av = av
+	return others[key]
+
+
+## The avatars of others that are not here yet, from the server.
+func _faces() -> void:
+	var rows := []
+	for a: HouseAvatar in others.values():
+		if a.tex == null and a.av != "":
+			rows.append({"nick": a.nick, "av": a.av})
+	if rows.is_empty():
+		return
+	await Avatar.fetch(m.get_tree(), m.net.relay_url, rows)
+	for a: HouseAvatar in others.values():
+		if a.tex == null and a.av != "":
+			a.set_player(a.nick, Avatar.cached(a.nick, a.av), false)
+
+
+# ================================================================ players for the test
+
+func _make_fakes() -> void:
+	for i in FAKES.size():
+		var img := Avatar.hero_image(FAKES[i][1], true) if CardDB.has_hero_card(FAKES[i][1]) else null
+		var tex: Texture2D = null
+		if img != null:
+			var side := mini(img.get_width(), img.get_height())
+			img = img.get_region(Rect2i((img.get_width() - side) / 2, 0, side, side))
+			img.convert(Image.FORMAT_RGB8)
+			img.resize(192, 192, Image.INTERPOLATE_LANCZOS)
+			img.generate_mipmaps()
+			tex = ImageTexture.create_from_image(img)
+		var a := _avatar(FAKES[i][0], tex, false)
+		others[a.nick.to_lower()] = a
+		a.place = "street" if i < 2 else Places.ORDER[i]
+		var p: Vector2 = Places.ALL[a.place]["start"] + Vector2(-170 - 160 * i, 20) * (1.0 if i < 2 else 0.3)
+		a.start(Walk.still(a.place, "floor", p), clock)
+		_bots[a.nick] = 2.0 + i * 1.3
+
+
+## Now and then one of them goes somewhere; those in other places only think about it.
+func _bot_tick() -> void:
+	for a: HouseAvatar in others.values():
+		if clock < _bots.get(a.nick, INF) or a.moving(clock):
+			continue
+		_bots[a.nick] = clock + randf_range(2.0, 5.5)
+		if a.place == "menu":
+			_bot_in(a, "bedroom", "bmo")
+			continue
+		var data: Dictionary = Places.ALL[a.place]
+		var luck := randf()
+		if a.place != place:
+			if luck < 0.3:
+				var e: Dictionary = data["exits"].pick_random()
+				if e["to"] != "menu":
+					_bot_in(a, e["to"], e["at"])
+			continue
+		var goal := {}
+		if luck < 0.22 and not busy:
+			goal = {"k": "exit", "id": data["exits"].pick_random()["id"]}
+		elif luck < 0.45:
+			var s: Dictionary = data["seats"].pick_random()
+			if _taken(s["id"]) == null and me.walk.end["seat"] != s["id"]:
+				goal = {"k": "seat", "id": s["id"]}
+		elif luck < 0.52:
+			a.say(["Привет!", "Кто на карты?", "Ого, какой вид", "Время приключений!", "Я к БМО"].pick_random(), clock)
+			continue
+		if goal.is_empty():
+			var zone: String = data["zones"].keys().pick_random()
+			var free: PackedVector2Array = Walk._net(a.place, zone)["free"]
+			goal = {"k": "go", "zone": zone, "p": free[randi() % free.size()]}
+		_send_to(a, goal)
+
+
+func _bot_in(a: HouseAvatar, to: String, exit_id: String) -> void:
+	a.scene = null
+	_enter(a, to)
+	a.start(Walk.arrive(to, exit_id) if to == place else Walk.still(to, "floor", Walk.nearest(to, "floor", Places.ALL[to]["start"] + Vector2(randf_range(-120, 120), 0))), clock)
+	_bots[a.nick] = clock + randf_range(3.0, 6.0)
+
+
+# ================================================================ the views
+
+## The clock of the house: only those on their way are moved.
+class Ticker extends Node:
+	var house
+
+	func _process(delta: float) -> void:
+		var h = house
+		if h.root == null or h.scene == null:
+			return
+		h.clock += delta
+		h._do_next()
+		h._flush()
+		for a in h.others.values():
+			if a.has_meta("next") and h.clock >= a.get_meta("next")["at"]:
+				var n: Dictionary = a.get_meta("next")
+				a.remove_meta("next")
+				a.start(Walk.plan(a.place, n["from"], n["goal"]), h.clock)
+			if a.place == h.place:
+				a.tick(h.clock)
+		if h.me.walk != null:
+			h.me.tick(h.clock)
+		h._doors()
+		h.scene.tick(h.clock)
+		h._camera(delta)
+		h._take_loaded()
+		if h.fakes:
+			h._bot_tick()
+
+
+## The dark: all of the screen (cover), or the band that runs over it (run: 0 above it, 1 over all of it, 2 past it).
+class Band extends Control:
+	var cover := 0.0:
+		set(v):
+			cover = v
+			queue_redraw()
+	var run := 0.0:
+		set(v):
+			run = v
+			queue_redraw()
+	var way := 1.0
+
+	func _draw() -> void:
+		var c := Color(0.02, 0.01, 0.02)
+		if cover > 0.0:
+			draw_rect(Rect2(Vector2.ZERO, size), Color(c, cover))
+		if run <= 0.0 or run >= 2.0:
+			return
+		var soft := size.y * 0.22
+		var tall := size.y + soft * 2.0
+		var y := (run - 1.0) * tall * way
+		var solid := Rect2(0, y, size.x, size.y)
+		draw_rect(solid, c)
+		var clear := Color(c, 0.0)
+		for up in [true, false]:
+			var a := y if up else y + size.y
+			var b := y - soft if up else y + size.y + soft
+			draw_polygon(PackedVector2Array([Vector2(0, a), Vector2(size.x, a), Vector2(size.x, b), Vector2(0, b)]), PackedColorArray([c, c, clear, clear]))

@@ -44,6 +44,7 @@ signal friend_added(nick: String)               # a request of ours was taken
 signal unread_changed
 signal styled(nick: String, style: Dictionary)  # a nick looks another way now: {"tag", "rb", "col"}
 signal ny(d: Dictionary)                        # the New Year room: ops ny_* (scripts/ui/main/ny_room.gd)
+signal house(d: Dictionary)                     # «Дом Финна и Джейка»: ops h_* (scripts/ui/house/house.gd)
 signal matchmaking(d: Dictionary)               # ranked games and the quick game: r_found, r_me, q_found, q_room, q_back
 
 var account: Account
@@ -63,6 +64,7 @@ var _slow: Array = []               # big messages (a record's journal) sent one
 var admin := false                  # the server lets this account change how nicks look (s_admin)
 var rank := {}                      # the last r_me of the server: our stage in the ranked games ({} before it said)
 var has_ny := false                 # the server has the New Year room (s_ok "ny")
+var has_house := false              # the server has the house of Finn and Jake (s_ok "house")
 var _ws: WebSocketPeer = null
 var _open := false
 var _started := 0
@@ -189,7 +191,16 @@ func send_ny(d: Dictionary) -> void:
 		_put(d)
 
 
+## To the house of Finn and Jake on the server, one that has it.
+func send_house(d: Dictionary) -> void:
+	if link_up and has_house:
+		_put(d)
+
+
 func _on_data(d: Dictionary) -> void:
+	if String(d.get("op", "")).begins_with("h_"):
+		house.emit(d)
+		return
 	if String(d.get("op", "")).begins_with("ny_"):
 		ny.emit(d)
 		return
@@ -205,6 +216,7 @@ func _on_data(d: Dictionary) -> void:
 		"s_ok":
 			link_up = true
 			has_ny = d.get("ny") == true
+			has_house = d.get("house") == true
 			_fails = 0
 			server_best = int(d.get("best", 0))
 			_send_best()

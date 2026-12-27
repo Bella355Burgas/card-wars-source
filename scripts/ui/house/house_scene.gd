@@ -1,0 +1,344 @@
+extends Node2D
+## One place of the house (house.gd), made from its data (house_places.gd): the picture, the outlines that glow,
+## the parts of the picture that cover an avatar behind them, the door, the die, BMO. All of it is drawn once; the
+## glow and BMO's blinks are shaders.
+
+const Places = preload("res://scripts/ui/house/house_places.gd")
+const S_GLOW := preload("res://shaders/house_glow.gdshader")
+const S_SCREEN := preload("res://shaders/house_screen.gdshader")
+const BMO := "res://assets/tutorial/characters/bmo_default.png"      # the picture of the game's own art pack
+const BAND := 200                    # z of the front parts: BAND, 2 * BAND...; the avatars between them
+const TOP := 3900
+## He faces the one who comes from the left: his picture is drawn mirrored, the letters and the buttons are not
+## (_draw_bmo). His screen on the picture as it is in the pack (768×768): the line round it.
+const SCREEN := [Vector2(330, 172), Vector2(335, 157), Vector2(346, 149), Vector2(400, 138), Vector2(480, 129), Vector2(560, 124), Vector2(608, 121), Vector2(621, 125), Vector2(628, 135), Vector2(632, 190), Vector2(635, 260),
+	Vector2(633, 330), Vector2(629, 345), Vector2(616, 353), Vector2(560, 371), Vector2(480, 387), Vector2(410, 394), Vector2(358, 394), Vector2(340, 388), Vector2(331, 374), Vector2(327, 330), Vector2(327, 250)]
+const BMO_W := 768.0
+const SCREEN_AT := Vector2(287, 258)      # its middle, mirrored
+const SCREEN_SIZE := Vector2(302, 238)
+
+var place := ""
+var data: Dictionary = {}
+var tex: Texture2D = null
+var players: Node2D = null
+var bmo: Node2D = null
+var door := 0.0:                     # how far the door is open, 0..1
+	set(v):
+		if v != door:
+			door = v
+			_leaf.queue_redraw()
+			_gap.queue_redraw()
+var _fronts := []                    # {"id", "base", "z", "node"}
+var _glows := {}                     # exit id -> [ShaderMaterial, ...]
+var _leaf: Node2D = null
+var _gap: Node2D = null
+var _die: Node2D = null
+var _toy_at := -9.0
+var _number: Label = null
+var _screen: ShaderMaterial = null
+
+
+func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
+	place = p_place
+	data = Places.ALL[place]
+	tex = p_tex
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	var pic := Sprite2D.new()
+	pic.texture = tex
+	pic.centered = false
+	pic.scale = data["size"] / tex.get_size()
+	add_child(pic)
+	if data.has("door"):
+		_gap = _layer(_draw_gap, 1)
+	for e: Dictionary in data["exits"]:
+		_glow(e)
+	var z := BAND
+	for f: Dictionary in Places.fronts(place):
+		var node: Node2D = null
+		match f["id"]:
+			"door":
+				_leaf = _layer(_draw_leaf, z)
+				node = _leaf
+			"bmo":
+				node = _make_bmo(menu)
+				node.z_index = z
+			_:
+				if f["id"] == "die":
+					_layer(_draw_die_floor.bind(PackedVector2Array(f["poly"])), 1)
+				node = _layer(_draw_part.bind(PackedVector2Array(f["poly"])), z)
+				if f["id"] == "die":
+					_die = node
+		_fronts.append({"id": f["id"], "base": f["base"], "z": z, "node": node})
+		z += BAND
+	players = Node2D.new()
+	add_child(players)
+
+
+func _layer(draws: Callable, z: int) -> Node2D:
+	var n := Node2D.new()
+	n.z_index = z
+	add_child(n)
+	n.draw.connect(func(): draws.call(n))
+	return n
+
+
+## The z of an avatar in this state (Walk.at): over the front parts it stands before, under those it is behind.
+func z_for(s: Dictionary) -> int:
+	var z: String = s["z"]
+	if z == "top":
+		return TOP
+	var p: Vector2 = s["p"]
+	var row := clampi(int(s["g"] / data["size"].y * 150.0), 0, BAND - 4) + 2
+	var at := 0
+	for f: Dictionary in _fronts:
+		if s["g"] >= Places.base_at(f["base"], p.x):
+			at = f["z"]
+	if z.begins_with("over:"):
+		at = maxi(at, _z_of(z.trim_prefix("over:")))
+	elif z != "":
+		at = _z_of(z) - BAND
+	return at + row
+
+
+func _z_of(id: String) -> int:
+	for f: Dictionary in _fronts:
+		if f["id"] == id:
+			return f["z"]
+	return 0
+
+
+# ---------------------------------------------------------------- the parts
+
+## A part of the picture over the picture itself; its edge is soft, one pixel.
+func _draw_part(on: Node2D, poly: PackedVector2Array) -> void:
+	var size: Vector2 = data["size"]
+	var uv := PackedVector2Array()
+	for p in poly:
+		uv.append(p / size)
+	on.draw_colored_polygon(poly, Color.WHITE, uv, tex)
+	var side := 1.0 if Geometry2D.is_polygon_clockwise(poly) else -1.0
+	var out := PackedVector2Array()
+	var n := poly.size()
+	for i in n:
+		var a := (poly[i] - poly[(i - 1 + n) % n]).normalized()
+		var b := (poly[(i + 1) % n] - poly[i]).normalized()
+		var normal := (a + b).orthogonal().normalized() * side
+		out.append(poly[i] - normal * 1.1)
+	# which way is out: a point just off the edge that is not in the shape
+	if Geometry2D.is_point_in_polygon((poly[0] + poly[1]) * 0.5 + (out[0] - poly[0]) * 0.5, poly):
+		for i in n:
+			out[i] = poly[i] * 2.0 - out[i]
+	var clear := Color(1, 1, 1, 0)
+	for i in n:
+		var j := (i + 1) % n
+		on.draw_primitive(PackedVector2Array([poly[i], poly[j], out[j]]), PackedColorArray([Color.WHITE, Color.WHITE, clear]), PackedVector2Array([uv[i], uv[j], out[j] / size]), tex)
+		on.draw_primitive(PackedVector2Array([poly[i], out[j], out[i]]), PackedColorArray([Color.WHITE, clear, clear]), PackedVector2Array([uv[i], out[j] / size, out[i] / size]), tex)
+
+
+func _glow(e: Dictionary) -> void:
+	var mats := []
+	var top := INF
+	var bottom := -INF
+	var shapes: Array = e.get("glow", [])
+	if e.has("arrow"):
+		# the way down where nothing is painted: a soft arrow
+		var c: Vector2 = e["arrow"]
+		shapes = [[c + Vector2(-20, -9), c + Vector2(0, 7), c + Vector2(20, -9)]]
+	for g: Array in shapes:
+		for p: Vector2 in g:
+			top = minf(top, p.y)
+			bottom = maxf(bottom, p.y)
+	for g: Array in shapes:
+		var line := PackedVector2Array(g)
+		if not e.has("arrow"):
+			line.append(line[0])
+		var m := ShaderMaterial.new()
+		m.shader = S_GLOW
+		m.set_shader_parameter("way", e.get("way", 0.0))
+		m.set_shader_parameter("span", Vector2(top, bottom + 1.0))
+		mats.append(m)
+		var w: float = data["size"].x / 1600.0
+		# over the walls that cover the avatars, under the avatars on their way out
+		var n := _layer(func(on: Node2D):
+			for k in 4:
+				on.draw_polyline(line, Color(1.0, 0.93, 0.55, [0.12, 0.18, 0.35, 0.95][k]), [15.0, 9.5, 5.5, 2.4][k] * w, true), 2 if not e.has("arrow") and e.get("under", "") != "top" else TOP - 60)
+		n.material = m
+	_glows[e["id"]] = mats
+
+
+func hover(exit_id: String) -> void:
+	for id: String in _glows:
+		for m: ShaderMaterial in _glows[id]:
+			m.set_shader_parameter("hover", 1.0 if id == exit_id else 0.0)
+
+
+# ---------------------------------------------------------------- the door
+
+func _corners() -> Array:
+	return data["door"]["quad"]
+
+
+## The open leaf: its free side comes nearer to the hinges, and a little nearer to us.
+func _leaf_quad() -> Array:
+	var q := _corners()
+	var k: float = door * float(data["door"]["wide"])
+	var h: float = (q[3].y - q[0].y) * 0.05 * door
+	if data["door"]["hinge"] == "left":
+		return [q[0], q[1].lerp(q[0], k) + Vector2(0, -h * 0.3), q[2].lerp(q[3], k) + Vector2(0, h), q[3]]
+	return [q[0].lerp(q[1], k) + Vector2(0, -h * 0.3), q[1], q[2], q[3].lerp(q[2], k) + Vector2(0, h)]
+
+
+func _draw_gap(on: Node2D) -> void:
+	if door <= 0.0:
+		return
+	var q := PackedVector2Array(_corners())
+	var c: Color = data["door"]["gap"]
+	var dark := c.darkened(0.25)
+	on.draw_polygon(q, PackedColorArray([c, c, dark, dark]))
+	on.draw_polyline(PackedVector2Array([q[0], q[1], q[2], q[3], q[0]]), Color(0.08, 0.03, 0.02), data["size"].x / 900.0, true)
+
+
+func _draw_leaf(on: Node2D) -> void:
+	if door <= 0.0:
+		return
+	var q := _corners()
+	var l := _leaf_quad()
+	var size: Vector2 = data["size"]
+	const N := 8
+	for i in N:
+		var a := float(i) / N
+		var b := float(i + 1) / N
+		var pts := PackedVector2Array([l[0].lerp(l[1], a), l[0].lerp(l[1], b), l[3].lerp(l[2], b), l[3].lerp(l[2], a)])
+		var uv := PackedVector2Array([q[0].lerp(q[1], a) / size, q[0].lerp(q[1], b) / size, q[3].lerp(q[2], b) / size, q[3].lerp(q[2], a) / size])
+		var shade := Color.WHITE.darkened(0.22 * door)
+		on.draw_polygon(pts, PackedColorArray([shade, shade, shade, shade]), uv, tex)
+	on.draw_polyline(PackedVector2Array([l[0], l[1], l[2], l[3], l[0]]), Color(0.08, 0.03, 0.02), size.x / 900.0, true)
+
+
+# ---------------------------------------------------------------- the die
+
+## The floor where the die stands, from the floor beside it: seen only while the die rocks.
+func _draw_die_floor(on: Node2D, poly: PackedVector2Array) -> void:
+	var size: Vector2 = data["size"]
+	var uv := PackedVector2Array()
+	for p in poly:
+		uv.append((p + Vector2(118, 6)) / size)
+	on.draw_colored_polygon(poly, Color.WHITE, uv, tex)
+
+
+## Somebody has jumped on the die: it rocks and shows a number.
+func rock(now: float, number: int) -> void:
+	if _die == null:
+		return
+	_toy_at = now
+	if _number != null and is_instance_valid(_number):
+		_number.queue_free()
+	_number = Label.new()
+	_number.text = str(number)
+	_number.add_theme_font_override("font", preload("res://assets/fonts/BalsamiqSans-Bold.ttf"))
+	_number.add_theme_font_size_override("font_size", 46)
+	_number.add_theme_color_override("font_color", Color(0.75, 0.88, 1.0) if number != 100 else Color(1.0, 0.84, 0.36))
+	_number.add_theme_color_override("font_outline_color", Color(0.06, 0.09, 0.3))
+	_number.add_theme_constant_override("outline_size", 12)
+	_number.z_index = TOP
+	add_child(_number)
+	_number.reset_size()
+	_number.position = Vector2(349, 560) - _number.size * 0.5
+	var tw := _number.create_tween()
+	tw.tween_property(_number, "position:y", _number.position.y - 60.0, 1.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(_number, "modulate:a", 0.0, 0.5).set_delay(1.0)
+	tw.tween_callback(_number.queue_free)
+
+
+func tick(now: float) -> void:
+	var t := now - _toy_at
+	if _die != null and t < 1.4:
+		var base := Vector2(349, 716)
+		var a := exp(-t * 3.2) * sin(t * 17.0) * 0.13 if t < 1.3 else 0.0
+		var s := exp(-t * 6.0) * cos(t * 26.0) * 0.12 if t < 1.3 else 0.0
+		_die.transform = Transform2D(a, Vector2(1.0 + s * 0.5, 1.0 - s), 0.0, base) * Transform2D(0.0, -base)
+	if bmo != null:
+		bmo.rotation = sin(now * 1.15) * 0.014
+		bmo.scale.y = bmo.scale.x * (1.0 + sin(now * 2.3) * 0.006)
+
+
+# ---------------------------------------------------------------- BMO
+
+func _make_bmo(menu: Texture2D) -> Node2D:
+	var b: Dictionary = data["bmo"]
+	var k: float = b["scale"]
+	var n := Node2D.new()
+	# it stands on its bottom: the sway turns round it
+	var foot := Vector2(BMO_W - 300, 668)
+	n.position = b["at"] + foot * k
+	n.scale = Vector2(k, k)
+	add_child(n)
+	bmo = n
+	n.modulate = Color(0.88, 0.89, 0.84)          # the light of the bedroom
+	var shade := Node2D.new()
+	shade.draw.connect(func():
+		shade.draw_set_transform(Vector2(-60, 0), 0.12, Vector2(1.0, 0.24))
+		for i in 5:
+			shade.draw_circle(Vector2.ZERO, 330.0 - 36.0 * i, Color(0, 0, 0, 0.1)))
+	n.add_child(shade)
+	var s := Node2D.new()
+	s.position = -foot
+	s.draw.connect(_draw_bmo.bind(s, load(BMO)))
+	n.add_child(s)
+	var pts := PackedVector2Array()
+	var uv := PackedVector2Array()
+	for p: Vector2 in SCREEN:
+		pts.append(Vector2(BMO_W - p.x, p.y) - foot)
+		var u := clampf((p.x - 328.0) / 306.0, 0.0, 1.0)
+		var top := lerpf(150.0, 121.0, u)
+		uv.append(Vector2(1.0 - u, clampf((p.y - top) / (lerpf(396.0, 352.0, u) - top), 0.0, 1.0)))
+	_screen = ShaderMaterial.new()
+	_screen.shader = S_SCREEN
+	_screen.set_shader_parameter("menu", menu)
+	var glass := Node2D.new()
+	glass.material = _screen
+	glass.draw.connect(func(): glass.draw_polygon(pts, PackedColorArray([Color.WHITE]), uv, menu))
+	n.add_child(glass)
+	var rim := Node2D.new()
+	var line := pts.duplicate()
+	line.append(pts[0])
+	rim.draw.connect(func(): rim.draw_polyline(line, Color(0.03, 0.1, 0.1), 5.0, true))
+	n.add_child(rim)
+	return n
+
+
+## The mirrored picture, then two patches of it the right way round: "BM" on his side (the O is the same both ways)
+## and the front below the screen, along its slope.
+func _draw_bmo(n: Node2D, t: Texture2D) -> void:
+	var patch := func(from: Array, to: Array) -> void:
+		var uv := PackedVector2Array()
+		for p: Vector2 in from:
+			uv.append(p / BMO_W)
+		n.draw_polygon(PackedVector2Array(to), PackedColorArray([Color.WHITE]), uv, t)
+	var w := BMO_W
+	patch.call([Vector2(w, 0), Vector2(0, 0), Vector2(0, w), Vector2(w, w)], [Vector2(0, 0), Vector2(w, 0), Vector2(w, w), Vector2(0, w)])
+	patch.call([Vector2(111, 302), Vector2(214, 302), Vector2(214, 473), Vector2(111, 473)], [Vector2(w - 214, 302), Vector2(w - 111, 302), Vector2(w - 111, 473), Vector2(w - 214, 473)])
+	patch.call([Vector2(320, 412), Vector2(640, 372), Vector2(640, 592), Vector2(320, 632)], [Vector2(w - 640, 372), Vector2(w - 320, 412), Vector2(w - 320, 632), Vector2(w - 640, 592)])
+
+
+func set_menu(menu: Texture2D) -> void:
+	if _screen != null:
+		_screen.set_shader_parameter("menu", menu)
+
+
+## 1: we fly into the screen, it does not blink.
+func awake(v: float) -> void:
+	if _screen != null:
+		_screen.set_shader_parameter("awake", v)
+
+
+func screen_middle() -> Vector2:
+	var b: Dictionary = data["bmo"]
+	return b["at"] + SCREEN_AT * float(b["scale"])
+
+
+func on_bmo(p: Vector2) -> bool:
+	if not data.has("bmo"):
+		return false
+	var b: Dictionary = data["bmo"]
+	return Rect2(b["at"] + Vector2(8, 50) * float(b["scale"]), Vector2(700, 690) * float(b["scale"])).has_point(p)

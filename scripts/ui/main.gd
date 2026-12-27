@@ -53,6 +53,7 @@ const FriendCast = preload("res://scripts/ui/main/friend_cast.gd")
 const Ranked = preload("res://scripts/ui/main/ranked.gd")
 const SandboxStart = preload("res://scripts/ui/main/sandbox_start.gd")
 const NyRoom = preload("res://scripts/ui/main/ny_room.gd")
+const House = preload("res://scripts/ui/house/house.gd")
 const Social = preload("res://scripts/net/social.gd")
 const SocialPanel = preload("res://scripts/ui/social_panel.gd")
 const RUN_COLOR := Color(0.86, 0.32, 0.62)
@@ -194,6 +195,7 @@ var friend_cast := FriendCast.new(self)     # our match for friends who watch it
 var ranked := Ranked.new(self)
 var sandbox_start := SandboxStart.new(self)
 var ny_room := NyRoom.new(self)             # «Ёлка», the New Year room
+var house := House.new(self)                # «Дом Финна и Джейка»: the way to the menu, before it
 
 
 ## The version as players see it: in the menu, in bug reports and in saved games.
@@ -306,6 +308,7 @@ func _ready() -> void:
 	show_title()
 	get_window().files_dropped.connect(func(files: PackedStringArray):
 		if not files.is_empty():
+			house.close()
 			open_file(files[0]))
 	_open_launch_file.call_deferred()
 	_register_file_types.call_deferred()
@@ -320,6 +323,10 @@ func _ready() -> void:
 	_warm_up.call_deferred()
 	if OS.get_cmdline_user_args().has("--ny-demo"):
 		ny_room.open.call_deferred(true, true)
+	if House.wanted(self):
+		house.open()
+	# a call into a game comes first: the house lets it through
+	social.invited.connect(func(_d): house.close())
 
 
 ## What the first game and the hero selection need starts reading in background threads
@@ -553,6 +560,7 @@ func show_title() -> void:
 	version.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	version.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	title_root.add_child(version)
+	title_root.add_child(_house_arrow())
 	# The bottom left corner: our Discord over the report button.
 	var corner := VBoxContainer.new()
 	corner.add_theme_constant_override("separation", 10)
@@ -569,6 +577,29 @@ func show_title() -> void:
 	_fit_title_column.call_deferred()
 	_offer_update.call_deferred()
 	_warn_folder.call_deferred()
+
+
+## The arrow at the left edge: back out of BMO into the tree house (house.gd).
+func _house_arrow() -> Button:
+	var b := WoodUI.button("", WoodUI.BACK, 30, Vector2(76, 76))
+	b.name = "HouseArrow"
+	b.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 8)
+	b.grow_vertical = Control.GROW_DIRECTION_BOTH
+	var icon := Control.new()
+	icon.set_anchors_preset(Control.PRESET_FULL_RECT)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.draw.connect(func():
+		var u := minf(icon.size.x, icon.size.y) / 76.0
+		var c := icon.size * 0.5
+		var line := PackedVector2Array([c + Vector2(7, -17) * u, c + Vector2(-11, 0) * u, c + Vector2(7, 17) * u])
+		for pen in [[15.0, WoodUI.INK], [8.0, WoodUI.PAPER]]:
+			icon.draw_polyline(line, pen[1], pen[0] * u, true)
+			for p in line:
+				icon.draw_circle(p, pen[0] * u * 0.5, pen[1]))
+	icon.resized.connect(icon.queue_redraw)
+	b.add_child(icon)
+	b.pressed.connect(func(): house.open(true))
+	return b
 
 
 ## The menu takes the part of the screen nothing hides (the cutout of a phone, the edges).
@@ -2500,11 +2531,16 @@ func _open_replay_file(path: String) -> void:
 	start_replay(data)
 
 
+## A deck or a replay file in the command line.
+func is_launch_file(arg: String) -> bool:
+	var ext := arg.get_extension().to_lower()
+	return (ext == CustomDecks.EXT or ext == Replay.EXT) and FileAccess.file_exists(arg)
+
+
 ## The game was started by a double click on a deck or replay file.
 func _open_launch_file() -> void:
 	for arg: String in OS.get_cmdline_args():
-		var ext := arg.get_extension().to_lower()
-		if (ext == CustomDecks.EXT or ext == Replay.EXT) and FileAccess.file_exists(arg):
+		if is_launch_file(arg):
 			open_file(arg)
 			return
 

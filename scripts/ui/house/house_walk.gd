@@ -175,7 +175,13 @@ static func arrive(p_place: String, exit_id: String, floor_ := 1, seat := ""):
 		w._climb(rungs[i], e.get("quick", 1.0), e.get("under", ""), 0.16)
 	var zone: String = e.get("land_zone", e["zone"])
 	var zone_lift := Places.lift(p_place, zone)
-	if e.get("runs", false):
+	if e["kind"] == "away":
+		# into the game: from past the edge of the picture; it runs on without a stop, to where its next goal is
+		w._now["p"].x = Places.ALL[p_place]["size"].x + 50.0
+		w._roll_to(e["land"], 0.0, true, false)
+		w.legs[-1].merge({"in": true, "s": w.legs[-1]["s"] * 0.72}, true)      # it is in a hurry
+		w.length = w.legs[-1]["s"]
+	elif e.get("runs", false):
 		w._now["lift"] = zone_lift
 		w._roll_to(e["land"], 0.0, true, true, e["foot"])
 	elif e.get("door", false):
@@ -675,7 +681,9 @@ func at(t: float) -> Dictionary:
 		var s2 := Places.seat_of(place, "cold")
 		return {"p": s2["at"] - Vector2(0, up2), "g": s2["at"].y + s2["lift"], "h": 0.0, "d": 78.0, "turn": 0.0, "squash": 0.12 * sin(k * PI) if l["kind"] == "knock" else 0.0, "z": "face", "leg": i, "bare": true, "hide": l["kind"] == "shut" or lid(t) < 0.04}
 	var e2 := k
-	if l.has("through"):
+	if l.has("in"):
+		pass                             # it does not slow down where the next one takes over
+	elif l.has("through"):
 		e2 = lerpf(k, k * k, 0.0 if l["moving"] else 0.25)
 	elif l["moving"]:
 		e2 = 1.0 - pow(1.0 - k, 1.35)
@@ -722,13 +730,15 @@ func shows(t: float) -> bool:
 
 
 ## Something else was picked at `t`: {"wait": seconds until it can turn there, "from": the state then}; {} when it
-## is on its way out and there is no way back.
+## is on its way out and there is no way back. "whole": not before this walk is over (each runs at a pace of its own).
 func turn_off(t: float) -> Dictionary:
 	if legs.is_empty() or t >= length:
 		return {"wait": 0.0, "from": end}
 	if t < 0.0 and not begin.is_empty():
 		return {"wait": 0.0, "from": begin}
 	var i := _leg(t)
+	if legs[i].get("in", false):
+		return {"whole": true, "wait": 0.0, "from": legs[i]["end"].merged({"turn": 0.0, "moving": true})}
 	if legs[i]["kind"] == "roll":
 		var s := at(t)
 		return {"wait": 0.0, "from": {"zone": legs[i]["end"]["zone"], "p": s["p"], "lift": legs[i]["lift"], "seat": "", "turn": fposmod(s["turn"] + PI, TAU) - PI, "moving": true}}

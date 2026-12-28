@@ -61,6 +61,8 @@ var me: HouseAvatar = null
 var others := {}                     # nick (small letters) -> HouseAvatar; those in other places are not in the scene
 var clock := 0.0
 var busy := false                    # a transition is on: clicks do nothing
+var _runs_in := false                # we have just come into the game and run to the middle
+var _run_to := {}                    # where to; empty as soon as the others know it
 var fakes := false
 var zoom := 1.0                      # over the scale that fills the screen
 var cam := Vector2.ZERO              # the point of the picture in the middle of the screen
@@ -208,6 +210,8 @@ func open(from_menu := false) -> void:
 	_bot_hand = 50.0
 	busy = true
 	_next = {}
+	_runs_in = false
+	_run_to = {}
 	_shake = 0.0
 	me = _avatar(m.account.nick if m.account.logged_in() else "", m.account.texture() if m.account.logged_in() else null, true)
 	me.dress(Colors.saved(m))
@@ -234,18 +238,19 @@ func open(from_menu := false) -> void:
 	else:
 		_menu_drawn(false)
 		_show("street")
-		var at: Vector2 = Places.STREET["start"]
+		# we run in from where one goes out of the game, to the middle; from there on we can be led
+		var at := Vector2(930, 1000)
 		if m.social.has_house and me.nick != "":
-			at += Vector2(randf_range(-150, 130), randf_range(-20, 20))      # not all on one spot
-		me.start(Walk.still("street", "floor", Walk.nearest("street", "floor", at.round())), clock)
+			at += Vector2(randf_range(-110, 110), randf_range(-20, 20))      # not all on one spot
+		_run_to = {"k": "go", "zone": "floor", "p": Walk.nearest("street", "floor", at.round()).round()}
+		me.start(Walk.arrive("street", "away"), clock + 0.3)
+		_next = {"at": 0.0, "whole": true, "goal": _run_to, "from": me.walk.turn_off(0.0)["from"], "walk": me.walk, "quiet": true}
+		_runs_in = true
 		_band.cover = 1.0
 		_camera(0.0, true)
 		var tw := root.create_tween()
 		tw.tween_interval(0.15)
 		tw.tween_property(_band, "cover", 0.0, 0.6)
-		tw.tween_callback(func():
-			busy = false
-			entered.emit(place))
 	if args.has("--house-switch"):
 		root.add_child(preload("res://scripts/ui/house/house_switch.gd").new(self))
 	_join()
@@ -568,6 +573,8 @@ func _change(to: String, exit_id: String, floor_ := 1) -> void:
 	pet.gone()
 	worm.moved_to(to)
 	_show(to)
+	_runs_in = false
+	_run_to = {}
 	_came_by = exit_id
 	_led_out = {}
 	_alone = 0.0
@@ -1091,7 +1098,7 @@ func _on_jake(delta: float) -> void:
 
 
 func _do_next() -> void:
-	if _next.is_empty() or clock < _next["at"]:
+	if _next.is_empty() or clock < _next["at"] or _next.has("whole") and me.moving(clock):
 		return
 	var n := _next
 	_next = {}
@@ -2231,7 +2238,8 @@ func _gone(a: HouseAvatar) -> void:
 
 ## The house on the server (tests/house_room.gd is the whole of its side). It keeps for each player the place and
 ## where they went last, and sends every change to those in the same place only. Points are pixels of the picture.
-##   -> {"op": "h_in", "p": place, "e": exit}    we came into a place by its exit ("" = we are there: the start)
+##   -> {"op": "h_in", "p": place, "e": exit}    we came into a place by its exit ("" = we are there: the start).
+##        Into the game: "street", "away", and the h_go to the middle right after it: we run in from the edge of the picture.
 ##        <- to us:     {"op": "h_room", "p", "all": [{"nick", "av", "k", "z", "x", "y", "i"}, ...]}   who is here, where they went last
 ##        <- to the others there: {"op": "h_in", "nick", "av", "p", "e"}
 ##        Down from the bedroom one stops on a board of the trunk: h_in has "i": [seats, the best first], the server puts
@@ -2409,6 +2417,14 @@ func _join() -> void:
 ## Where we are, in one message: nobody sees us come in once more or walk there again.
 func _say_here() -> void:
 	var hello := {"op": "h_in", "p": place, "e": "", "c": me.seed}
+	if not _run_to.is_empty() and clock < 12.0 and (_runs_in or me.walk.end["p"] == _run_to["p"]):
+		# the first time: they see us run in, too, also when the link is a little late
+		hello["e"] = "away"
+		_send(hello)
+		_tell(_run_to)
+		_run_to = {}
+		return
+	_run_to = {}
 	if me.walk != null and me.walk.exit == "":
 		var e: Dictionary = me.walk.end
 		hello["at"] = {"k": "seat", "i": e["seat"]} if e["seat"] not in ["", "head"] else {"k": "go", "z": e["zone"], "x": int(e["p"].x), "y": int(e["p"].y)}
@@ -2709,9 +2725,11 @@ func _since(a: HouseAvatar, d: Dictionary) -> void:
 		var turn: Dictionary = w.turn_off(then - at)
 		if turn.is_empty():
 			continue
+		if turn.has("whole"):
+			turn["wait"] = w.length - (then - at)
 		if then + turn["wait"] > clock:
 			a.start(w, at, clock)
-			a.set_meta("next", {"at": then + turn["wait"], "goal": goal, "from": turn["from"]})
+			a.set_meta("next", {"at": then + turn["wait"], "goal": goal, "from": turn["from"], "whole": turn.has("whole")})
 			return
 		w = Walk.plan(place, turn["from"], goal)
 		at = then + turn["wait"]
@@ -2831,7 +2849,7 @@ func _send_to(a: HouseAvatar, goal: Dictionary) -> void:
 	if a.walk.end["seat"] == "cold" and goal.get("id", "") != "cold" and _edge() != null:
 		goal = goal.duplicate()
 		goal["free"] = true
-	a.set_meta("next", {"at": clock + turn["wait"], "goal": goal, "from": turn["from"]})
+	a.set_meta("next", {"at": clock + turn["wait"], "goal": goal, "from": turn["from"], "whole": turn.has("whole")})
 
 
 func _other(nick: String, av: String) -> HouseAvatar:
@@ -3102,6 +3120,10 @@ class Ticker extends Node:
 			return
 		h.clock += delta
 		h._do_next()
+		if h._runs_in and h._next.is_empty() and not h.me.moving(h.clock):
+			h._runs_in = false
+			h.busy = false
+			h.entered.emit(h.place)
 		h._flush()
 		h._line(delta)
 		h._over_all(delta)
@@ -3113,7 +3135,7 @@ class Ticker extends Node:
 		h.worm.tick()
 		var up := []                     # who sits on a head moves after the one who carries them
 		for a in h.others.values():
-			if a.has_meta("next") and h.clock >= a.get_meta("next")["at"]:
+			if a.has_meta("next") and h.clock >= a.get_meta("next")["at"] and not (a.get_meta("next").get("whole", false) and a.moving(h.clock)):
 				var n: Dictionary = a.get_meta("next")
 				a.remove_meta("next")
 				a.floor_no = int(n["goal"].get("f", 0))

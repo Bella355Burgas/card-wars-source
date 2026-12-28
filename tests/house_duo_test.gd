@@ -43,7 +43,31 @@ func _run() -> void:
 		quit(1)
 		return
 	h.open()
+	_ok("nobody can lead us while we run in", h.busy and h.me.position.x > 1900.0, str(h.me.position))
 	await h.entered
+	_ok("in the middle", absf(h.me.position.x - 930.0) < 150.0 and h.clock < 5.0, "%s %.1f" % [h.me.position, h.clock])
+	if OS.get_cmdline_user_args().has("--does"):
+		# we go out of the game and come again: the other one is in the street and sees it
+		await _wait(6.0)
+		h.close()
+		await _wait(1.5)
+		h.open()
+		await h.entered
+		await _wait(1.0)
+	else:
+		_ok("the friend is there", await _until(func(): return h.others.has("первый"), 20.0))
+		_ok("the friend has gone", await _until(func(): return not h.others.has("первый"), 20.0))
+		await _until(func(): return h.others.has("первый"), 20.0)
+		var f = h.others.get("первый")
+		var from: float = f.position.x if f != null else 0.0
+		var step := 0.0
+		var was := from
+		while f != null and (f.moving(h.clock) or f.has_meta("next")):
+			await process_frame
+			step = maxf(step, absf(f.position.x - was))
+			was = f.position.x
+		_ok("the friend has run in", from > 1800.0 and was < 1090.0 and step < 60.0, "%.0f %.0f step %.0f" % [from, was, step])
+		await _wait(1.0)
 	h._change("kitchen", "trunk")
 	var other := "вторая" if nick == "Первый" else "первый"
 	_ok("both friends in the kitchen", await _until(func(): return h.others.has(other) and h.others[other].place == "kitchen", 20.0), str(h.others.keys()))

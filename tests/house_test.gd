@@ -364,6 +364,20 @@ func _die() -> void:
 	await _until(func(): return not h.scene.rolling())
 	_ok("as many numbers as jumps", jumps > 1 and h.scene.rolled.size() == had + jumps, "%d %d" % [jumps, h.scene.rolled.size() - had])
 	_ok("not the same number again and again", h.scene.rolled.any(func(n): return n != h.scene.rolled[0]), str(h.scene.rolled))
+	# nobody gets off it before the number
+	had = h.scene.rolled.size()
+	await _tap(Vector2(349, 680))
+	var early := 0
+	var since: float = h.clock
+	while h.scene.rolled.size() == had and h.clock < since + 4.0:
+		h.go({"k": "go", "zone": "floor", "p": Vector2(700, 680)})
+		early += 1
+		await process_frame
+	_ok("on the die till the number is there", early > 5 and h.scene.rolled.size() == had + 1 and h.me.walk.end["seat"] == "die", "%d %s" % [early, h.me.walk.end])
+	if h.scene.rolled[-1] not in [1, 100]:
+		h.go({"k": "go", "zone": "floor", "p": Vector2(700, 680)})
+		await _wait(0.2)
+		_ok("... and then off it", h.me.walk.end["seat"] == "", str(h.me.walk.end))
 	h.scene.rock(h.clock, 100)
 	await _wait(1.15)
 	await _shot("die_100")
@@ -1241,12 +1255,13 @@ func _carry() -> void:
 	what = "carry"
 	if OS.get_cmdline_user_args().has("--part=carry2"):
 		h.Scene.Neptr.route = {8012: "kitchen", 8013: "bedroom", 8014: "street", 8015: "street"}
-		for w: Array in [["living", 8012, "bedroom", false], ["kitchen", 8012, "bedroom", true], ["bedroom", 8013, "street", true], ["store", 8013, "street", false], ["street", 8014, "street", true]]:
+		for w: Array in [["living", 8012, "bedroom", true], ["kitchen", 8012, "bedroom", true], ["bedroom", 8013, "street", true], ["store", 8013, "street", false], ["street", 8014, "street", true]]:
 			var N = h.Scene.Neptr
-			_at_stay(w[1], N.slot - 2.0)
+			var b := -0.2 if w[0] == "living" else -2.0      # (there it is only seen as it goes past)
+			_at_stay(w[1], N.slot + b)
 			h._change(w[0], {"store": "ladder", "kitchen": "trunk", "living": "boards", "bedroom": "boards", "street": "door"}[w[0]])
 			h.scene.neptr.tick(h.clock)
-			_ok("%s > %s seen in the %s: he %s, the leg" % [N.place_at(w[1]), w[2], w[0], w[3]], (h.scene.neptr.visible == w[3] or w[0] == "street") and N.leg_now(w[0], N.place_at(w[1]), w[2], -2.0).is_empty() == (w[0] == "street"))
+			_ok("%s > %s seen in the %s: he %s, the leg" % [N.place_at(w[1]), w[2], w[0], w[3]], (h.scene.neptr.visible == w[3] or w[0] == "street") and N.leg_now(w[0], N.place_at(w[1]), w[2], b).is_empty() == (w[0] == "street"))
 			await _shot("carry_far_" + w[0])
 		h.Scene.Neptr.route = {}
 	for s: Array in [["store", 8001], ["kitchen", 8002], ["living", 8003], ["store", 8002], ["bedroom", 8004], ["kitchen", 8006], ["store", 8007]].slice(0 if OS.get_cmdline_user_args().has("--part=carry") else 4, 4 if OS.get_cmdline_user_args().has("--part=carry") else 7):

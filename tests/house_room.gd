@@ -49,6 +49,7 @@ var jake := {"f": 0, "at": 0}        # the last ride: the floor and when
 var neptr := {"n": -1, "p": ["", "", ""], "pie": {}}      # the stay and his places: before, now, next ("": not picked yet)
 var unix := func() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
 var store := {"n": ICE_ALL, "at": -ICE_REST}      # the ice after the last throw, and when that was
+var clouds := {}                     # nick -> when their cloud came; it stays when they leave
 var threw := {}                      # nick -> [pieces in a row, ms of the last one]; it stays when they leave
 var hands := {}                      # who is led by the hand -> who leads them
 var heads := {}                      # ... those of them who sit on the head of that one
@@ -88,6 +89,9 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 		if players.has(nick):
 			rain = players[nick].get("rain", rain)
 			apart = players[nick].get("apart", 0)
+		elif now - int(clouds.get(nick, -RAIN)) < RAIN:
+			rain = clouds[nick]
+			apart = rain + RAIN
 		if d.get("rain") is int:
 			rain = now - clampi(d["rain"], 0, RAIN)
 			apart = rain + RAIN
@@ -100,7 +104,7 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			"c": _number(d), "did": [], "came": [str(d.get("e", "")).left(16), clampi(int(d["f"]), 0, 4) if d.get("f") is int else 0, "", now]}
 		players[nick]["rain"] = rain
 		players[nick]["apart"] = apart
-		if str(d.get("e", "")) == "fly6" and place == "living":
+		if str(d.get("e", "")) in ["fly6", "fly7"] and place == "living":
 			# it comes down on the die and stays there; who sat there makes room
 			for other: String in players:
 				if other != nick and players[other]["p"] == place and players[other]["at"].get("k", "") == "seat" and players[other]["at"]["i"] == DIE:
@@ -139,6 +143,8 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			hello["i"] = seat
 		if not back and not players.keys().any(func(o): return o != nick and players[o]["p"] == place):
 			_comes_out(nick, place)
+		if _rains(nick, now):
+			room["rain"] = now - rain
 		send.call(nick, room)
 		send.call(nick, _neptr())
 		send.call(nick, _snail())
@@ -666,9 +672,11 @@ func _go(nick: String, now: int) -> void:
 			next_roll = 0
 			if go["n"] == 1:
 				p["rain"] = now + RAINS
+				clouds[nick] = p["rain"]
 				p["apart"] = now + RAINS + RAIN
 			elif go["n"] == 100:
 				p["rain"] = -RAIN
+				clouds.erase(nick)
 				p["apart"] = now + FLIES
 			send.call(nick, {"op": "h_go", "r": "roll", "i": DIE, "n": go["n"]})
 	if go["k"] == "exit" and LINES.has(go["i"]):
@@ -686,6 +694,13 @@ func _go(nick: String, now: int) -> void:
 	var d := go.duplicate()
 	d["nick"] = nick
 	_tell(nick, d)
+	if go["k"] == "exit" and go["i"].begins_with("fly:") and p["p"] == "living":
+		# it has cut its flight short: home to the die, who sits there makes room
+		for other: String in players:
+			if other != nick and players[other]["p"] == "living" and players[other]["at"].get("k", "") == "seat" and players[other]["at"]["i"] == DIE:
+				send.call(other, {"op": "h_go", "r": "taken", "i": DIE})
+		p["at"] = {"op": "h_go", "k": "seat", "i": DIE}
+		p["apart"] = now + 2600
 
 
 ## From the edge of the fridge: at a player, or at a place at the table: that one comes back, the thrower is in the fridge.

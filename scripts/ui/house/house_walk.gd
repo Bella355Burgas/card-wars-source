@@ -53,6 +53,9 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 	w._now = {"zone": from["zone"], "p": from["p"], "lift": from["lift"], "seat": ""}
 	w.begin = w._now.duplicate()
 	w.roll = int(goal.get("n", 0))
+	if goal["k"] == "exit" and goal["id"].begins_with("fly"):
+		w._fly(goal["id"])
+		return w
 	if goal["k"] == "seat" and goal["id"] == "cold":
 		w._cold(from.get("seat", "") == "cold")
 		w.end = w._now
@@ -190,7 +193,7 @@ static func arrive(p_place: String, exit_id: String, floor_ := 1, seat := ""):
 		w.end = w._now
 		return w
 	if exit_id.begins_with("fly"):
-		w._fly(exit_id.trim_prefix("fly").to_int())
+		w._fly(exit_id)
 		return w
 	var e := Places.exit_of(p_place, exit_id)
 	var o: Array = e["out"]
@@ -243,16 +246,19 @@ static func arrive(p_place: String, exit_id: String, floor_ := 1, seat := ""):
 
 
 ## A part of the flight through the house; the last one ends on the die.
-func _fly(n: int) -> void:
+func _fly(id: String) -> void:
+	var n := Flight.number(place, id)
+	if n < 0:
+		n = 0
 	flies = true
 	stage = n
-	var last := n == Flight.LAST
+	var last := Flight.ends(n)
 	var to: Vector3 = Flight.at(n, 1.0)
 	var die := Places.seat_of("living", "die")
 	_now = {"zone": "floor", "p": die["at"] if last else Vector2(to.x, to.y), "lift": die["lift"] if last else 0.0, "seat": "die" if last else ""}
-	_add({"kind": "fly", "stage": n, "locked": true, "show": true}, Flight.STAGES[n][1])
+	_add({"kind": "fly", "stage": n, "locked": true, "show": true}, Flight.part(n)[1])
 	if not last:
-		exit = "fly%d" % n
+		exit = id
 	end = _now
 
 

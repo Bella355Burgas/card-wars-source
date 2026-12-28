@@ -63,6 +63,11 @@ static var shift := 0.0              # tests: added to the clock
 var place := ""
 var away := Callable()               # the New Year room: he does not come now
 var _comes := -1                     # ... the number of the visit he has come for
+var flyers := Callable()            # who flies past with wings: -> [avatars]
+var _is_guest := false               # he is only passing through this place
+var _cake: Node2D = null             # his own pie in his face
+var _ring := Node2D.new()            # the light that has thrown it back
+var _lit := -9.0
 var asks := Callable()               # who can be hit now: -> [avatars]
 var hits := Callable()               # the pie is in the face of this avatar
 var says := Callable()               # a sound: ("ding" | "pop" | "splat" | "laugh")
@@ -145,7 +150,8 @@ static func plan(p_place: String, n: int) -> Dictionary:
 	var at: Vector2 = w["land"] if carried else w["hide"]
 	var r := {"legs": [], "bakes": [], "first": at, "last": w["land"] if leaves else w["hide"]}
 	# (a function in a function sees only copies of what is outside, but the same dictionary)
-	var s := {"t": 4.6 if carried else 1.0, "at": at}
+	# (into the yard from upstairs: the leg puts him down in the store, he drives to the door first)
+	var s := {"t": 4.6 if carried else 9.0 if p_place == "street" and come not in ["street", "store"] else 1.0, "at": at}
 	var spot := -1
 	var drive := func(to: Vector2, fast: float) -> void:
 		var a: Vector2 = s["at"]
@@ -232,7 +238,12 @@ func setup(p_place: String) -> void:
 	_pic.add_child(_fork)
 	_pie.draw.connect(func(): _draw_pie(_pie, Vector2.ZERO, 1.0, 0.0))
 	_pie.visible = false
-	for n: Node2D in [_back, _wrap, _pie]:
+	_ring.visible = false
+	_ring.draw.connect(func():
+		var u := (Time.get_ticks_msec() * 0.001 - _lit) / 0.5
+		for i in 3:
+			_ring.draw_arc(Vector2.ZERO, 60.0 + 90.0 * sqrt(clampf(u, 0.0, 1.0)) - i * 13.0, 0.0, TAU, 40, Color(1.0, 0.9 - i * 0.08, 0.45, (1.0 - u) * (0.9 - i * 0.25)), 9.0 - i * 2.0, true))
+	for n: Node2D in [_back, _wrap, _pie, _ring]:
 		n.top_level = false
 		get_parent().add_child.call_deferred(n)
 	_back.draw.connect(func(): _draw_leg(_back, false))
@@ -298,6 +309,11 @@ func _draw_oven() -> void:
 static func leg_now(p_place: String, from: String, to: String, b: float) -> Dictionary:
 	if from == to or p_place == "street" or by_door(from, to) and by_door(to, from) or b < -5.0 or b > 4.6:
 		return {}
+	# he goes through the door by himself, the leg has him in the store then
+	if from == "street":
+		from = "store"
+	if to == "street":
+		to = "store"
 	var me: int = LEVEL[p_place]
 	var up: int = maxi(LEVEL[from], LEVEL[to])
 	if me > up:
@@ -311,6 +327,16 @@ static func leg_now(p_place: String, from: String, to: String, b: float) -> Dict
 		return {"to": smoothstep(0.0, 0.9, c), "wind": smoothstep(0.85, 1.35, c), "with": true, "move": smoothstep(1.4, 3.6, c), "up": LEVEL[to if p_place == from else from] > me, "through": false}
 	if me == up:
 		return {}
+	if me > mini(LEVEL[from], LEVEL[to]):
+		# from below to above us, or down: the leg passes here with him in it
+		var rises: bool = LEVEL[to] > LEVEL[from]
+		var v := (b + 1.2 - 0.4 * absi(me - LEVEL[from]) + 0.4) / PASSES
+		if v > 0.0 and v < 1.0:
+			v = lerpf(v, smoothstep(0.0, 1.0, v), 0.5)
+			var far := v if rises else 1.0 - v
+			return {"to": 1.0, "wind": 1.0, "with": true, "move": 0.9, "up": far > 0.3, "through": false, "pass": far}
+		if (v <= 0.0) == rises:
+			return {}                    # not here yet; or it has gone down with him
 	return {"to": smoothstep(-5.0, -4.2, b) * (1.0 - smoothstep(3.9, 4.6, b)), "wind": 0.0, "with": false, "move": 0.0, "up": true, "through": true,
 		# where he has just gone or will come it glides over from the way it held him
 		"mix": smoothstep(-0.6, 0.3, b) if p_place == from else 1.0 - smoothstep(-0.3, 0.4, b) if p_place == to else 1.0}
@@ -318,6 +344,9 @@ static func leg_now(p_place: String, from: String, to: String, b: float) -> Dict
 
 func _hang(l: Dictionary) -> Array:
 	var w: Dictionary = WAYS[place]
+	if l.has("pass"):
+		var s: float = float(w["top"][1])
+		return [_passes(w["root"], l["pass"])[-1] + Vector2(0, 322.0 * s * BIG / WIDE), s]
 	var out_: Array = w["top" if l["up"] else "down"]
 	var a: Vector2 = w["land"]
 	var here: Vector2 = _off * (1.0 - l["move"])
@@ -341,6 +370,9 @@ func _draw_leg(on: Node2D, front: bool) -> void:
 	Arm.draw(on, leg_line(w["root"], _line), _thick(_line), 0.0, hide, true, int(-w["coil"]) if foot else 0, foot and not hide.is_empty())      # the foot, too, is behind the edge of the hole
 
 
+const PASSES := 1.9                  # seconds he is seen on a floor the leg carries him past
+const QUICK := 2.2                   # he bakes so much quicker for one who flies past
+const SWAT := 0.4                    # ... seconds the pie flies there, and back into his own face
 const SEEN := 0.36                   # so far of the way round him is behind him
 
 ## Round him: 0 the middle of his back, SEEN his side, 1 the foot.
@@ -366,8 +398,24 @@ func coil_front(l: Dictionary) -> PackedVector2Array:
 	return pts
 
 
+## The way of the leg when it only goes through, the first `part` of it.
+func _passes(root: Vector2, part: float) -> PackedVector2Array:
+	var w: Array = WAYS[place]["pass"]
+	var far := root.distance_to(_coil(0.0, WAYS[place]["top"][0][2], float(WAYS[place]["top"][1]) * BIG / WIDE))
+	var bend: Vector2 = w[0] if w[0] != Vector2.ZERO else root + Vector2(far * 0.3, -far * 0.15)
+	var up := PackedVector2Array()
+	for i in 41:
+		up.append(root.bezier_interpolate(bend, w[1], w[2], i / 40.0))
+	return _even(up, part)
+
+
 ## From the root to the foot, or to where it comes out at his side.
 func leg_line(root: Vector2, l: Dictionary) -> PackedVector2Array:
+	if l.has("pass"):
+		var way := _passes(root, l["pass"])
+		for i in range(1, 13):
+			way.append(_coil((SEEN + 0.03) * i / 12.0, l["at"], k))
+		return _even(way, 1.0)
 	var out_: Array = WAYS[place].get("top", [[Vector2.ZERO, Vector2.ZERO, Vector2.ZERO], 60.0])
 	var at: Vector2 = l["at"] if l["with"] else out_[0][2]
 	var s: float = k if l["with"] else out_[1] * BIG / WIDE
@@ -486,7 +534,7 @@ static func rare(unix: float) -> float:
 
 ## Can he bake one for somebody now? Not while he bakes, flees, hangs in the leg or is about to go.
 func can() -> bool:
-	return visible and place != "tree" and _bake < 0.0 and _order.is_empty() and _z == "" and not _in_door and _t > 4.7 and _t < slot - 22.0
+	return visible and not _is_guest and place != "tree" and _bake < 0.0 and _order.is_empty() and _z == "" and not _in_door and _t > 4.7 and _t < slot - 22.0
 
 
 ## Where one stands who gives him a push: at his side, the one that is nearer to `p`.
@@ -501,9 +549,34 @@ func order(who) -> void:
 		_order = {"at": _t + HOP, "p": _at, "who": who, "n": -orders, "slot": number(clock_())}
 
 
+## One with wings flies past and he stands there: he bakes as quick as he can and throws a pie at them. The light of the angel
+## throws it back into his own face, and he runs away. Every game sees it by itself, as they all see the flight.
+func _sees_flyer(n: int) -> void:
+	if not flyers.is_valid() or not can():
+		return
+	for a in flyers.call():
+		if a.walk.length - (a._clock - a.walk_at) > THROW / QUICK + SWAT + 0.15:
+			orders += 1
+			_order = {"at": _t, "p": _at, "who": a, "n": -orders, "slot": n, "quick": true}
+			return
+
+
+## From the yard to a floor above and back he drives through the store by himself, between the door and the leg: his ways there.
+func _through_store(here: String, from: String, to: String, b: float) -> Dictionary:
+	if place != "store" or here == "store" or from == to:
+		return {}
+	var w: Dictionary = WAYS["store"]
+	var o := _t - b
+	if from == "street" and to != "store" and b > -8.4 and b < -0.6:
+		return {"first": w["hide"], "bakes": [], "legs": [[o - 8.4, o - 7.6, w["hide"], w["gate"], 2.6], [o - 7.6, o - 5.0, w["gate"], w["land"], 4.6]]}
+	if to == "street" and from != "store" and b > 0.4 and b < 8.2:
+		return {"first": w["land"], "bakes": [], "legs": [[o + 4.6, o + 7.2, w["land"], w["gate"], 4.6], [o + 7.2, o + 8.1, w["gate"], w["hide"], 2.6]]}
+	return {}
+
+
 ## Where he is on his way out of sight after such a pie: [the place, does he drive]; he stays there till his next round.
 func _ordered(p: Dictionary) -> Array:
-	var q: float = _t - _order["at"] - FLEES
+	var q: float = _t - _order["at"] - (FLEES if not _order.has("quick") else (FLEES + 2.0) / QUICK)
 	if q < 0.0:                          # (the hop, too)
 		return [_order["p"], false]
 	var w: Dictionary = WAYS[place]
@@ -546,6 +619,9 @@ func tick(now: float) -> void:
 	var l := leg_now(place, from, to, b)
 	# (for a moment, between two floors, he is nowhere)
 	visible = here == place and (from == to or by_door(from, to) and by_door(to, from) or place == "street" or b < -0.6 or b > 0.4)
+	var guest := _through_store(here, from, to, b)
+	_is_guest = not guest.is_empty() or l.has("pass")
+	visible = visible or _is_guest
 	if place == "tree":
 		if _t >= 0.0 and _t < 1.0 and _comes != n and not away.call() and not _targets().is_empty():
 			_comes = n
@@ -562,8 +638,8 @@ func tick(now: float) -> void:
 	var hop := 0.0
 	_bake = -1.0
 	modulate.a = 1.0
-	if visible:
-		var p := plan(place, n)
+	if visible and not l.has("pass"):
+		var p := plan(place, n) if guest.is_empty() else guest
 		var hide: Vector2 = WAYS.get(place, RARE)["hide"]
 		if not _order.is_empty() and (_order["slot"] != n or _t >= _order.get("till", INF)):
 			_order = {}
@@ -589,7 +665,10 @@ func tick(now: float) -> void:
 			pos = o[0]
 			moving = 1.0 if o[1] else 0.0
 			var q: float = _t - _order["at"]
-			if q < 0.0:
+			if _order.has("quick"):
+				if q * QUICK < FLEES + 2.0:
+					_bakes(q * QUICK, _order["n"], _order["who"])
+			elif q < 0.0:
 				hop = 1.0 + q / HOP
 			elif q < FLEES:
 				_bakes(q, _order["n"], _order["who"])
@@ -646,12 +725,14 @@ func tick(now: float) -> void:
 	_oven.visible = _turn <= 0.0 or _bake >= BAKED and side == 0
 	_fork.position = (PIVOT.lerp(FRONT, frontal) if side == 0 else BACK.lerp(FRONT, frontal)) - FOOT
 	_fork.scale = Vector2(cos(eased * PI) if absf(eased - 0.5) > 0.03 else 0.1, 1.0)
-	_pic.rotation = sin(now * 3.0 + 0.7) * 0.1 * up + sin(hop * TAU) * 0.07
+	# with his own pie in his face he shakes himself, then he hangs his head
+	var sad: float = 0.0 if not _order.has("quick") or not _done.has("hit") else now - float(_done.get("hit_at", now))
+	_pic.rotation = sin(now * 3.0 + 0.7) * 0.1 * up + sin(hop * TAU) * 0.07 + (sin(sad * 26.0) * 0.11 * maxf(0.0, 1.0 - sad / 0.8) + 0.09 * _way * smoothstep(0.5, 0.9, sad))
 	_pic.position.y = -4.0 * hop * (1.0 - hop) * 190.0
 	_shade.visible = up <= 0.0
 	_mat.set_shader_parameter("drive", moving)
 	_mat.set_shader_parameter("cook", 1.0 if _bake >= 0.0 and _bake < BAKED else 0.0)
-	_mat.set_shader_parameter("laugh", smoothstep(LAUGHS, LAUGHS + 0.1, _bake) * (1.0 - smoothstep(FLEES - 0.4, FLEES - 0.1, _bake)) if _who != null else 0.0)
+	_mat.set_shader_parameter("laugh", smoothstep(LAUGHS, LAUGHS + 0.1, _bake) * (1.0 - smoothstep(FLEES - 0.4, FLEES - 0.1, _bake)) if _who != null and not _order.has("quick") else 0.0)
 	# the fork: a shrug when he drives, back and forth for the throw
 	var turn := sin(now * 9.0) * 0.05 * moving
 	if _bake >= ON_FORK:
@@ -680,7 +761,8 @@ func tick(now: float) -> void:
 		_wrap.z_index = z_index + 1
 		_back.queue_redraw()
 		_wrap.queue_redraw()
-	_fly()
+	_sees_flyer(n)
+	_fly(now)
 
 
 ## He may go out of the way: not while the leg lifts him.
@@ -719,7 +801,7 @@ func _bakes(q: float, number_: int, for_ = null) -> void:
 		var tip := PRONGS.rotated(0.4) * 1.1
 		_done["from"] = position + ((PIVOT if _way > 0.0 else BACK) - FOOT + Vector2(tip.x * _way, tip.y)) * k
 		says.call("throw")
-	if q >= LAUGHS and _done.has("hit"):
+	if q >= LAUGHS and _done.has("hit") and not _done.has("back"):
 		_once("laugh", true)
 
 
@@ -729,7 +811,14 @@ func _once(what: String, now_: bool) -> void:
 		says.call(what)
 
 
-func _fly() -> void:
+func _fly(now: float) -> void:
+	var light := Time.get_ticks_msec() * 0.001 - _lit
+	_ring.visible = light < 0.5
+	if _ring.visible:
+		_ring.queue_redraw()
+	if _order.has("quick"):
+		_swat(now)
+		return
 	if not _done.has("thrown") or _done.has("hit"):
 		_pie.visible = false
 		return
@@ -751,3 +840,63 @@ func _fly() -> void:
 			_who.pie(Time.get_ticks_msec() / 1000.0)
 			if hits.is_valid():
 				hits.call(_who)
+
+
+## The pie for one who flies: there, against the light round them, and back into his own face.
+func _swat(now: float) -> void:
+	if not _done.has("thrown") or _done.has("hit"):
+		_pie.visible = false
+		return
+	if not _done.has("thrown_at"):
+		_done["thrown_at"] = now
+	var t: float = now - _done["thrown_at"]
+	var a: Vector2 = _done["from"]
+	var there: bool = _who != null and is_instance_valid(_who) and _who.walk != null and _who.walk.flies
+	if there and t < SWAT:
+		var m: Vector2 = _who.middle()
+		_done["to"] = m + (a - m).limit_length(_who.d * 0.75)      # the edge of the light
+		_done["d"] = _who.d
+	var b: Vector2 = _done.get("to", a + Vector2(200.0 * _way, -300.0))
+	_pie.visible = true
+	_pie.z_index = top - 5
+	var there_size := float(_done.get("d", 60.0)) / 330.0
+	if t < SWAT:
+		var u := t / SWAT
+		_pie.position = a.lerp(b, u)
+		_pie.rotation = t * 15.0 * _way
+		_pie.scale = Vector2.ONE * lerpf(k * 0.62, there_size, u)
+		return
+	if not _done.has("back"):
+		_done["back"] = true
+		_lit = Time.get_ticks_msec() * 0.001
+		_ring.position = b
+		_ring.scale = Vector2.ONE * float(_done.get("d", 60.0)) / 110.0
+		_ring.z_index = top - 4
+		says.call("back")
+	var u := clampf((t - SWAT) / (SWAT * 1.15), 0.0, 1.0)
+	var face := position + Vector2(130.0 * _way, -290.0) * k
+	_pie.position = b.lerp(face, u) - Vector2(0, 4.0 * 0.12 * b.distance_to(face) * u * (1.0 - u))
+	_pie.rotation = -t * 22.0 * _way
+	_pie.scale = Vector2.ONE * lerpf(there_size, k * 0.62, u)
+	if u >= 1.0:
+		_done["hit"] = true
+		_done["hit_at"] = now
+		_pie.visible = false
+		says.call("splat")
+		_own_pie()
+
+
+## What is left of it on him: it slides down as on a player.
+func _own_pie() -> void:
+	if _cake != null and is_instance_valid(_cake):
+		_cake.queue_free()
+	_cake = Node2D.new()
+	_cake.position = Vector2(130.0 * _way, -290.0)
+	_cake.scale = Vector2.ONE * 0.6
+	_cake.draw.connect(load("res://scripts/ui/house/house_avatar.gd")._draw_cake.bind(_cake))
+	_pic.add_child(_cake)
+	var tw := _cake.create_tween()
+	tw.tween_property(_cake, "scale", Vector2.ONE * 2.5, 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(2.6)
+	tw.tween_property(_cake, "modulate:a", 0.0, 1.2)
+	tw.tween_callback(_cake.queue_free)

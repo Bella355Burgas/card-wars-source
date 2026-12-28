@@ -16,6 +16,8 @@ var rain := {}                       # nick in small letters -> when the cloud c
 var roll := 0                        # tests: the next number of a house without a server
 var _off := false
 var _struck := {}                    # nick -> the last lightning that was heard
+var _came := -1                      # our last cloud, by the clock of the computer
+var _whose := ""
 var _may := false                    # this flight of ours may be cut short
 var _hint: Label = null
 
@@ -24,10 +26,17 @@ func _init(house) -> void:
 	h = house
 
 
-func forget() -> void:
+## The house is opened: who has gone out with the cloud over them has it still.
+func opens() -> void:
 	rain.clear()
+	_struck.clear()
 	_hint = null
 	_may = false
+	_off = false
+	var since := (Time.get_ticks_msec() - _came) * 0.001
+	if _came >= 0 and h._key(h.me) == _whose and since < HouseAvatar.RAIN:
+		rain[_whose] = -since
+		h.me.rain_at = -since
 
 
 ## Waits on the die for what it brings, or flies.
@@ -36,7 +45,17 @@ func holds(a) -> bool:
 
 
 func apart(a) -> bool:
-	return a.rains(h.clock) or holds(a)
+	return a.rains(h.clock) or holds(a) or rolls(a)
+
+
+## In the jump onto the die, or on it while its numbers run: first the number, then one goes on.
+func rolls(a) -> bool:
+	if a.walk == null or a.walk.flies or a.walk.end["seat"] != "die" or a.place != "living":
+		return false
+	var t: float = h.clock - a.walk_at
+	if a.moving(h.clock):
+		return t > 0.0 and a.walk.legs[a.walk._leg(t)].get("seat", "") == "die"
+	return h.scene.rolling()
 
 
 ## Somebody has come from another place, the cloud with them; `d`: "rain": ms since it came.
@@ -48,7 +67,7 @@ func dress(a, d: Dictionary) -> void:
 
 ## The server: another one jumps on the die, we make room. Not while it brings us something. True: it waits.
 func makes_room() -> bool:
-	_off = holds(h.me)
+	_off = holds(h.me) or rolls(h.me)
 	return _off
 
 
@@ -70,6 +89,10 @@ func tick() -> void:
 			_cloud(a, h.clock - since + TO_RAIN)
 		elif since < TO_FLY + Flight.STAGES[0][1] - 0.3:
 			_fly(a, h.clock - since + TO_FLY)
+	if _off and not holds(h.me) and not rolls(h.me):
+		_off = false
+		if h.me.walk != null and h.me.walk.end["seat"] == "die":
+			h.go(h._off("die"), true)     # another one has come to the die, our number is there
 	_tell()
 
 
@@ -78,6 +101,8 @@ func _cloud(a, at: float) -> void:
 	a.rain_at = at
 	a.wake()
 	if a == h.me:
+		_came = Time.get_ticks_msec() - int((h.clock - at) * 1000.0)
+		_whose = h._key(a)
 		_alone()
 		if _off:
 			h.go(h._off("die"), true)     # another one has come to the die
@@ -89,6 +114,8 @@ func _fly(a, at: float) -> void:
 	rain.erase(h._key(a))
 	a.rain_at = -99.0
 	if a == h.me:
+		_came = -1
+		_off = false
 		_alone()
 		var times: Dictionary = h.m._load_setting("ui", "house_hundreds", {})
 		var key: String = h._key(a)
@@ -137,16 +164,24 @@ func _tell() -> void:
 			_hint.modulate.a = 0.62 + 0.38 * sin(h.clock * 4.6)
 
 
-## A click anywhere: at once back to the die. True: the click was for this.
+## A click anywhere: it turns where it is and flies home to the die, all see that. True: the click was for this. (Nothing
+## cuts the cloud short.)
 func click() -> bool:
 	if _stage() < 0:
 		return false
 	if _can():
 		_may = false
-		h.busy = true
-		var tw: Tween = h.root.create_tween()
-		tw.tween_property(h._band, "cover", 1.0, 0.2)
-		tw.tween_callback(h._change.bind("living", "fly%d" % Flight.LAST))
-		tw.tween_interval(0.08)
-		tw.tween_property(h._band, "cover", 0.0, 0.25)
+		var p: Vector2 = h.me.walk.at(h.clock - h.me.walk_at)["p"]
+		var id := "fly:%d:%d" % [int(p.x), int(p.y)]
+		h.me.start(Walk.arrive(h.place, id), h.clock, h.clock)
+		h._tell({"k": "exit", "id": id})
 	return true
+
+
+## Another one has cut it short: home from where it is in our picture.
+func turns(a, id: String) -> void:
+	if a.walk != null and a.walk.flies and a.moving(h.clock):
+		var p: Vector2 = a.walk.at(h.clock - a.walk_at)["p"]
+		id = "fly:%d:%d" % [int(p.x), int(p.y)]
+	a.remove_meta("next")
+	a.start(Walk.arrive(h.place, id), h.clock, h.clock)

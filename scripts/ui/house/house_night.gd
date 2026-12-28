@@ -43,7 +43,9 @@ const ALL := {
 		"halo": [[Vector2(504, 425), 330.0, 0.6]],
 		"lights": [[Vector2(520, 470), 1700.0, 0.95, 0, 0.85], [Vector2(510, 440), 640.0, 0.6, 0, 1.0], [Vector2(1885, 800), 330.0, 0.45, 2, 1.0], [Vector2(442, 246), 180.0, 0.5, 2, 1.0]]},
 }
-const STOVE := [[Vector2(898, 467), 19.0], [Vector2(903.7, 468), 19.0], [Vector2(909, 469), 18.0], [Vector2(935.7, 471), 20.0], [Vector2(941.7, 472), 20.0], [Vector2(948, 473), 19.0], [Vector2(989, 468), 21.0], [Vector2(993, 467), 20.0], [Vector2(997.4, 465.5), 20.0]]
+const S_STOVE := preload("res://shaders/house_stove.gdshader")
+## The slits in the doors of the stove as they are drawn there: the top and the bottom of each.
+const STOVE := [Vector4(898.1, 467.4, 898.9, 483.0), Vector4(903.0, 468.4, 904.2, 484.6), Vector4(908.7, 469.4, 910.2, 486.3), Vector4(934.6, 478.6, 936.1, 491.4), Vector4(940.9, 479.3, 942.0, 492.7), Vector4(947.6, 480.4, 949.0, 493.6), Vector4(988.9, 475.2, 989.7, 489.8), Vector4(993.9, 473.6, 994.5, 486.9), Vector4(997.9, 473.2, 998.6, 486.2)]
 const EYES := [[Vector2(1138.3, 311.4), Vector2(5.6, 15.6)], [Vector2(1164.4, 314.2), Vector2(6.2, 15.8)]]
 const MOON := Vector2(262, 168)
 
@@ -166,12 +168,10 @@ static func _white() -> Texture2D:
 
 ## The fire behind the grates of the stove, and the eyes of the skull in the trunk.
 func _stove(z_eyes: int) -> void:
-	var n := _part(2, null)
-	_hidden.append(n)
-	n.draw.connect(func():
-		for s: Array in STOVE:
-			for k: Array in [[5.0, Color(1.0, 0.42, 0.05, 0.4)], [3.2, Color(1.0, 0.55, 0.08)], [1.3, Color(1.0, 0.92, 0.5)]]:
-				n.draw_line(s[0], s[0] + Vector2(0.6, s[1]), k[1], k[0], true))
+	var n := _part(2, S_STOVE)
+	n.material.set_shader_parameter("slits", STOVE)
+	var white := _white()
+	n.draw.connect(func(): n.draw_texture_rect(white, Rect2(870, 408, 156, 112), false))
 	var eyes := _part(z_eyes, null)
 	_hidden.append(eyes)
 	eyes.draw.connect(func():

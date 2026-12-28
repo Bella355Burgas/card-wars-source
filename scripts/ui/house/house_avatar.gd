@@ -866,7 +866,7 @@ func pie(_now: float) -> void:
 
 
 ## In the 100 pixels of the body: the filling with its drips, pieces of the crust, the colours of the pie of the card.
-func _draw_cake(on: Node2D) -> void:
+static func _draw_cake(on: Node2D) -> void:
 	var ink := Color8(74, 18, 60)
 	var blob := func(mid: Vector2, r: float, n: int, wild: float, c: Color, seed_: float) -> void:
 		var pts := PackedVector2Array()

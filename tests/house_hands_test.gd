@@ -108,5 +108,17 @@ func _initialize() -> void:
 	_ok("one throw out of six", throws.call() == 1, str(throws.call()))
 	room.handle("a", {"op": "h_go", "k": "seat", "i": "die"}, 203000 + 1700)
 	_ok("... and then the next one", throws.call() == 2, str(throws.call()))
+	# the cloud: who leaves the house and comes back has it still
+	room.next_roll = 1
+	room.handle("a", {"op": "h_go", "k": "seat", "i": "die"}, 210000)
+	room.handle("a", {"op": "h_leave"}, 215000)
+	got["a"].clear()
+	room.handle("a", {"op": "h_in", "p": "street", "e": "away"}, 216000)
+	var back_ = got["a"].filter(func(d): return d["op"] == "h_room")
+	_ok("the cloud waits for them", back_.size() == 1 and int(back_[0].get("rain", -1)) == 3300, str(back_))
+	room.handle("a", {"op": "h_leave"}, 217000)
+	got["a"].clear()
+	room.handle("a", {"op": "h_in", "p": "street", "e": "away"}, 240000)
+	_ok("... but not for ever", got["a"].filter(func(d): return d.has("rain")).is_empty())
 	print("fails=%d" % fails)
 	quit(fails)

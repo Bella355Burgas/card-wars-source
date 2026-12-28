@@ -222,6 +222,7 @@ func open(from_menu := false) -> void:
 	_shake = 0.0
 	me = _avatar(m.account.nick if m.account.logged_in() else "", m.account.texture() if m.account.logged_in() else null, true)
 	me.dress(Colors.saved(m))
+	fate.opens()
 	others.clear()
 	if fakes:
 		_make_fakes()
@@ -328,6 +329,7 @@ func _show(p: String) -> void:
 		scene.tree.over(self, Scene.TOP)
 		scene.neptr.away = func(): return clock - king_at < 30.0
 	scene.neptr.asks = func(): return _here().filter(func(a): return a.visible and not a._hidden and a.walk != null and a.rides == null and not a.sits and a.walk.exit == "" and not _rides(a))
+	scene.neptr.flyers = func(): return _here().filter(func(a): return a.visible and not a._hidden and a.walk != null and a.walk.flies and a.moving(clock))
 	scene.neptr.says = _neptr_says
 	scene.neptr.hits = func(a): _knocked_off(a, scene.neptr.position, 1.25)
 	if scene.marcy != null:
@@ -381,6 +383,8 @@ func _neptr_says(what: String) -> void:
 			_sound("res://assets/sfx/buttons/cork.ogg", -20.0)
 		"throw":
 			_sound("res://assets/sfx/card-slide-3.ogg", -20.0)
+		"back":
+			_sound("res://assets/sfx/glass_002.ogg", -16.0)
 		"splat":
 			_sound("res://assets/sfx/buttons/puff.ogg", -15.0)
 		"laugh":
@@ -954,7 +958,7 @@ func _here() -> Array:
 
 ## Our avatar goes there: at once, or when the jump it is in is over.
 func go(goal: Dictionary, must := false) -> void:
-	if goal.is_empty() or busy or me.walk == null or clock < _held or (_watching() or play.locked(me) or fate.holds(me)) and not must:
+	if goal.is_empty() or busy or me.walk == null or clock < _held or (_watching() or play.locked(me) or fate.holds(me) or fate.rolls(me)) and not must:
 		return
 	if goal["k"] == "seat" and goal["id"] == "die" and scene.rolling():
 		return                           # one throw at a time: first the number of the last one
@@ -1185,7 +1189,7 @@ func _do_next() -> void:
 	if fakes and n["goal"]["k"] == "seat":
 		# as the server does it: the die is for all, who sits on it makes room for the next one
 		var sits := _taken(n["goal"]["id"])
-		if sits != null and not fate.holds(sits):
+		if sits != null and not fate.holds(sits) and not fate.rolls(sits):
 			_send_to(sits, _off(n["goal"]["id"]))
 
 
@@ -2404,6 +2408,10 @@ func _gone(a: HouseAvatar) -> void:
 ##        100 brings wings: 1.9 s after the landing they fly through the whole house and back onto the die (house_flight.gd). Each
 ##           game knows it by "n"; from place to place the flyer sends the usual h_in with "e": "fly1" .. "fly6". "fly6" ends on the
 ##           die: from then on that one sits there ("k": "seat", "i": "die"), who sat there gets "taken".
+##           The one who cuts the flight short (not the first time) sends {"op": "h_go", "k": "exit", "i": "fly:x:y"}: from that
+##           point it flies home through the places, the last h_in has "e": "fly6" or "fly7" (both end on the die). In the living
+##           room it goes right to the die: that h_go is passed on, then it sits there as after "fly6". The cloud cannot be cut short:
+##           the server keeps it, too, for one who leaves the house and comes back: then our own h_room has "rain": ms ago.
 ##        While one has the cloud or flies nobody does anything with them: h_act, h_hand, h_ice, h_snow to them or from them and the
 ##           "take" of the snail and of Shelby are not passed on (h_act and h_hand: answered with "busy").
 ##   The fridge of the kitchen: "fridge" is its edge (one player), "cold" is in it (any number; one on the edge holds
@@ -2581,6 +2589,8 @@ func on_server(d: Dictionary) -> void:
 			if str(d.get("p", "")) != place:
 				return
 			_amiss = 0
+			if d.has("rain") and not me.rains(clock) and not fate.holds(me):
+				fate.dress(me, d)            # we have gone out of the game with the cloud over us
 			var had := {}
 			if d.get("look") == true:
 				had = _those_here(d.get("all", []))
@@ -2706,7 +2716,9 @@ func on_server(d: Dictionary) -> void:
 				a.set_meta("home", goal)     # it goes there when the king is gone
 			elif a != null and a.place == place and a.walk != null and not goal.is_empty():
 				a.remove_meta("late")
-				if goal.get("id", "") == "jake" and a.walk.exit == "jake":
+				if goal.get("id", "").begins_with("fly:"):
+					fate.turns(a, goal["id"])
+				elif goal.get("id", "") == "jake" and a.walk.exit == "jake":
 					a.floor_no = goal["f"]
 				else:
 					_send_to(a, goal)

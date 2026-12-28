@@ -1142,9 +1142,11 @@ func _neptr() -> void:
 		# a click on him: the pie is for us, however we run
 		await _until(func(): return ne.can(), 12.0)
 		await _wait(0.8)
+		await _until(func(): return h.me.position.distance_to(ne.position) > h.me.d * 1.3, 3.0)      # past us, else the click is on us
 		var at_him: Vector2 = ne.position + Vector2(0, -300.0 * ne.k)
 		h.cam_hold = false
 		await _see(at_him)
+		at_him = ne.position + Vector2(0, -300.0 * ne.k)      # he has driven on meanwhile
 		var near: bool = h.me.position.distance_to(ne.position) < h.me.d * 2.5      # nothing to roll then
 		await _tap(at_him)
 		_ok(place + ": a click from afar: nothing yet, we roll to him", near or ne._order.is_empty() and h.me.moving(h.clock), str(ne._order))

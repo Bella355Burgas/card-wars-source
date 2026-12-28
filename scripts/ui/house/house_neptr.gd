@@ -88,6 +88,7 @@ var _asked := 0                      # the pie `_who` was picked for (-1 is the 
 var _done := {}
 var _t := 0.0
 var _bake := -1.0                    # seconds since he began to bake, -1: he does not
+var _in_door := false              # nobody can push him there
 var _z := ""
 var _at := Vector2.ZERO              # where his way has him, before he goes round the players
 var _way := 1.0                      # where he wants to look
@@ -485,7 +486,7 @@ static func rare(unix: float) -> float:
 
 ## Can he bake one for somebody now? Not while he bakes, flees, hangs in the leg or is about to go.
 func can() -> bool:
-	return visible and place != "tree" and _bake < 0.0 and _order.is_empty() and _z == "" and _t > 4.7 and _t < slot - 22.0
+	return visible and place != "tree" and _bake < 0.0 and _order.is_empty() and _z == "" and not _in_door and _t > 4.7 and _t < slot - 22.0
 
 
 ## Where one stands who gives him a push: at his side, the one that is nearer to `p`.
@@ -550,6 +551,7 @@ func tick(now: float) -> void:
 			_comes = n
 		visible = _t >= 0.0 and _comes == n
 	leg = {}
+	_in_door = false
 	var pos := Vector2.ZERO
 	var d := 60.0
 	var z := ""
@@ -599,6 +601,7 @@ func tick(now: float) -> void:
 			var gate: Vector2 = WAYS[place]["gate"]
 			var u := gate.distance_to(pos) / gate.distance_to(hide)
 			hides = true
+			_in_door = u > 0.5
 			d *= lerpf(1.0, 0.8, u)
 			modulate.a = 1.0 - smoothstep(0.75, 1.0, u)      # (behind the leaf by where he stands: at the sill)
 			if u > 0.0:

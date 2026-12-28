@@ -115,7 +115,7 @@ func _alone() -> void:
 # ---------------------------------------------------------------- cut short
 
 func _stage() -> int:
-	return h.me.walk.stage if h.me != null and h.me.walk != null and h.me.walk.flies else -1
+	return h.me.walk.stage if h.me != null and h.me.walk != null and h.me.walk.flies and (h.me.moving(h.clock) or h.me.walk.exit != "") else -1
 
 
 func _can() -> bool:

@@ -10,7 +10,7 @@ var links: Array = []                # {"ws", "nick", "lag", "out": [[at, bytes]
 var room := Room.new()
 var games := 3
 var began := -1
-var dumps := [6.0, 8.2, 14.0, 24.0, 27.0]
+var dumps := [8.3, 8.55, 14.0, 24.0, 27.0]
 var sent := 0
 var bytes := 0
 var fails := 0
@@ -24,6 +24,8 @@ func _initialize() -> void:
 	if OS.get_cmdline_user_args().has("--ice"):
 		room.bats = 1.0 if OS.get_cmdline_user_args().has("--bat") else 0.0
 		dumps = [10.5, 14.6 if OS.get_cmdline_user_args().has("--bat") else 12.5, 15.6, 20.8, 27.0]      # between the ways: nobody can be stopped on a ladder
+	if OS.get_cmdline_user_args().has("--acts"):
+		dumps = [4.0, 13.5, 26.0, 26.5, 27.0]
 	games = int(OS.get_cmdline_user_args()[0])
 	room.avatar = func(_nick): return ""
 	room.send = func(nick: String, d: Dictionary):
@@ -116,9 +118,9 @@ func _compare(nick: String, d: Dictionary) -> void:
 			good = good and b["seat"] == a["i"]
 		elif a.get("k", "") in ["go", "hit"]:
 			good = good and b["seat"] == "" and Vector2(b["x"], b["y"]).distance_to(Vector2(a["x"], a["y"])) < 4.0
-	if d["n"] == 6.0 and nick != "Гоша" and OS.get_cmdline_user_args().size() == 2:
+	if d["n"] == 8.3 and nick != "Гоша" and OS.get_cmdline_user_args().size() == 2:
 		var on: Array = d["who"].values().filter(func(b): return b["seat"] != "")
 		_ok(where + ": one of the two got the seat", on.size() == 1)
 	_ok(where, good, str(d["who"]) + ("" if good else "  WANT " + str(want)))
-	if d["n"] == 8.2 and nick != "Вася" and not ["--die", "--ice", "--steps", "--hands"].any(func(f): return OS.get_cmdline_user_args().has(f)):
+	if d["n"] == 8.55 and nick != "Вася" and not ["--die", "--ice", "--steps", "--hands", "--acts"].any(func(f): return OS.get_cmdline_user_args().has(f)):
 		_ok(where + ": the phrase", d["who"].has("Вася") and d["who"]["Вася"]["said"] == "Привет, дом!")

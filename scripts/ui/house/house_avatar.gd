@@ -13,6 +13,7 @@ const SPRITES := preload("res://assets/ny/sprites.png")
 const S_IDLE := preload("res://shaders/house_idle.gdshader")
 const R := 50.0                      # it is drawn 100 wide and scaled to its size
 const SAY_SECONDS := 6.0
+const DEEDS := {"five": 1.2, "hug": 3.2, "push": 1.9}      # seconds; a game ends otherwise
 
 signal arrived                       # its way is over
 signal landed(leg: Dictionary)       # a jump of its way is over
@@ -34,6 +35,11 @@ var foot := Vector2.ZERO             # where it jumps on him from
 var walk_at := 0.0                   # clock of the house when it started
 var scene = null                     # house_scene.gd it is in: tells what covers it
 var d := 60.0
+static var crowd := 0                 # so many of them moved in the last frame (house.gd)
+var _moves := -9                     # the last frame in which it moved
+static var _soft: GradientTexture2D = null     # the shadow
+var heat := 0.0                      # so long it sits on the hot stove (house.gd)
+var _smoke: CPUParticles2D = null
 var _shade: Node2D = null
 var _body: Node2D = null
 var _tag: Node2D = null
@@ -51,6 +57,15 @@ var _mat := ShaderMaterial.new()
 var limbs := Limbs.new()             # its arms and legs
 var look := -1                       # their colour and its shoes (house_limbs.gd), -1: by the nick
 var hand_to = null                   # the avatar that it holds by the hand, in the same place
+var on_head = null                   # the avatar on whose head it sits, since then, and where it jumped from
+var head_at := -99.0
+var head_from := Vector2.ZERO
+var off_head := false                # its way began on a head
+var carries = null                   # who sits on its head
+var deed := {}                       # what it does with another one (house_play.gd): {"k", "at", "with", "share", "both", "go", "won"}
+var _step := Vector2.ZERO
+var _step_at := -9.0
+var base := Vector2.ZERO             # its foot point by its way alone, without a step to the other one
 var thrown := 0                      # pieces of ice it has thrown from the fridge, the last one then (house.gd)
 var thrown_at := -99.0
 var _bored_at := INF                 # then it does something of boredom
@@ -61,6 +76,7 @@ var _hover := false
 var _landed_at := -9.0
 var _still := false
 var _came := false
+var _thud := false                   # it has fallen on the bed
 var unit := 1.0                      # pixels of the picture in a unit of the screen: the nick and the bubble are as big in all places
 
 
@@ -78,6 +94,7 @@ func _init() -> void:
 	add_child(limbs.back)
 	move_child(limbs.back, _body.get_index())
 	add_child(limbs.front)
+	add_child(limbs.far)
 	_tag = _part(_draw_tag)
 	_tag.z_as_relative = false
 	_tag.z_index = 4000
@@ -122,9 +139,16 @@ func hands() -> Vector2:
 func start(w: Walk, now: float) -> void:
 	walk = w
 	walk_at = now
+	off_head = on_head != null and now - head_at > Limbs.UP
+	if off_head and is_instance_valid(on_head):
+		on_head.bounce(now)              # it pushes itself off
+	get_off()
+	deed = {}
 	_leg = 0
 	_still = false
 	_came = false
+	_thud = false
+	heat = 0.0
 	limbs.back.modulate = Color.WHITE
 	limbs.front.modulate = Color.WHITE
 	limbs.idle = ""
@@ -134,10 +158,77 @@ func start(w: Walk, now: float) -> void:
 	tick(now)
 
 
+## Up on the head of this one, it climbs up there or (now < 0) at once.
+func sit_on(b, now: float) -> void:
+	on_head = b
+	b.carries = self
+	head_at = now
+	head_from = position
+	limbs.idle = ""
+	_bored_at = INF
+	_still = false
+	b.wake()
+
+
+func get_off() -> void:
+	if on_head != null and is_instance_valid(on_head):
+		on_head.carries = null
+		on_head.wake()
+	on_head = null
+
+
+## Where one sits on its head: the foot point of that one.
+func crown() -> Vector2:
+	return position + _body.position + Vector2(0, -d * Limbs.HALF * 0.97).rotated(_body.rotation * 0.5)
+
+
+## On the head of another one: where that one is now.
+func _ridden(now: float) -> Dictionary:
+	var b = on_head
+	var u := now - head_at if head_at >= 0.0 else 99.0
+	var p: Vector2 = b.crown() if u >= Limbs.UP else Limbs.mount_at(b, head_from, u)
+	return {"p": p, "g": b.position.y, "h": maxf(0.0, b.position.y - p.y), "thin": 1.0 - smoothstep(0.5, 1.0, u), "d": b.d, "turn": 0.0, "squash": 0.0, "z": "", "leg": _leg, "hide": b._hidden}
+
+
 ## It gives a little: something has hit it, or it has thrown something.
 func bounce(now: float) -> void:
 	_landed_at = now
 	_still = false
+
+
+## Smoke comes from under it.
+func _smokes(on: bool, pose: Dictionary) -> void:
+	if _smoke == null:
+		_smoke = CPUParticles2D.new()
+		_smoke.amount = 12
+		_smoke.lifetime = 1.0
+		_smoke.local_coords = false
+		_smoke.direction = Vector2.UP
+		_smoke.spread = 22.0
+		_smoke.gravity = Vector2(0, -d * 0.6)
+		_smoke.initial_velocity_min = d * 0.2
+		_smoke.initial_velocity_max = d * 0.6
+		_smoke.emission_shape = CPUParticles2D.EMISSION_SHAPE_SPHERE
+		_smoke.emission_sphere_radius = d * 0.14
+		_smoke.texture = preload("res://scripts/ui/house/house_fridge.gd").puff(24, Color(0.82, 0.8, 0.78, 0.75), 0.2)
+		_smoke.scale_amount_min = d / 85.0
+		_smoke.scale_amount_max = d / 40.0
+		var more := Curve.new()
+		more.add_point(Vector2(0, 0.35))
+		more.add_point(Vector2(1, 1))
+		_smoke.scale_amount_curve = more
+		var fade := Gradient.new()
+		fade.colors = PackedColorArray([Color.WHITE, Color(1, 1, 1, 0)])
+		_smoke.color_ramp = fade
+		add_child(_smoke)
+	_smoke.position = pose["mid"] * d + Vector2(0, d * 0.16)
+	_smoke.emitting = on
+	if not on and pose.get("hot", 0.0) <= 0.0:
+		var old := _smoke
+		_smoke = null
+		get_tree().create_timer(1.2).timeout.connect(func():
+			if is_instance_valid(old):
+				old.queue_free())
 
 
 ## It is looked at once more though it stands still: it has come into another picture.
@@ -163,46 +254,71 @@ func tick(now: float) -> void:
 		limbs.idle = (["head", "head", "stretch", "legs"] if walk.end["seat"] not in ["", "die", "fridge"] else ["head", "hips", "arms", "jump", "squat"]).pick_random()
 		limbs.idle_at = now
 		_still = false
-	if hand_to != null and hand_to.moving(now):
+	if on_head != null and not is_instance_valid(on_head):
+		on_head = null
+	if hand_to != null and hand_to.moving(now) or on_head != null and not on_head._still or not deed.is_empty() or carries != null and is_instance_valid(carries) and now - carries.head_at < Limbs.UP + 0.4:
+		_still = false
+	if DEEDS.has(deed.get("k")) and now - deed["at"] > DEEDS[deed["k"]]:
+		deed = {}
+	if heat > Limbs.WARM:
 		_still = false
 	if walk == null or _still:
 		return
 	var t := now - walk_at
 	_t = t
-	var s := walk.at(t)
+	var s := walk.at(t) if on_head == null else _ridden(now)
 	d = s["d"]
+	base = s["p"]
 	var k := d / (R * 2.0)
 	var squash: float = s["squash"]
 	# it gives a little when it has come down
 	var after := now - _landed_at
 	if after < 0.6:
 		squash += exp(-after * 8.0) * cos(after * 24.0) * (0.05 if s.has("firm") else 0.16)
-	var pose := limbs.tick(self, s, t, now, squash)
+	# in a crowd the arms and legs of the others are drawn anew some 40 times a second, not on every frame; the way itself
+	# is as smooth as ever
+	var pose: Dictionary = limbs._pose
+	if crowd < 8 or mine or pose.is_empty() or t < 0.05 or s["leg"] != _leg or (Engine.get_process_frames() + get_index()) % clampi(roundi(0.025 / maxf(0.001, get_process_delta_time())), 1, 5) == 0:
+		pose = limbs.tick(self, s, t, now, squash)
+	_moves = Engine.get_process_frames()
+	if pose.get("hot", 0.0) > 0.25 or _smoke != null:
+		_smokes(pose.get("hot", 0.0) > 0.25, pose)
 	squash *= 0.4
 	k *= Limbs.BALL
+	# the step to another one and back
+	if not deed.is_empty():
+		_step = pose["shift"]
+		_step_at = now
+	elif _step != Vector2.ZERO:
+		_step = _step if now - _step_at < 0.25 else Vector2.ZERO
+		s["p"] += _step * (1.0 - smoothstep(0.0, 0.24, now - _step_at))
 	s["p"] += pose["shift"]
 	var h: float = s["h"]
 	position = s["p"] - Vector2(0, 30.0 if peeks else 0.0)
-	var going := t < walk.length
+	var going := t < walk.length and on_head == null
 	_hidden = s.get("hide", false) and not peeks
-	_body.visible = not _hidden
+	# on edge only its rim is seen (house_limbs.gd)
+	_body.visible = not _hidden and (pose["ball"] as Transform2D).determinant() > 0.12
 	var sink: float = s.get("sink", 0.0) * d
 	_water(sink, k)
 	_body.transform = Transform2D(0.0, pose["mid"] * d + pose["edge"]) * pose["ball"] * Transform2D().scaled(Vector2(k * (1.0 + squash * 0.6), k * (1.0 - squash)))
 	# the line of the water, or of the wall of the well, in the pixels of the body
-	var line: float = 0.0 if sink > 0.0 else s.get("cut", INF) - position.y
-	var up := Vector2.DOWN.rotated(-_body.rotation)
-	_mat.set_shader_parameter("cut", Vector3(up.x, up.y, minf(1000.0, (line - _body.position.y) / maxf(k, 0.01))))
-	_mat.set_shader_parameter("wet", 1.0 if sink > 0.0 else 0.0)
+	var line: float = 0.0 if sink > 0.0 else s.get("pool", s.get("cut", INF)) - position.y
+	# the normal of that line as the drawing sees it, however it is turned and narrowed
+	var up := Vector2(_body.transform.x.y, _body.transform.y.y)
+	var tall := maxf(up.length(), 0.0001)
+	up /= tall
+	_mat.set_shader_parameter("cut", Vector3(up.x, up.y, minf(1000.0, (line - _body.position.y) / tall)))
+	_mat.set_shader_parameter("wet", clampf(1.0 - (sink / d - Walk.SINK) * 2.0, 0.2, 1.0) if sink > 0.0 else 0.0)
 	k = d / (R * 2.0)
 	_shade.position = Vector2(0, h) + pose.get("edge", Vector2.ZERO)
 	var air := 1.0 / (1.0 + h / d * 0.9)
 	_shade.scale = Vector2(k, k) * (0.55 + 0.45 * air)
-	_shade.modulate.a = 0.0 if sink > 0.0 or _hidden or s.has("bare") or s.get("cut", INF) < INF else air * (0.0 if s["z"] == "top" and walk.exit != "" else 1.0)
+	_shade.modulate.a = 0.0 if sink > 0.0 or _hidden or s.has("bare") or s.get("cut", INF) < INF else air * s.get("thin", 1.0) * (0.0 if s["z"] == "top" and walk.exit != "" else 1.0)
 	_tag.position = Vector2(0, -d - 6.0 * unit)
 	_mat.set_shader_parameter("calm", 0.0 if going else 1.0)
 	if scene != null:
-		z_index = scene.z_for(s)
+		z_index = scene.z_for(s) if on_head == null else on_head.z_index + 1
 	if going and walk.legs[s["leg"]].get("fade", false):
 		var l: Dictionary = walk.legs[s["leg"]]
 		var dark := clampf((t - l["t"]) / l["s"], 0.0, 1.0) * 0.8
@@ -216,10 +332,17 @@ func tick(now: float) -> void:
 		if was.get("kind", "") == "hop":
 			_landed_at = now
 			landed.emit(was)
-	if not going and after >= 0.6 and now - _landed_at >= 0.6 and not limbs.busy(now) and (hand_to == null or not hand_to.moving(now)):
+		if walk.legs.size() > _leg and walk.legs[_leg]["kind"] == "emerge":
+			landed.emit(walk.legs[_leg])
+	if not going and after >= 0.6 and now - _landed_at >= 0.6 and not limbs.busy(now) and deed.is_empty() and (on_head == null or on_head._still and now - head_at > Limbs.UP + 1.6) and (hand_to == null or not hand_to.moving(now)):
 		_still = true
-		_bored_at = now + randf_range(5.0, 11.0) if limbs.bores(walk) else INF
-	if not going and not _came:
+		_bored_at = now + randf_range(5.0, 11.0) if limbs.bores(walk) and carries == null and on_head == null else INF
+	if not going and walk.end["zone"] == "bed" and walk.length > 0.0 and t - walk.length < Limbs.LAIN and on_head == null:
+		_still = false
+		if t - walk.length > Limbs.FELL and not _thud:
+			_thud = true
+			landed.emit({"thud": true})
+	if not going and not _came and on_head == null:
 		_came = true
 		arrived.emit()
 
@@ -398,10 +521,17 @@ func hit(p: Vector2, least := 0.0) -> bool:
 
 
 func _draw_shade(on: Node2D) -> void:
-	on.draw_set_transform(Vector2(0, -2), 0.0, Vector2(1.0, 0.28))
-	for i in 5:
-		on.draw_circle(Vector2.ZERO, R * (1.02 - 0.12 * i), Color(0, 0, 0, 0.11))
-	on.draw_set_transform(Vector2.ZERO)
+	if _soft == null:
+		_soft = GradientTexture2D.new()
+		_soft.width = 96
+		_soft.height = 48
+		_soft.fill = GradientTexture2D.FILL_RADIAL
+		_soft.fill_from = Vector2(0.5, 0.5)
+		_soft.fill_to = Vector2(1.0, 0.5)
+		_soft.gradient = Gradient.new()
+		_soft.gradient.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+		_soft.gradient.colors = PackedColorArray([Color(0, 0, 0, 0.44), Color(0, 0, 0, 0.42), Color(0, 0, 0, 0)])
+	on.draw_texture_rect(_soft, Rect2(-R * 1.1, -2 - R * 0.31, R * 2.2, R * 0.62), false)
 
 
 func _draw_body(on: Node2D) -> void:

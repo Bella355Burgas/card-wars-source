@@ -68,7 +68,7 @@ func _dump(n: float) -> void:
 	if h.is_open():
 		for a in h._here():
 			var e: Dictionary = a.walk.end
-			who[a.nick] = {"x": int(a.position.x), "y": int(a.position.y), "seat": e["seat"], "said": a._said}
+			who[a.nick] = {"x": int(a.base.x), "y": int(a.base.y), "seat": e["seat"], "said": a._said}
 	main.social._put({"op": "h_test_seen", "n": n, "place": h.place, "who": who})
 	if n >= 27.0:
 		await _wait(0.6)
@@ -143,6 +143,58 @@ func _play() -> void:
 			h.go({"k": "go", "zone": "floor", "p": Walk_.nearest("store", "floor", h.me.position + Vector2(200, 60)).round()})
 		await _wait(3.0)
 		says.call("pulled away")
+		return
+	if OS.get_cmdline_user_args().has("--acts"):
+		# a does it all with b in the yard; c watches
+		var a = h.me if _arg("role") == "a" else h.others["аня"]
+		var b = h.me if _arg("role") == "b" else h.others["боря"]
+		var says := func(what: String, good: bool, more := "") -> void:
+			print("ACTS %s %s: %s %s" % ["ok  " if good else "FAIL", nick, what, more])
+		var start := func(what: String) -> void:
+			if _arg("role") == "a":
+				h._take = {"what": what, "who": b, "at": h.clock, "asked": 0.0, "tries": 0, "walk": null}
+		# by the clock: all the games do and look at the same moments
+		var t0 := Time.get_ticks_msec()
+		var before := func(sec: float) -> bool: return Time.get_ticks_msec() - t0 < sec * 1000.0
+		start.call("five")
+		var seen := [false, false]
+		while before.call(4.5):
+			seen[0] = seen[0] or a.deed.get("k", "") == "five" and b.deed.get("k", "") == "five"
+			await process_frame
+		says.call("they clap", seen[0])
+		start.call("game")
+		var picked := 0.0
+		while before.call(14.0):
+			if not h.play._row.is_empty() and picked == 0.0:
+				picked = h.clock + (0.3 if _arg("role") == "a" else 0.8)
+			if picked > 0.0 and h.clock > picked:
+				picked = INF
+				h.play._pick(h.play.games[0], 1 if _arg("role") == "a" else 2)
+			if a.deed.get("won", 0) == 1 and b.deed.get("won", 0) == -1:
+				seen[1] = true
+			await process_frame
+		says.call("a wins with the stone", seen[1])
+		start.call("head")
+		while before.call(17.0):
+			await process_frame
+		says.call("a is on the head of b", a.on_head == b and b.carries == a, str(h._hands))
+		if _arg("role") == "b":
+			h.go({"k": "go", "zone": "floor", "p": Walk_.nearest("street", "floor", Vector2(970, 960)).round()})
+		while before.call(19.8):
+			await process_frame
+		says.call("... and is carried", a.on_head == b and a.position.distance_to(b.position) < b.d * 1.6 and b.position.distance_to(Vector2(970, 960)) < 12.0, "%s %s" % [a.position, b.position])
+		if _arg("role") == "a":
+			await _wait(0.4)
+			h._let_go(h.me)
+			h.go({"k": "go", "zone": "floor", "p": Walk_.nearest("street", "floor", Vector2(910, 985)).round()})
+		while before.call(22.6):
+			await process_frame
+		says.call("down again", a.on_head == null and b.carries == null and a.position.distance_to(Vector2(910, 985)) < 12.0, str(a.position))
+		await _wait(0.3)
+		start.call("push")
+		while before.call(25.8):
+			await process_frame
+		says.call("b is in the pond", b.walk.end["zone"] == "pond", str(b.walk.end["p"]))
 		return
 	if OS.get_cmdline_user_args().has("--ice"):
 		# a throws from the fridge at b on the table, then at c who sits; c swims in the pond before that, b swings

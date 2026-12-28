@@ -22,6 +22,7 @@ const Lift = preload("res://scripts/ui/house/house_lift.gd")
 const HouseAvatar = preload("res://scripts/ui/house/house_avatar.gd")
 const Limbs = preload("res://scripts/ui/house/house_limbs.gd")
 const Colors = preload("res://scripts/ui/house/house_colors.gd")
+const Play = preload("res://scripts/ui/house/house_play.gd")
 const Avatar = preload("res://scripts/net/avatar.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 const UI = preload("res://scripts/ui/ui_kit.gd")
@@ -84,9 +85,10 @@ var _shake := 0.0
 var _ice_at := -9.0
 var _held := 0.0                     # till then we stay on the fridge: our ice is on its way
 var _store := {"n": ICE_ALL, "at": -99.0}      # the ice in the fridge after the last throw, and when that was
-var _ice_tag: Label = null
 var _hands := {}                     # who is led by the hand -> who leads them (nicks, small letters)
-var _take := {}                      # we are on our way to take somebody by the hand: {"who", "at", "asked"}
+var _heads := {}                     # ... and who of these sits on the head of the one who leads
+var play = Play.new(self)            # what two do together (house_play.gd)
+var _take := {}                      # we are on our way to somebody for this: {"what", "who", "at", "asked"}
 var _led_out := {}                   # who leads us has gone out here: {"place", "id"}
 var _led_at := 0.0                   # then the one who is led looks again whether they are near
 var _alone := 0.0                    # ... and so long they have not been in the same place
@@ -176,6 +178,9 @@ func open(from_menu := false) -> void:
 	_said_at = -9.0
 	_sent_at = -9.0
 	_hands.clear()
+	_heads.clear()
+	play.games.clear()
+	play._row = []
 	_take = {}
 	_led_out = {}
 	_led_at = 0.0
@@ -222,6 +227,8 @@ func open(from_menu := false) -> void:
 		tw.tween_callback(func():
 			busy = false
 			entered.emit(place))
+	if args.has("--house-deeds"):
+		root.add_child(preload("res://scripts/ui/house/house_try.gd").new(self))
 	_join()
 
 
@@ -249,7 +256,6 @@ func close() -> void:
 	me = null
 	_say = null
 	_menu = null
-	_ice_tag = null
 	# only the way back is kept: the bedroom
 	for p: String in textures.keys():
 		if p != "bedroom":
@@ -409,6 +415,8 @@ func _dark(at_once := false) -> void:
 
 func _enter(a: HouseAvatar, p: String) -> void:
 	a.place = p
+	a.visible = true
+	a.set_meta("came", clock)
 	a.wake()
 	if p == place and scene != null:
 		if a.get_parent() == null:
@@ -684,7 +692,8 @@ func _input(e: InputEvent) -> void:
 		return
 	var goal := goal_at(at)
 	if not goal.is_empty():
-		_let_go(me)                      # who is led by the hand pulls it away and runs off
+		_let_go(me)                      # who is led by the hand pulls it away and runs off, who sits on a head jumps off
+		play.quit(me, true)
 	go(goal)
 
 
@@ -717,6 +726,8 @@ func _to_neptr() -> void:
 ## We are on a ladder, or Jake or the swing carry us: nothing can be picked till it is over. On Jake's head, before he
 ## goes, one can still jump off.
 func _watching() -> bool:
+	if me.on_head != null and is_instance_valid(me.on_head) and me.on_head.walk != null:
+		return me.on_head.walk.shows(clock - me.on_head.walk_at)
 	return me.walk != null and me.walk.shows(clock - me.walk_at) and not me.sits
 
 
@@ -999,10 +1010,16 @@ func _landed(leg: Dictionary, a: HouseAvatar) -> void:
 	if a.place != place:
 		return
 	var quiet := 0.0 if a == me else -8.0
+	if leg.has("thud"):
+		UI.sfx("land", 0.08, quiet - 4.0)
+		return
+	if leg["kind"] == "emerge":
+		scene.splash(leg["b"], a.d, 0.35)
+		return
 	if leg.has("into"):
 		match leg["into"]:
 			"pond":
-				scene.splash(leg["b"], a.d)
+				scene.splash(leg["b"], a.d, [0.7, 1.9, 1.0, 1.6, 0.8][leg["dive"]] if leg.has("dive") else 1.2)
 				UI.sfx("land", 0.1, quiet)
 			"well":
 				scene.splash(Vector2(Walk.WELL.x, 908), 62.0, 2.0)
@@ -1046,11 +1063,15 @@ func _led(a: HouseAvatar) -> String:
 	return k if k != null else ""
 
 
-func _join_hands(leader: String, led: String) -> void:
+func _join_hands(leader: String, led: String, head := false) -> void:
+	if _hands.get(led, "") == leader and _heads.has(led) == head:
+		return
 	_part_hands(leader)
 	_part_hands(led)
 	if leader != led:
 		_hands[led] = leader
+		if head:
+			_heads[led] = true
 	_led_out = {}
 	_alone = 0.0
 	for k: String in [leader, led]:
@@ -1061,12 +1082,76 @@ func _join_hands(leader: String, led: String) -> void:
 
 
 func _part_hands(key: String) -> void:
-	_hands.erase(key)
-	var led = _hands.find_key(key)
-	if led != null:
+	for led: String in [key, _led_key(key)]:
+		if not _hands.has(led):
+			continue
 		_hands.erase(led)
+		if _heads.erase(led):
+			var a := _who(led)
+			if a != null and a.on_head != null:
+				_hop_off(a)
 	for a: HouseAvatar in [me] + others.values():
 		a.wake()
+
+
+func _led_key(key: String) -> String:
+	var k = _hands.find_key(key)
+	return k if k != null else ""
+
+
+## Down from the head of another one, on the floor beside them.
+func _hop_off(a: HouseAvatar) -> void:
+	var b = a.on_head
+	if not is_instance_valid(b) or b.walk == null or a.place != place or a.get_parent() == null:
+		a.get_off()
+		return
+	var t: float = clock - b.walk_at
+	var s: Dictionary = b.walk.at(t)
+	var e: Dictionary = b.walk.end if b.walk.legs.is_empty() or t >= b.walk.length else b.walk.legs[b.walk._leg(t)]["end"]
+	var zone: String = e["zone"]
+	if Walk.water(place, zone):
+		zone = "floor"
+	var under: Vector2 = Places.seat_of(place, e["seat"])["from"] if e["seat"] != "" else Vector2(s["p"].x, s["g"] - Places.lift(place, zone))
+	var side := -1.0 if a.get_index() % 2 == 0 else 1.0
+	var foot: Vector2 = under
+	for by: float in [side, -side]:
+		foot = Walk.nearest(place, zone, under + Vector2(by * a.d * 0.95, 4)).round()
+		if absf(foot.x - under.x) > a.d * 0.6:
+			break
+	var from := {"zone": zone, "p": a.position, "lift": float(s["g"]) - a.position.y, "seat": "head", "foot": foot}
+	a.remove_meta("next")
+	a.start(Walk.plan(place, from, {"k": "go", "zone": zone, "p": foot}), clock)
+	if a == me:
+		_next = {}
+		_tell({"k": "go", "zone": zone, "p": foot, "w": true})
+
+
+## Somebody is thrown there, out of all that they do: by ice, into the pond.
+func _thrown(a: HouseAvatar, goal: Dictionary) -> void:
+	_let_go(a, true)
+	play.quit(a, a == me)
+	if a == me:
+		_held = 0.0
+		var turn: Dictionary = me.walk.turn_off(clock - me.walk_at)
+		if not turn.is_empty():
+			_next = {"at": clock + turn["wait"], "goal": goal, "from": turn["from"]}
+			_do_next()
+	else:
+		_send_to(a, goal)
+
+
+## At night there is a fire in the stove: who sits on it gets hot, jumps off and runs in circles before it. The game of the one who sits
+## there says when it jumps, the others only see it move about before that.
+func _too_hot(delta: float) -> void:
+	if place != "living" or scene.night == null or scene.night.amount < 0.5:
+		return
+	for a: HouseAvatar in [me] + others.values():
+		if a.place != place or a.walk == null or a.walk.end["seat"] != "stove" or a.moving(clock) or a.on_head != null:
+			continue
+		a.heat = minf(a.heat + delta, Limbs.HOT + 3.0)
+		if a.heat >= Limbs.HOT and (a == me or not _joined) and not (a == me and not _next.is_empty()) and not a.has_meta("next"):
+			UI.sfx("floop", 0.05, 0.0 if a == me else -8.0)
+			_thrown(a, {"k": "burn", "zone": "floor", "p": Walk.nearest(place, "floor", Vector2(902, 658)).round()})
 
 
 ## This one is led no longer and runs where it likes; `all`: who leads lets go, too.
@@ -1080,7 +1165,7 @@ func _let_go(a: HouseAvatar, all := false) -> void:
 
 ## A player goes somewhere: the one they lead comes along.
 func _pull(leader: HouseAvatar, goal: Dictionary) -> void:
-	var led := _who(_led(leader)) if _led(leader) != "" else null
+	var led := _who(_led(leader)) if _led(leader) != "" and not _heads.has(_led(leader)) else null
 	if led == null or led != me and not fakes or led.place != place or led.walk == null:
 		return
 	if goal["k"] == "exit":
@@ -1157,6 +1242,15 @@ func _hold_hands() -> void:
 		var b := _who(k) if k != "" else null
 		if b != null and (b.place != place or b.get_parent() == null or b.walk == null or b._hidden or a._hidden):
 			b = null
+		if _heads.has(_key(a)) or _heads.has(k) and k == _led(a):
+			# not by the hand: the one who is led sits on the head of the other one
+			if _heads.has(_key(a)) and a.on_head != b:
+				a.get_off()
+				if b != null:
+					a.sit_on(b, clock if clock - a.get_meta("came", -9.0) > 0.8 and a.position.distance_to(b.position) < b.d * 3.0 else -1.0)
+			b = null
+		elif a.on_head != null:
+			a.get_off()
 		if a.hand_to != b:
 			a.hand_to = b
 			a.wake()
@@ -1164,7 +1258,7 @@ func _hold_hands() -> void:
 		return
 	# what one can only do alone
 	for a: HouseAvatar in [me] + (others.values() if fakes else []):
-		if a.place == place and a.walk != null and (_leader(a) != "" or _led(a) != "") and (a.walk.end["seat"] in ["cold", "fridge"] or a.walk.exit in ["jake", "swing", "bmo", "away"]):
+		if a.place == place and a.walk != null and not _heads.has(_key(a)) and (_leader(a) != "" or _led(a) != "") and (a.walk.end["seat"] in ["cold", "fridge"] or a.walk.exit in ["jake", "swing", "bmo", "away"] or a.walk.end["zone"] == "bed" and _heads.has(_led(a))):
 			_let_go(a, true)
 	if clock < _led_at:
 		return
@@ -1172,6 +1266,18 @@ func _hold_hands() -> void:
 	for led_: String in _hands.keys():
 		var led := _who(led_)
 		var l := _who(_hands[led_])
+		if _heads.has(led_):
+			if l != null and led != null and l.place == place and led.place != place and led != me and not _joined:
+				# a player of the test on our head: it comes with us
+				_enter(led, place)
+				led.start(Walk.still(place, "floor", Walk.nearest(place, "floor", me.position)), clock)
+			elif led == me and (l == null or l.place != place):
+				_alone += 0.5
+				if _alone > 5.0:
+					_let_go(me)
+			else:
+				_alone = 0.0
+			continue
 		if led == null or led != me and not fakes or led == me and (not _next.is_empty() or _watching()):
 			continue
 		if led == me and me.moving(clock) or led.place == place and led.moving(clock) or led.has_meta("next"):
@@ -1205,7 +1311,7 @@ func _hold_hands() -> void:
 				_let_go(me)
 
 
-## We are on our way to somebody to take them by the hand.
+## We are on our way to somebody to take them by the hand, or for something else.
 func _to_hand() -> void:
 	if _take.is_empty():
 		return
@@ -1215,10 +1321,13 @@ func _to_hand() -> void:
 		return
 	if _watching() or not _next.is_empty() or clock < _take["asked"]:
 		return
-	if _gap(me, a) < (HAND_NEAR if me.moving(clock) or _take["tries"] < 1 else 2.3) and me.walk.end["zone"] == a.walk.end["zone"]:
+	var what: String = _take.get("what", "hold")
+	if what == "push" and play._water(a) == Vector2.INF or me.on_head != null:
 		_take = {}
-		_join_hands(_key(me), _key(a))
-		_send({"op": "h_hand", "to": a.nick})
+		return
+	if play.near(what, a, _take["tries"]):
+		_take = {}
+		play.ask(what, a)
 		if me.moving(clock):
 			go({"k": "go", "zone": me.walk.end["zone"], "p": Walk.nearest(place, me.walk.end["zone"], me.position).round()})
 		return
@@ -1230,8 +1339,9 @@ func _to_hand() -> void:
 	_take["asked"] = clock + 0.35
 	_take["tries"] += 1
 	_take["walk"] = a.walk
-	var e: Dictionary = a.walk.end
-	var goal := _beside({"k": "seat", "id": e["seat"]} if e["seat"] != "" else {"k": "go", "zone": e["zone"], "p": e["p"]}, a, me)
+	if what != "hold" and a.moving(clock):
+		_take["tries"] -= 1              # they are still on their way: after them
+	var goal: Dictionary = play.goal(what, a)
 	if not goal.is_empty() and not (goal["k"] == "seat" and goal["id"] == me.walk.end["seat"]):
 		go(goal)
 
@@ -1249,26 +1359,21 @@ func _open_menu(a: HouseAvatar) -> void:
 	_close_menu()
 	if me.nick == "" or me.sits or me.walk == null or me.walk.end["seat"] == "cold" or a.walk == null or a.walk.end["seat"] == "cold":
 		return
-	var what := "Взять за руку"
-	if _led(me) == _key(a):
-		what = "Отпустить руку"
-	elif _leader(me) == _key(a):
-		what = "Повести самому"
-	var b := WoodUI.button_fixed(what, UI.GREEN, 24, Vector2(230, 56))
-	b.focus_mode = Control.FOCUS_NONE
-	b.z_index = 4080
-	root.add_child(b)
-	_menu = b
-	_menu_who = a
-	b.pressed.connect(func():
+	var can: Array = play.can(a)
+	if can.is_empty():
+		return
+	_menu = play.row(can, Play.side(), func(what: String):
 		_close_menu()
-		if not is_open() or not is_instance_valid(a) or a.place != place:
+		if not is_open() or not is_instance_valid(a) or a.place != place or me.walk == null:
 			return
-		if _led(me) == _key(a):
+		if what == "loose":
 			_let_go(me, true)
 			return
 		_calls = -1.0
-		_take = {"who": a, "at": clock, "asked": 0.0, "tries": 0, "walk": null})
+		play.quit(me, true)
+		_take = {"what": what, "who": a, "at": clock, "asked": 0.0, "tries": 0, "walk": null})
+	root.add_child(_menu)
+	_menu_who = a
 	_menu_at()
 
 
@@ -1278,8 +1383,8 @@ func _menu_at() -> void:
 	if not is_instance_valid(_menu_who) or _menu_who.place != place or _menu_who._hidden:
 		_close_menu()
 		return
-	var at: Vector2 = world.transform * (_menu_who.position - Vector2(0, _menu_who.d * 1.05)) - Vector2(0, 40)
-	_menu.position = (at - Vector2(_menu.size.x * 0.5, _menu.size.y)).clamp(Vector2(8, 8), root.size - _menu.size - Vector2(8, 8))
+	var up: float = 2.1 if _menu_who.carries != null else 1.32
+	_menu.position = (world.transform * (_menu_who.position - Vector2(0, _menu_who.d * up)) - Vector2(_menu.size.x * 0.5, _menu.size.y)).clamp(Vector2(8, 8), root.size - _menu.size - Vector2(8, 8))
 
 
 func _close_menu() -> void:
@@ -1397,32 +1502,17 @@ func _tired(a: HouseAvatar) -> bool:
 	return a.thrown >= ICE_ALL and clock - a.thrown_at < ICE_REST
 
 
-## The ice in the box, what the plate on the fridge says to us, and who has to make room on its edge.
+## The ice in the box, what is written on its lid, and who has to make room on its edge.
 func _ice_left() -> void:
 	if scene.fridge == null:
-		if _ice_tag != null:
-			_ice_tag.visible = false
 		return
 	scene.fridge.pieces = _pieces()
 	var a := _edge()
-	var on := a == me and not busy
-	if on and _ice_tag == null:
-		_ice_tag = WoodUI.label("", 26, UI.CREAM, 8, UI.UI_FONT)
-		_ice_tag.z_index = 3995
-		_ice_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		root.add_child(_ice_tag)
-	if _ice_tag != null:
-		_ice_tag.visible = on
-	if on:
-		var text := "Лёд: %d из %d" % [_pieces(), ICE_ALL]
-		if _tired(me):
-			text = "Лёд у тебя кончился,\nжди %d с" % ceili(ICE_REST - clock + me.thrown_at)
-		elif _pieces() == 0:
-			text = "Лёд ещё замерзает:\n%d с" % ceili(ICE_REST / ICE_ALL - clock + _store["at"])
-		if text != _ice_tag.text:
-			_ice_tag.text = text
-			_ice_tag.reset_size()
-		_ice_tag.position = world.transform * Vector2(236, 556) - _ice_tag.size * 0.5
+	# on the inside of the lid; to the one who has thrown all of theirs it says how long they wait
+	if a == me and _tired(me):
+		scene.fridge.words = ["ЖДИ", "%d с" % ceili(ICE_REST - clock + me.thrown_at)]
+	else:
+		scene.fridge.words = ["ЛЁД", "%d из %d" % [_pieces(), ICE_ALL]]
 	if a == null or a != me and _joined or a == me and (clock < _held or not _next.is_empty()) or a.has_meta("next") or scene.fridge.busy():
 		return
 	var came: float = a.walk_at + a.walk.length
@@ -1462,14 +1552,8 @@ func _ice_hits(d: Dictionary) -> void:
 	if to == null or to.walk == null or to.place != place or to.walk.end["seat"] != "" or to.walk.exit != "" or _rides(to):
 		return
 	to.bounce(clock)
-	if to == me:
-		_held = 0.0
-		var turn: Dictionary = me.walk.turn_off(clock - me.walk_at)
-		if not turn.is_empty():
-			_next = {"at": clock + turn["wait"], "goal": _knock(me), "from": turn["from"]}
-			_do_next()
-	elif not _joined:
-		_send_to(to, _knock(to))
+	if to == me or not _joined:
+		_thrown(to, _knock(to))
 
 
 ## Where ice from the fridge throws the one it hits: away from it, down on the floor.
@@ -1750,6 +1834,17 @@ func _my_face() -> void:
 ## Another player went out of this place.
 func _gone(a: HouseAvatar) -> void:
 	var e := Places.exit_of(a.place, a.walk.exit)
+	if a.carries != null:
+		# with the one on its head
+		var up = a.carries
+		up.get_off()
+		if up == me:
+			busy = true
+			me.visible = false
+			me.floor_no = a.floor_no
+			_go_out(a.walk.exit)
+		else:
+			up.visible = false
 	if a.get_parent() != null:
 		a.get_parent().remove_child(a)
 	a.scene = null
@@ -1809,6 +1904,8 @@ func _gone(a: HouseAvatar) -> void:
 ##        of them without such a rest waits as long: all the h_ice that are passed on have "n": the pieces left; one that
 ##        may not be thrown is answered <- {"op": "h_ice", "r": "rest" | "empty", "n", "ms": still to wait}. h_room of
 ##        the kitchen has "ice": [the pieces after the last throw, ms ago].
+##   The stove of the living room at night: the game of the one who has sat on it for too long sends {"op": "h_go",
+##        "k": "burn", "z", "x", "y"}: a "go" to that point that is drawn as a run in circles before the stove.
 ##   By the hand: -> {"op": "h_hand", "to": nick}   we have taken them by the hand and lead them (we may be led by them
 ##        till then)   -> {"op": "h_hand"}   we let go, whether we lead or are led
 ##        <- to all in that place, us too: {"op": "h_hand", "nick": who leads, "to": who is led} | {"op": "h_hand", "nick"}: not any more
@@ -1816,6 +1913,17 @@ func _gone(a: HouseAvatar) -> void:
 ##        beside the leader by itself, with "w": true; an h_go of theirs without it is a click of their own: the server
 ##        ends the pair. The pair stays when they change the place; the server says h_hand once more after every h_in of
 ##        one of them, and h_room has "hands": [[who leads, who is led], ...]. h_leave and a lost link end it.
+##        On the head: the same with "h": true: -> {"op": "h_hand", "to": nick, "h": true}   we sit on the head of this one
+##        <- to all there {"op": "h_hand", "nick": who carries, "to": who sits up there, "h": true}, in "hands" of h_room
+##        [who carries, who sits, true]. The one up there sends no h_go till they jump off (that h_go or an h_hand ends it).
+##   What two do together (house_play.gd):
+##   -> {"op": "h_act", "k": "five" | "hug" | "push" | "game", "to": nick}
+##        <- to all in that place, us too: the same with "nick". Each game shows it from then on. "push": the game of the
+##           one who is pushed sends {"op": "h_go", "k": "hit", "z": "pond", ...}.
+##        "game" is stone, scissors, paper: -> {"op": "h_act", "k": "pick", "v": 1 stone | 2 scissors | 3 paper}, the server
+##        tells it nobody; when both have chosen <- to all there {"op": "h_act", "k": "fight", "nick", "to", "v": [theirs, theirs]}.
+##        After the same twice both choose again. -> {"op": "h_act", "k": "stop"}, an h_go without "w", another place, a
+##        lost link: it is over  <- to all there {"op": "h_act", "k": "stop", "nick"}
 ##   The colours: "l" in h_in is the look of our legs (house_limbs.gd: 0..999), h_in to the others and the rows of
 ##        h_room have it.
 ##   The television of the store (house_tv.gd): to each one who comes into the store, and to all there when it changes:
@@ -1843,7 +1951,7 @@ func _send(op: Dictionary) -> void:
 ## Where we go, not more often than SEND_EVERY; what was sent too early goes later (_flush).
 func _tell(goal: Dictionary) -> void:
 	var op := {"op": "h_go", "k": goal["k"]}
-	if goal["k"] in ["go", "hit"]:
+	if goal["k"] in ["go", "hit", "burn"]:
 		op["z"] = goal["zone"]
 		op["x"] = int(goal["p"].x)
 		op["y"] = int(goal["p"].y)
@@ -1851,7 +1959,7 @@ func _tell(goal: Dictionary) -> void:
 		op["i"] = goal["id"]
 		if goal.has("f"):
 			op["f"] = goal["f"]
-	if _leader(me) != "":
+	if _leader(me) != "" or goal.has("w"):
 		op["w"] = true                   # not by a click of ours: they take us along
 	_to_send = op
 	_flush()
@@ -1902,9 +2010,12 @@ func on_server(d: Dictionary) -> void:
 							a.start(Walk.still(place, "floor", Places.exit_of(place, "jake")["foot"]), clock)
 							_send_to(a, {"k": "exit", "id": "jake", "n": maxi(1, int(e.get("n", 0)))})
 			_hands.clear()
+			_heads.clear()
 			for p in d.get("hands", []):
-				if p is Array and p.size() == 2:
+				if p is Array and p.size() >= 2:
 					_hands[str(p[1]).to_lower()] = str(p[0]).to_lower()
+					if p.size() == 3 and p[2] == true:
+						_heads[str(p[1]).to_lower()] = true
 			var ice = d.get("ice")
 			if ice is Array and ice.size() == 2:
 				_store = {"n": clampi(int(ice[0]), 0, ICE_ALL), "at": clock - float(ice[1]) * 0.001}
@@ -1983,9 +2094,21 @@ func on_server(d: Dictionary) -> void:
 					_pull(a, goal)
 		"h_hand":
 			if str(d.get("to", "")) != "":
-				_join_hands(nick.to_lower(), str(d["to"]).to_lower())
+				_join_hands(nick.to_lower(), str(d["to"]).to_lower(), d.get("h") == true)
 			else:
 				_part_hands(nick.to_lower())
+		"h_act":
+			var a: HouseAvatar = me if nick.to_lower() == me.nick.to_lower() else others.get(nick.to_lower())
+			var b_ := str(d.get("to", "")).to_lower()
+			var b: HouseAvatar = me if b_ == me.nick.to_lower() else others.get(b_)
+			if a == null or a.place != place:
+				return
+			if str(d.get("k", "")) == "stop":
+				play.quit(a)
+			elif b != null and b.place == place and str(d.get("k", "")) == "fight":
+				play.fight(a, b, d["v"] if d.get("v") is Array else [])
+			elif b != null:
+				play.act(str(d.get("k", "")), a, b)
 		"h_ice":
 			if d.has("r"):
 				# not our turn, or the box is empty: our game thought otherwise
@@ -2031,7 +2154,7 @@ func on_server(d: Dictionary) -> void:
 ## What a message says about where a player goes; {} when it is not of this place.
 func _goal(d: Dictionary) -> Dictionary:
 	var k := str(d.get("k", ""))
-	if k in ["go", "hit"]:
+	if k in ["go", "hit", "burn"]:
 		var zone := str(d.get("z", ""))
 		if scene.data["zones"].has(zone):
 			return {"k": k, "zone": zone, "p": Walk.nearest(place, zone, Vector2(float(d.get("x", 0)), float(d.get("y", 0))))}
@@ -2156,7 +2279,7 @@ func _bot_tick() -> void:
 		if a.sits and clock > a.sits_at + 1.2 and a.floor_no == 0:
 			a.floor_no = randi_range(1, 3)
 			continue
-		if clock < _bots.get(a.nick, INF) or a.moving(clock):
+		if clock < _bots.get(a.nick, INF) or a.moving(clock) or not play._of(a).is_empty() or not a.deed.is_empty():
 			continue
 		_bots[a.nick] = clock + randf_range(2.0, 5.5)
 		if a.place == "menu":
@@ -2219,8 +2342,18 @@ func _bot_hands(a: HouseAvatar) -> bool:
 			return true
 		a.remove_meta("wants")
 		if a.place == place and _bot_may() and _gap(a, me) < 2.0:
-			_join_hands(_key(a), _key(me))
-			_bots[a.nick] = clock + 1.2
+			# one time it takes us by the hand, another time it is something else
+			var what: String = ["hold", "five", "hug", "game", "head", "push"].pick_random()
+			if what == "push" and play._water(me) == Vector2.INF or what == "head" and me.walk.end["zone"] == "bed":
+				what = "five"
+			if what == "hold" or a.has_meta("holds"):
+				_join_hands(_key(a), _key(me))
+				a.remove_meta("holds")
+			elif what == "head":
+				_join_hands(_key(me), _key(a), true)
+			else:
+				play.act(what, a, me)
+			_bots[a.nick] = clock + (1.2 if what == "hold" else 3.5)
 		return true
 	if clock > _bot_hand and a.place == place and a.walk != null and a.walk.exit == "" and not a.moving(clock) and a.walk.end["seat"] == "" and _bot_may() and clock - me.walk_at - me.walk.length > 9.0:
 		_bot_hand = clock + randf_range(80.0, 140.0)
@@ -2231,7 +2364,7 @@ func _bot_hands(a: HouseAvatar) -> bool:
 
 
 func _bot_may() -> bool:
-	return not busy and me.visible and me.walk != null and me.walk.exit == "" and me.walk.end["seat"] == "" and not me.moving(clock) and _leader(me) == "" and _led(me) == "" and _menu == null and _take.is_empty()
+	return not busy and me.visible and me.walk != null and me.walk.exit == "" and me.walk.end["seat"] == "" and not me.moving(clock) and _leader(me) == "" and _led(me) == "" and _menu == null and _take.is_empty() and play._of(me).is_empty()
 
 
 func _bot_in(a: HouseAvatar, to: String, exit_id: String, floor_ := 1) -> void:
@@ -2267,6 +2400,8 @@ class Ticker extends Node:
 		h._to_neptr()
 		h._to_hand()
 		h._hold_hands()
+		h.play.tick()
+		var up := []                     # who sits on a head moves after the one who carries them
 		for a in h.others.values():
 			if a.has_meta("next") and h.clock >= a.get_meta("next")["at"]:
 				var n: Dictionary = a.get_meta("next")
@@ -2274,10 +2409,22 @@ class Ticker extends Node:
 				a.floor_no = int(n["goal"].get("f", 0))
 				a.turn = n["goal"]["n"] if n["goal"].get("n", 0) > 0 else h._next_turn()
 				a.start(Walk.plan(a.place, n["from"], h._by_jake(n["goal"], a) if a.place == h.place else n["goal"]), h.clock)
-			if a.place == h.place:
+			if a.place != h.place:
+				continue
+			if a.on_head != null:
+				up.append(a)
+			else:
 				a.tick(h.clock)
 		if h.me.walk != null:
 			h.me.tick(h.clock)
+		for a in up:
+			a.tick(h.clock)
+		h._too_hot(delta)
+		var moved := 0
+		for a in h.others.values():
+			if a._moves == Engine.get_process_frames():
+				moved += 1
+		HouseAvatar.crowd = moved
 		h._doors()
 		h._lid(delta)
 		h._ice_left()

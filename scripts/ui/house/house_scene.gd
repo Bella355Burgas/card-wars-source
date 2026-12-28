@@ -427,6 +427,40 @@ func splash(at: Vector2, d: float, much := 1.0) -> void:
 		c.finished.connect(c.queue_free)
 
 
+## Somebody has fallen on the floor or on the bed: a little dust to both sides.
+func dust(at: Vector2, d: float) -> void:
+	if _drop == null:
+		_drop = Fridge.puff(16, Color(1, 1, 1, 1), 0.78)
+	var c := CPUParticles2D.new()
+	c.position = at
+	c.z_index = TOP - 10
+	c.one_shot = true
+	c.explosiveness = 0.95
+	c.amount = 12
+	c.lifetime = 0.6
+	c.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	c.emission_rect_extents = Vector2(d * 0.5, d * 0.04)
+	c.direction = Vector2.UP
+	c.spread = 85.0
+	c.gravity = Vector2.ZERO
+	c.initial_velocity_min = d * 0.4
+	c.initial_velocity_max = d * 1.3
+	c.damping_min = d * 1.5
+	c.damping_max = d * 2.2
+	c.texture = _drop
+	c.color = Color(0.93, 0.89, 0.8, 0.6)
+	c.scale_amount_min = d / 160.0
+	c.scale_amount_max = d / 70.0
+	var less := Curve.new()
+	less.add_point(Vector2(0, 0.6))
+	less.add_point(Vector2(0.3, 1))
+	less.add_point(Vector2(1, 0))
+	c.scale_amount_curve = less
+	add_child(c)
+	c.emitting = true
+	c.finished.connect(c.queue_free)
+
+
 # ---------------------------------------------------------------- the door
 
 func _corners() -> Array:

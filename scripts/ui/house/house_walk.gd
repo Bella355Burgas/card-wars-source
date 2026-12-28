@@ -11,6 +11,10 @@ const Places = preload("res://scripts/ui/house/house_places.gd")
 const Jake = preload("res://scripts/ui/house/house_jake.gd")
 const Swing = preload("res://scripts/ui/house/house_swing.gd")
 const Lift = preload("res://scripts/ui/house/house_lift.gd")
+const Limbs = preload("res://scripts/ui/house/house_limbs.gd")
+const UNDER := 0.6                   # seconds it is under the water after a jump into the pond
+const LAPS := 4                      # circles before the stove
+const EMERGE := 0.65                 # ... it comes up
 const SPEED := 6.2                   # sizes of an avatar a second, rolling
 const GRAVITY := 15.0                # sizes of an avatar a second a second
 const CLEAR := 0.38                  # ... it jumps so far over the higher end of the jump
@@ -53,6 +57,10 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 		w._knocked(goal["zone"], goal["p"])
 		w.end = w._now
 		return w
+	if goal["k"] == "burn":
+		w._burnt(Places.seat_of(p_place, from.get("seat", "")), goal["p"])
+		w.end = w._now
+		return w
 	if goal["k"] == "exit" and goal["id"] == "swing":
 		if from.get("seat", "") != "bench":
 			if from.get("seat", "") != "":
@@ -75,6 +83,15 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 		w._jump(from["foot"], 0.0, 1.0, "top", 0.6, 0.35)
 		w.legs[-1].merge({"d0": from["d"], "d1": from["d"], "locked": true, "show": true})
 		from = w._now
+	if from.get("seat", "") == "" and from["zone"] == "bed" and not from.get("moving", false) and not from.has("up"):
+		# it lies there: first it gets up
+		w._add({"kind": "rise", "locked": true}, Limbs.RISE)
+		w.legs[-1]["end"]["up"] = true
+	if from.get("seat", "") == "head":
+		# down from the head of another player, beside them
+		w._jump(from["foot"], Places.lift(p_place, from["zone"]), 1.0, "top", 0.7, 0.3)
+		w.legs[-1]["locked"] = true
+		from = w._now
 	if from.get("seat", "") != "" and goal["k"] == "exit" and Places.exit_of(p_place, goal["id"]).get("trunk", false) and Places.seat_of(p_place, from["seat"]).has("step"):
 		# from a board of the trunk on, up or down
 		var step: int = Places.seat_of(p_place, from["seat"])["step"]
@@ -84,6 +101,12 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 			way = all.slice(0, step)
 			way.reverse()
 		w._leave(Places.exit_of(p_place, goal["id"]), way)
+		w.end = w._now
+		return w
+	if from.get("seat", "") == "fridge" and goal["k"] == "exit" and goal["id"] == "hole":
+		# from its edge right onto the ladder in the hole beside it
+		w._leave(Places.exit_of(p_place, "hole"))
+		w.legs[0].merge({"lid": [1.0, 0.0, 0.45, 0.95]})
 		w.end = w._now
 		return w
 	if from.get("seat", "") != "":
@@ -99,7 +122,11 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 			w._take_seat(s)
 		"exit":
 			var e := Places.exit_of(p_place, goal["id"])
-			w._go(e["zone"], goal.get("foot", e["foot"]), turn, moving)
+			var on: String = w._now["zone"]
+			if e.get("also", {}).has(on):
+				w._go(on, nearest(p_place, on, e["also"][on]), turn, moving)
+			else:
+				w._go(e["zone"], goal.get("foot", e["foot"]), turn, moving)
 			w._leave(e)
 	w.end = w._now
 	return w
@@ -263,11 +290,36 @@ func _thrown_out(free := false) -> void:
 func _knocked(zone: String, p: Vector2) -> void:
 	var on: String = Places.ALL[place]["zones"][_now["zone"]].get("on", "")
 	var spin := -1.0 if p.x < _now["p"].x else 1.0
-	_jump(nearest(place, zone, p - Vector2(34.0 * spin, 6.0)), Places.lift(place, zone), 1.0, "over:" + on if on != "" else "", 0.75, 0.55, 1.0)
+	_jump(p if water(place, zone) else nearest(place, zone, p - Vector2(34.0 * spin, 6.0)), Places.lift(place, zone), 1.0, "over:" + on if on != "" else "", 0.75, 0.55, 1.0)
 	legs[-1]["locked"] = true
 	_now["zone"] = zone
 	legs[-1]["end"] = _now.duplicate()
+	if water(place, zone):
+		legs[-1]["into"] = "pond"        # somebody has pushed it
+		_under(p)
+		return
 	_roll_to(p, 0.0, false)
+
+
+## Off the hot stove with a leap, and in circles before it, till it has cooled down.
+func _burnt(s: Dictionary, p: Vector2) -> void:
+	_now["zone"] = "floor"
+	if s.has("burns"):
+		var o: Rect2 = s["burns"]
+		_jump(Vector2(o.get_center().x, o.end.y), 0.0, 1.0, _over(s), 1.0, 1.1)
+		legs[-1]["yelp"] = true
+		_now = {"zone": "floor", "p": p, "lift": 0.0, "seat": ""}
+		_add({"kind": "burn", "round": o}, LAPS * 1.45)
+		for l: Dictionary in legs:
+			l["locked"] = true
+			l["show"] = true
+	_roll_to(p, 0.0, false)
+
+
+## How far on the circle, in radians from its near side, and where that is; first fast, then slower.
+static func lap(o: Rect2, k: float) -> Dictionary:
+	var a := TAU * LAPS * (1.0 - pow(1.0 - k, 1.45))
+	return {"p": o.get_center() + Vector2(sin(a), cos(a)) * o.size * 0.5, "a": a}
 
 
 ## Onto the bench, into the hole of the swing, higher and higher, out of it into the well, and out of the well.
@@ -323,6 +375,9 @@ func _leave(e: Dictionary, rungs: Array = e.get("rungs", [])) -> void:
 		for r: Array in rungs:
 			_jump(Vector2(r[0], r[1]), float(r[2]) - float(r[1]), e.get("quick", 1.0), e.get("under", ""), 1.0, 0.16)
 			legs[-1]["rung"] = true
+			if e.get("under", "") == "edge" and r == rungs[0]:
+				# it stands before the edge of the hole: over that first, then it is behind it
+				legs[-1].merge({"z": "top", "zk": 0.6, "z2": "edge"}, true)
 		var o: Array = e["out"]
 		var small: bool = e["kind"] == "bmo"
 		_jump(Vector2(o[0], o[1]), float(o[2]) - float(o[1]), 0.75 if small else e.get("quick", 1.0), e.get("under", ""), 1.0, 0.8 if small else 0.16, 1.0 if small else 0.0)
@@ -358,7 +413,7 @@ func _jump(to: Vector2, lift: float, quick: float, z: String, zk: float, clear: 
 
 ## Over the floors to a point of a zone, by the links between the zones.
 func _go(zone: String, to: Vector2, turn := 0.0, moving := false) -> void:
-	for link: Dictionary in _route(_now["zone"], zone):
+	for link: Dictionary in _over_it(_route(_now["zone"], zone), to):
 		var b: String = link["b"]
 		var lb := Places.lift(place, b)
 		if link.get("jump", false):
@@ -368,13 +423,13 @@ func _go(zone: String, to: Vector2, turn := 0.0, moving := false) -> void:
 			if water(place, b):
 				# in from the shore where it is, then it swims
 				toward = nearest(place, b, (_now["p"] as Vector2).lerp(to, 0.35))
-			var pa := nearest(place, link["a"], toward)
-			var pb := nearest(place, b, pa - Vector2(0, diff))
+			var pa := nearest(place, link["a"], toward, link["gate"][0] if link.has("gate") else Rect2())
+			var pb := nearest(place, b, pa - Vector2(0, diff), link["gate"][1] if link.has("gate") else Rect2())
 			_roll_to(pa, turn, moving)
 			var on: String = Places.ALL[place]["zones"][b if diff > 0.0 else link["a"]].get("on", "")
-			_jump(pb, lb, 1.0, "over:" + on if on != "" else "", 1.0 if diff > 0.0 else 0.7, 0.25 if not water(place, b) else 0.8)
+			_jump(pb, lb, 1.0, "over:" + on if on != "" else "", 1.0 if diff > 0.0 else 0.7, 0.25 if not water(place, b) else [0.95, 1.35, 1.45, 0.85, 1.15][_dives(to)])
 			if water(place, b):
-				legs[-1]["into"] = "pond"
+				legs[-1].merge({"into": "pond", "dive": _dives(to)})
 			if water(place, link["a"]):
 				legs[-1]["from"] = "pond"
 		else:
@@ -386,9 +441,36 @@ func _go(zone: String, to: Vector2, turn := 0.0, moving := false) -> void:
 				legs[-1]["show"] = true
 		_now["zone"] = b
 		legs[-1]["end"] = _now.duplicate()
+		if water(place, b):
+			_under(to)
 		turn = 0.0
 		moving = false
 	_roll_to(to, turn, moving)
+
+
+## Which way it dives (house_limbs.gd _dive): by the point that was clicked, so all the games show the same.
+static func _dives(to: Vector2) -> int:
+	return posmod(int(to.x) * 7 + int(to.y) * 3, 5)
+
+
+## Its head is under the water: it glides on a little and comes up.
+func _under(to: Vector2) -> void:
+	var a: Vector2 = _now["p"]
+	var b := nearest(place, _now["zone"], a.move_toward(to, Places.diameter(place, a.y) * 1.5)).round()
+	_now = {"zone": _now["zone"], "p": b, "lift": _now["lift"], "seat": ""}
+	_add({"kind": "under", "a": a, "b": b, "locked": true}, UNDER)
+	_add({"kind": "emerge", "a": b, "b": b, "locked": true}, EMERGE)
+
+
+## A way between two zones that would go round a thing or through it goes over that thing.
+func _over_it(links: Array, to: Vector2) -> Array:
+	if links.size() != 1 or not links[0].has("via"):
+		return links
+	var l: Dictionary = links[0]
+	var from: Vector2 = _now["p"]
+	if (l["past"] as Rect2).has_point(from) and to.x < l["side"] or (l["past"] as Rect2).has_point(to) and from.x < l["side"]:
+		return _route(l["a"], l["via"]) + _route(l["via"], l["b"])
+	return links
 
 
 ## The links from one zone to another, the fewest.
@@ -462,14 +544,14 @@ func _leg(t: float) -> int:
 ## Where it is `t` seconds after the start: "p" its foot on the picture, "g" the floor line under it, "h" how high
 ## over what is under it, "d" its size, "turn", "squash", "z" ("" by the floor line), "leg" the number of the leg.
 func at(t: float) -> Dictionary:
-	if legs.is_empty() or t >= length:
-		var e := end
+	if legs.is_empty() or t >= length or legs[_leg(t)]["kind"] == "rise":
+		var e: Dictionary = end if legs.is_empty() or t >= length else legs[_leg(t)]["end"]
 		var s: Dictionary = Places.seat_of(place, e["seat"]) if e["seat"] != "" else {}
 		var on: String = s["on"] if s.has("on") else (Places.ALL[place]["zones"][e["zone"]].get("on", "") if s.is_empty() else "")
 		var g: float = e["p"].y + e["lift"]
 		if e["seat"] == "cold":
 			return {"p": e["p"], "g": g, "h": 0.0, "d": 78.0, "turn": 0.0, "squash": 0.0, "z": "face", "leg": legs.size(), "hide": true}
-		return {"sink": SINK if water(place, e["zone"]) else 0.0, "p": e["p"], "g": g, "h": 0.0, "d": Places.diameter(place, g), "turn": 0.0, "squash": 0.0, "z": "top" if s.has("step") else "over:" + on if on != "" else "", "leg": legs.size()}
+		return {"sink": SINK if water(place, e["zone"]) else 0.0, "p": e["p"], "g": g, "h": 0.0, "d": Places.diameter(place, g), "turn": 0.0, "squash": 0.0, "z": "top" if s.has("step") else "over:" + on if on != "" else "", "leg": legs.size() if legs.is_empty() or t >= length else _leg(t)}
 	var i := _leg(t)
 	var l: Dictionary = legs[i]
 	var k := clampf((t - l["t"]) / l["s"], 0.0, 1.0)
@@ -490,13 +572,23 @@ func at(t: float) -> Dictionary:
 		if l.has("suck"):
 			d *= 1.0 - 0.93 * smoothstep(0.35, 1.0, k)
 		var sink := 0.0
-		if l.get("into", "") == "pond":
+		if l.get("into", "") == "pond" and not l.has("dive"):
 			sink = SINK * smoothstep(0.88, 1.0, k)
 			squash = minf(squash, 0.0)
 		elif l.get("from", "") == "pond":
 			sink = SINK * (1.0 - smoothstep(0.0, 0.14, k))
 			squash = minf(squash, 0.0)
+		if l.has("dive") and k > 0.4:
+			return {"pool": l["b"].y, "p": g - Vector2(0, h), "g": g.y, "h": maxf(0.0, h - under), "d": d, "turn": 0.0, "squash": 0.0, "z": z, "leg": i}
 		return {"sink": sink, "cut": l["cut"] if l.has("cut") and (k > 0.6 if l.has("into") else k < 0.42) else INF, "p": g - Vector2(0, h), "g": g.y, "h": maxf(0.0, h - under), "d": d, "turn": l["spin"] * TAU * k + l.get("turn0", 0.0) * (1.0 - k), "squash": squash, "z": z, "leg": i}
+	if l["kind"] in ["under", "emerge"]:
+		var wet: Vector2 = (l["a"] as Vector2).lerp(l["b"], 1.0 - pow(1.0 - k, 2.0))
+		var deep := 1.2 if l["kind"] == "under" else SINK + 0.75 * (1.0 - smoothstep(0.0, 0.3, k)) - 0.2 * sin(clampf((k - 0.15) / 0.6, 0.0, 1.0) * PI)
+		return {"sink": deep, "p": wet, "g": wet.y, "h": 0.0, "d": Places.diameter(place, wet.y), "turn": 0.0, "squash": 0.0, "z": "", "leg": i, "hide": l["kind"] == "under"}
+	if l["kind"] == "burn":
+		var r := lap(l["round"], k)
+		var wide := Places.diameter(place, r["p"].y)
+		return {"p": r["p"], "g": r["p"].y, "h": 0.0, "d": wide, "turn": 0.0, "squash": 0.0, "z": "", "leg": i, "a": r["a"], "way": r["a"] * l["round"].size.x * 0.42 / wide / 6.2, "dir": Vector2(cos(r["a"]), 0.0), "cool": k}
 	if l["kind"] == "ride":
 		var on := Jake.perch(t - l["t"], l["d"])
 		return {"p": on, "g": Jake.FLOOR, "h": 400.0, "d": l["d"], "turn": 0.0, "squash": 0.05 * sin(minf(k * 5.0, 1.0) * PI), "z": "hatch" if on.x > 1478.0 else "top", "leg": i, "firm": true}
@@ -685,14 +777,14 @@ static func is_free(p_place: String, zone: String, p: Vector2) -> bool:
 
 
 ## The point itself when one can stand there, else the nearest one where one can.
-static func nearest(p_place: String, zone: String, p: Vector2) -> Vector2:
-	if is_free(p_place, zone, p):
+static func nearest(p_place: String, zone: String, p: Vector2, gate := Rect2()) -> Vector2:
+	if is_free(p_place, zone, p) and (not gate.has_area() or gate.has_point(p)):
 		return p
 	var best := p
 	var least := INF
 	for q in _net(p_place, zone)["free"]:
 		var d: float = q.distance_squared_to(p)
-		if d < least:
+		if d < least and (not gate.has_area() or gate.has_point(q)):
 			least = d
 			best = q
 	return best

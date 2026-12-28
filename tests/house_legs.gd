@@ -20,7 +20,7 @@ func _run() -> void:
 	await h.entered
 	h.me.set_player("Финн", _face(0), true)
 
-	var floor_ := {"walk": "living", "ladder": "living", "trunk": "living", "yard": "street", "swing": "street", "seats": "street", "bored": "living", "ice": "kitchen", "store": "kitchen", "hands": "living", "colors": "living", "settings": "living", "bed": "bedroom", "gait": "living"}
+	var floor_ := {"walk": "living", "ladder": "living", "trunk": "living", "yard": "street", "swing": "street", "seats": "street", "bored": "living", "ice": "kitchen", "store": "kitchen", "hands": "living", "colors": "living", "settings": "living", "bed": "bedroom", "gait": "living", "stove": "living", "fall": "bedroom", "root": "bedroom", "over": "bedroom", "dive": "street", "many": "living", "try": "living", "five": "living", "head": "living", "game": "living", "push": "street", "off": "kitchen", "pond": "street"}
 	h._change(floor_[part], {"living": "boards", "street": "door", "kitchen": "trunk", "bedroom": "boards"}[floor_[part]])
 	await _wait(0.6)
 	await _rest()
@@ -276,10 +276,10 @@ func _do_hands() -> void:
 	await _see(a.middle())
 	await _tap(a.middle(), MOUSE_BUTTON_RIGHT)
 	await _wait(0.2)
-	var b := _button("Взять за руку")
-	_ok("the right button: what one can do", b != null)
+	var b = h._menu.get_child(0) if h._menu != null else null
+	_ok("the right button: what one can do", b != null and b.what == "hold")
 	await _shot("menu")
-	b.pressed.emit()
+	b.picked.emit()
 	await _until(func(): return h._led(h.me) == "марси")
 	_ok("hand in hand", h._led(h.me) == "марси", str(h._hands))
 	await _rest()
@@ -322,6 +322,7 @@ func _do_hands() -> void:
 	# a bot takes us
 	await _rest()
 	a.remove_meta("till")
+	a.set_meta("holds", true)
 	h._bot_hand = 0.0
 	h._bots["Марси"] = 0.0
 	h.me.walk_at = h.clock - 60.0
@@ -363,3 +364,368 @@ func _do_settings() -> void:
 	_ok("worn in the house", h.me.limbs.shoes and h.me.look == 108)
 	await _shot("house")
 	main._save_setting("ui", "house_legs", -1)
+
+
+func _two(place := "living", at := Vector2(500, 740), by := Vector2(330, -10)):
+	h.fakes = true                       # the others are ours to move
+	h._bots = {"": INF, "Марси": INF}
+	h._bot_hand = INF
+	var a = _bot("Марси", 1, Walk.still(place, "floor", Walk.nearest(place, "floor", at)))
+	a.set_meta("till", INF)
+	h.me.start(Walk.still(place, "floor", Walk.nearest(place, "floor", at + by)), h.clock)
+	await _wait(0.5)
+	return a
+
+
+## The right button on a player, then this square, both by real clicks.
+func _square(a, name: String) -> bool:
+	await _tap(a.middle(), MOUSE_BUTTON_RIGHT)
+	await _wait(0.12)
+	if h._menu == null:
+		return false
+	for b in h._menu.get_children():
+		if b.what == name:
+			await _tap(h.world.transform.affine_inverse() * (h._menu.position + b.position + b.size * 0.5))
+			return true
+	return false
+
+
+func _mid(a) -> Vector2:
+	return (h.me.position + a.position) * 0.5 - Vector2(0, h.me.d * 0.9)
+
+
+func _do_five() -> void:
+	var a = await _two()
+	await _tap(a.middle(), MOUSE_BUTTON_RIGHT)
+	await _wait(0.2)
+	_ok("the squares", h._menu != null and h._menu.get_children().map(func(b): return b.what) == ["hold", "five", "head", "hug", "game"])
+	await _shot("squares")
+	for k: String in ["five", "hug"]:
+		_ok(k + ": there is the square", await _square(a, k))
+		await _until(func(): return a.deed.get("k", "") == k, 6.0)
+		_ok(k + ": both do it", a.deed.get("k", "") == k and h.me.deed.get("k", "") == k)
+		await _moments(k, func(): return _mid(a), 16, h.me.DEEDS[k] / 15.0, 230, 8)
+		await _wait(0.8)
+		_ok(k + ": still again", h.me._still and a._still and h.me.deed.is_empty())
+	# with one who sits, and in the bed
+	h.me.start(Walk.still("living", "floor", Vector2(620, 715)), h.clock)
+	a.start(Walk.still("living", "floor", Vector2.ZERO, "sofa2"), h.clock)
+	await _wait(0.6)
+	await _square(a, "five")
+	await _until(func(): return a.deed.get("k", "") == "five", 8.0)
+	await _moments("five_sits", func(): return _mid(a), 8, 0.14, 300, 8)
+	await _wait(1.0)
+	h._change("bedroom", "boards")
+	await _wait(1.0)
+	h.others["марси"] = a
+	h._enter(a, "bedroom")
+	a.start(Walk.still("bedroom", "bed", Vector2(1100, 690)), h.clock)
+	h.me.start(Walk.still("bedroom", "bed", Walk.nearest("bedroom", "bed", Vector2(1215, 715))), h.clock)
+	await _wait(0.6)
+	for k: String in ["hold", "five", "hug"]:
+		_ok("in the bed: " + k, await _square(a, k))
+		await _until(func(): return a.deed.get("k", "") == k or k == "hold" and h._led(h.me) == "марси", 8.0)
+		await _moments("bed_" + k, func(): return _mid(a), 8, 0.14, 400, 8)
+		await _until(func(): return a.deed.is_empty(), 3.0)
+
+
+func _do_head() -> void:
+	var a = await _two()
+	_ok("the square", await _square(a, "head"))
+	await _until(func(): return h.me.on_head == a, 6.0)
+	_ok("we are on their head", h.me.on_head == a)
+	await _moments("up", func(): return a.position - Vector2(0, a.d), 24, 0.075, 260, 8)
+	h._send_to(a, {"k": "go", "zone": "floor", "p": Vector2(520, 720)})
+	await _moments("carried", func(): return a.position - Vector2(0, a.d), 16, 0.12, 300, 8)
+	await _shot("carried_far")
+	await _tap(Vector2(760, 710))
+	await _moments("down", func(): return h.me.position - Vector2(0, a.d), 16, 0.07, 300, 8)
+	await _rest()
+	_ok("a click of ours: down and there", h.me.on_head == null and a.carries == null and h.me.position.distance_to(Vector2(760, 710)) < 12.0, str(h.me.position))
+	# now they on ours, through the ladder into the bedroom
+	h._join_hands(h._key(h.me), "марси", true)
+	await _wait(0.8)
+	_ok("they are on ours", a.on_head == h.me)
+	h.go({"k": "seat", "id": "sofa1"})
+	await _until(func(): return not h.me.moving(h.clock))
+	await _wait(0.5)
+	await _shot("sofa")
+	h.go({"k": "exit", "id": "up"})
+	await _wait(2.6)
+	await _shot("ladder")
+	await _until(func(): return h.place == "bedroom" and not h.busy, 14.0)
+	await _wait(0.8)
+	_ok("they came with us", a.place == "bedroom" and a.on_head == h.me, "%s %s" % [a.place, a.on_head])
+	await _shot("bedroom")
+	await _rest()
+	h.go({"k": "go", "zone": "bed", "p": Vector2(1150, 690)})
+	await _wait(0.6)
+	_ok("not into the bed with one on the head", a.on_head == null)
+	await _rest()
+	await _until(func(): return not a.moving(h.clock))
+	_ok("they stand beside", a.walk.end["zone"] != "bed" and a.visible, str(a.walk.end))
+
+
+func _do_game() -> void:
+	var a = await _two()
+	_ok("the square", await _square(a, "game"))
+	await _until(func(): return not h.play._row.is_empty(), 8.0)
+	_ok("three to choose from", not h.play._row.is_empty() and h.play._row[0].get_child_count() == 3)
+	await _wait(0.4)
+	await _shot("choose")
+	var g: Dictionary = h.play.games[0]
+	for v: Array in [[1, 1], [1, 2], [2, 3], [3, 1], [1, 3]]:
+		if v != [1, 1] and v != [1, 2]:
+			await _until(func(): return h.play.games.is_empty(), 4.0)
+			await _wait(0.4)
+			h.play.act("game", h.me, a)
+			await _wait(0.4)
+			g = h.play.games[0]
+		g["bot"] = INF
+		var box: Control = h.play._row[0]
+		var b: Control = box.get_child(v[0] - 1)
+		await _tap(h.world.transform.affine_inverse() * (box.position + b.position + b.size * 0.5))
+		await _wait(0.2)
+		_ok("chosen, the other one has not", g["v"] == [v[0], 0], str(g["v"]))
+		if v == [1, 1]:
+			await _shot("chosen")
+		h.play._chosen(g, 1, v[1])
+		await _moments("fight_%d%d" % v, func(): return _mid(a) - Vector2(0, 20), 40, 3.0 / 40 if v[0] == v[1] else 0.145, 330, 10)
+		await _wait(0.3)
+	await _until(func(): return h.play.games.is_empty(), 5.0)
+	_ok("over", h.play.games.is_empty() and h.me.deed.is_empty() and a.deed.is_empty())
+	# a click elsewhere ends it
+	h.play.act("game", h.me, a)
+	await _wait(0.4)
+	await _tap(Vector2(500, 720))
+	_ok("we go away: no game", h.play.games.is_empty() and h.play._row.is_empty() and a.deed.is_empty())
+	await _rest()
+	# one who sits comes down
+	a.start(Walk.still("living", "floor", Vector2.ZERO, "sofa2"), h.clock)
+	await _wait(0.5)
+	await _square(a, "game")
+	await _until(func(): return not h.play._row.is_empty(), 10.0)
+	_ok("from the sofa down to us", not h.play._row.is_empty() and a.walk.end["seat"] == "", str(a.walk.end))
+	await _wait(0.4)
+	await _shot("from_sofa")
+
+
+func _do_push() -> void:
+	var a = await _two("street", Vector2(1000, 960), Vector2(-260, 40))
+	await _tap(a.middle(), MOUSE_BUTTON_RIGHT)
+	await _wait(0.1)
+	_ok("far: no push", not h._menu.get_children().any(func(b): return b.what == "push"))
+	h._close_menu()
+	h.go({"k": "go", "zone": "floor", "p": Vector2(960, 975)})
+	await _rest()
+	await _tap(a.middle(), MOUSE_BUTTON_RIGHT)
+	await _wait(0.2)
+	await _shot("squares")
+	_ok("near: push", await _square(a, "push"))
+	await _until(func(): return h.me.deed.get("k", "") == "push", 6.0)
+	await _moments("push", func(): return a.position - Vector2(0, 30), 24, 0.07, 360, 8)
+	await _until(func(): return not a.moving(h.clock), 4.0)
+	_ok("in the water", a.walk.end["zone"] == "pond", str(a.walk.end))
+	await _wait(0.4)
+	await _shot("wet")
+	# out of it on the side one clicks, straight on
+	for to: Vector2 in [Vector2(1110, 868), Vector2(1330, 940), Vector2(930, 890), Vector2(1100, 1020)]:
+		h.me.start(Walk.still("street", "pond", Walk.nearest("street", "pond", Vector2(1130, 925))), h.clock)
+		await _wait(0.2)
+		var w = Walk.plan("street", h.me.walk.end, {"k": "go", "zone": "floor", "p": Walk.nearest("street", "floor", to)})
+		var on_land := 0.0
+		for l: Dictionary in w.legs:
+			if l["kind"] == "roll" and l["end"]["zone"] == "floor":
+				for i in range(1, l["pts"].size()):
+					on_land += l["pts"][i].distance_to(l["pts"][i - 1])
+		_ok("out to %s: the short way" % to, on_land < 130.0, "%.0f on land" % on_land)
+	# and round it from everywhere to everywhere
+	var pond := PackedVector2Array(h.Places.ALL["street"]["zones"]["pond"]["poly"])
+	var free: PackedVector2Array = Walk._net("street", "floor")["free"]
+	var wet := 0
+	var spots := [Vector2(1110, 868)]
+	for i in 40:
+		spots.append(free[(i * 7919) % free.size()])
+	for p: Vector2 in spots:
+		for q: Vector2 in spots:
+			var line: PackedVector2Array = Walk._path("street", "floor", p, q)
+			for i in range(1, line.size()):
+				for k in 8:
+					if Geometry2D.is_point_in_polygon(line[i - 1].lerp(line[i], k / 8.0), pond):
+						wet += 1
+						break
+	_ok("no way over the floor goes through the water", wet == 0, str(wet))
+
+
+## Falls on the back: on the bed, and up from it again. Then the five ways into the pond.
+func _do_fall() -> void:
+	h._change("bedroom", "boards")
+	await _wait(1.0)
+	h.me.start(Walk.still("bedroom", "floor", Walk.nearest("bedroom", "floor", Vector2(1000, 860))), h.clock)
+	await _wait(0.3)
+	h.go({"k": "go", "zone": "bed", "p": Vector2(1100, 690)})
+	await _until(func(): return not h.me.moving(h.clock))
+	await _moments("bed", func(): return h.me.position - Vector2(0, 40), 24, 0.06, 300, 8)
+	await _wait(0.5)
+	_ok("it lies still", h.me._still)
+	h.go({"k": "go", "zone": "floor", "p": Walk.nearest("bedroom", "floor", Vector2(1000, 860))})
+	await _moments("up", func(): return h.me.position - Vector2(0, 40), 16, 0.06, 300, 8)
+	await _rest()
+	_ok("on the floor again", h.me.walk.end["zone"] == "floor")
+
+
+func _do_stove() -> void:
+	h.go({"k": "seat", "id": "stove"})
+	await _until(func(): return h.me.walk.end["seat"] == "stove" and not h.me.moving(h.clock))
+	await _wait(9.0)
+	_ok("by day nothing happens", h.me.walk.end["seat"] == "stove" and h.me.heat == 0.0)
+	h.night_is = 1.0
+	h._dark(true)
+	await _wait(3.5)
+	await _moments("warm", func(): return h.me.position - Vector2(0, 20), 16, 0.27, 260, 8)
+	await _until(func(): return h.me.walk.end["seat"] == "", 4.0)
+	_ok("off it", h.me.walk.legs[0].has("yelp"))
+	await _moments("runs", func(): return Vector2(915, 560), 40, 0.09, 400, 8)
+	h.go({"k": "seat", "id": "sofa1"})
+	_ok("nobody can stop it", h.me.walk.end["seat"] == "" and h.me.moving(h.clock))
+	await _shot("room")
+	await _rest()
+	_ok("cooled down", h.me._smoke == null and h.me.heat == 0.0, str(h.me.walk.end))
+	h.go({"k": "seat", "id": "sofa1"})
+	await _until(func(): return h.me.walk.end["seat"] == "sofa1" and not h.me.moving(h.clock))
+	_ok("ours again", h.me.walk.end["seat"] == "sofa1")
+
+
+func _do_root() -> void:
+	h.me.start(Walk.still("bedroom", "root", Walk.nearest("bedroom", "root", Vector2(1640, 900))), h.clock)
+	await _wait(0.4)
+	h.go({"k": "exit", "id": "boards"})
+	await _moments("boards", func(): return h.me.position - Vector2(0, 50), 24, 0.1, 300, 8)
+	await _until(func(): return h.place == "living" and not h.busy, 12.0)
+	_ok("down in the living room", h.place == "living")
+
+
+## From behind the bed to its other side: over it.
+func _do_over() -> void:
+	h.me.start(Walk.still("bedroom", "root", Walk.nearest("bedroom", "root", Vector2(1420, 610))), h.clock)
+	await _wait(0.4)
+	h.go({"k": "go", "zone": "floor", "p": Walk.nearest("bedroom", "floor", Vector2(1000, 1030))})
+	await _moments("over", func(): return h.me.position - Vector2(0, 50), 32, 0.12, 300, 8)
+	await _rest()
+
+
+func _do_dive() -> void:
+	for how in 5:
+		h.me.start(Walk.still("street", "floor", Walk.nearest("street", "floor", Vector2(960, 975))), h.clock)
+		await _wait(0.3)
+		var to := Vector2(1150, 925)
+		while Walk._dives(to) != how:
+			to.x += 1
+		h.go({"k": "go", "zone": "pond", "p": to})
+		await _until(func(): return h.me.walk.legs[h.me.walk._leg(h.clock - h.me.walk_at)]["kind"] == "hop", 4.0)
+		await _moments("dive%d" % how, func(): return h.me.walk.legs[1]["a"] + Vector2(30, -40), 24, 0.075, 230, 12)
+		await _rest()
+		_ok("it swims %d" % how, h.me.walk.end["zone"] == "pond" and not h.me._hidden)
+
+
+## What a crowd costs: 24 players in one room, all still, all running, all in each other's arms.
+func _do_many() -> void:
+	h.fakes = true
+	h._bots = {"": INF}
+	h._bot_hand = INF
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
+	var all := []
+	var free: PackedVector2Array = Walk._net("living", "floor")["free"]
+	var measure := func(name: String, each: Callable) -> void:
+		var n := 0
+		var t0 := Time.get_ticks_usec()
+		var end: float = h.clock + 3.0
+		while h.clock < end:
+			each.call()
+			n += 1
+			await process_frame
+		print("CROWD %s: %d frames a second" % [name, n * 1000000.0 / (Time.get_ticks_usec() - t0)])
+	await measure.call("alone", func(): pass)
+	for i in 24:
+		var a = _bot("Гость%d" % i, i % 4, Walk.still("living", "floor", free[(i * 7919) % free.size()]))
+		a.set_meta("till", INF)
+		h._bots["Гость%d" % i] = INF
+		all.append(a)
+	await _wait(1.5)
+	await measure.call("24 still", func(): pass)
+	await measure.call("24 running", func():
+		for a in all:
+			if not a.moving(h.clock):
+				a.start(Walk.plan("living", a.walk.end, {"k": "go", "zone": "floor", "p": free[randi() % free.size()]}), h.clock))
+	for i in range(0, 24, 2):
+		var p := Vector2(420 + (i % 8) * 75, 625 + (i / 8) * 45)
+		all[i].start(Walk.still("living", "floor", Walk.nearest("living", "floor", p)), h.clock)
+		all[i + 1].start(Walk.still("living", "floor", Walk.nearest("living", "floor", p + Vector2(75, 2))), h.clock)
+	await _wait(0.3)
+	await measure.call("24 hugging", func():
+		for i in range(0, 24, 2):
+			if all[i].deed.is_empty():
+				h.play.act("hug", all[i], all[i + 1]))
+	await _shot("crowd")
+
+
+## The corner where one tries the look of the squares (with --house-deeds).
+func _do_try() -> void:
+	var a = await _two()
+	var t = h.root.find_children("*", "Control", false, false).filter(func(c): return c.get("_show") != null and c.get("_text") != null)
+	_ok("it is there", t.size() == 1)
+	for i in 3:
+		await _tap(h.world.transform.affine_inverse() * (t[0].position + Vector2(12 + 44 * (i + 2) + 10, 60 if i % 2 == 0 else 20)))
+		await _tap(h.world.transform.affine_inverse() * (t[0].position + Vector2(248, 126)))
+		await _tap(a.middle(), MOUSE_BUTTON_RIGHT)
+		await _wait(0.2)
+		await _shot("try%d" % i)
+	_ok("picked", t[0]._n == 10 and main._load_setting("ui", "house_deeds", []) == [10, 70], "%s %s" % [t[0]._text.text, main._load_setting("ui", "house_deeds", [])])
+	main._save_setting("ui", "house_deeds", [0, 58])
+
+
+## Down from the fridge to all sides, and round the pond.
+func _do_off() -> void:
+	var i := 0
+	for p: Vector2 in [Vector2(420, 690), Vector2(900, 640), Vector2(200, 700)]:
+		h.me.start(Walk.still("kitchen", "", Vector2.ZERO, "fridge"), h.clock)
+		await _wait(0.4)
+		h.me.start(Walk.plan("kitchen", h.me.walk.end, {"k": "go", "zone": "floor", "p": Walk.nearest("kitchen", "floor", p)}), h.clock)
+		await _moments("off%d" % i, func(): return Vector2(330, 500), 16, 0.05, 360, 8)
+		i += 1
+	for id: String in ["hole", "trunk"]:
+		if h.Places.exit_of("kitchen", id).is_empty():
+			continue
+		h.me.start(Walk.still("kitchen", "", Vector2.ZERO, "fridge"), h.clock)
+		await _wait(0.4)
+		var w = Walk.plan("kitchen", h.me.walk.end, {"k": "exit", "id": id})
+		print(id, " ", w.legs.map(func(l): return [l["kind"], l["s"], l.get("z"), l.get("a"), l.get("b")]))
+		w.exit = ""
+		h.me.start(w, h.clock)
+		await _moments("exit_" + id, func(): return Vector2(400, 480), 24, w.length / 24.0, 420, 8)
+
+
+func _do_pond() -> void:
+	var lines := Node2D.new()
+	h.scene.add_child(lines)
+	lines.z_index = 4000
+	var ways := []
+	for g: Array in [[Vector2(1100, 1040), "bench"], [Vector2(900, 960), "bench"], [Vector2(1400, 990), "bench"], [Vector2(1130, 1040), Vector2(1110, 866)], [Vector2(940, 900), Vector2(1330, 940)]]:
+		var from := Walk.nearest("street", "floor", g[0])
+		var w = Walk.plan("street", Walk.still("street", "floor", from).end, {"k": "seat", "id": "bench"} if g[1] is String else {"k": "go", "zone": "floor", "p": Walk.nearest("street", "floor", g[1])})
+		for l: Dictionary in w.legs:
+			if l["kind"] == "roll":
+				ways.append(l["pts"])
+	lines.draw.connect(func():
+		var n := 0
+		for w in ways:
+			lines.draw_polyline(w, Color.from_hsv(n * 0.19, 1, 1), 3.0)
+			n += 1
+		for q in Walk._net("street", "floor")["free"]:
+			lines.draw_circle(q, 1.5, Color.WHITE)
+		for q in Walk._net("street", "pond")["free"]:
+			lines.draw_circle(q, 1.5, Color.RED))
+	_close(Vector2(1130, 940))
+	await _wait(0.3)
+	await _shot("ways")

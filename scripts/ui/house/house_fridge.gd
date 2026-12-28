@@ -5,6 +5,7 @@ extends Node2D
 ## drawn only while they move.
 
 const Arm = preload("res://scripts/ui/house/house_arm.gd")
+const UI = preload("res://scripts/ui/ui_kit.gd")
 const H0 := Vector2(160, 475)        # the hinge of the lid
 const H1 := Vector2(295, 413)
 const DOWN := Vector2(60, 36)        # from the hinge to the front edge when it is closed
@@ -42,6 +43,11 @@ var pieces := 8:                     # so many are left in the box
 		if v != pieces:
 			pieces = v
 			_in.queue_redraw()
+var words := ["", ""]:               # two lines on the inside of the lid
+	set(v):
+		if v != words:
+			words = v
+			_leaf.queue_redraw()
 
 
 func setup(pic: Texture2D, size: Vector2, z: int, z_face: int, z_top: int) -> void:
@@ -185,6 +191,18 @@ func _draw_leaf() -> void:
 		_leaf.draw_colored_polygon(frost, Color8(232, 244, 248))
 		inner.append(inner[0])
 		_leaf.draw_polyline(inner, Color8(92, 100, 98), 1.8, true)
+		# written along the lid, it leans with it
+		for i in 2:
+			var size: int = [36, 50][i]
+			var wide := UI.DISPLAY_FONT.get_string_size(words[i], HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+			_leaf.draw_set_transform_matrix(Transform2D(along.normalized() * 0.5, -v.normalized() * 0.5, middle))
+			for ink in [true, false]:
+				var at := Vector2(-wide * 0.5, [-10.0, 38.0][i])
+				if ink:
+					_leaf.draw_string_outline(UI.DISPLAY_FONT, at, words[i], HORIZONTAL_ALIGNMENT_LEFT, -1, size, 9, Color.WHITE)
+				else:
+					_leaf.draw_string(UI.DISPLAY_FONT, at, words[i], HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color8(38, 92, 136))
+		_leaf.draw_set_transform_matrix(Transform2D.IDENTITY)
 	var line := pts.duplicate()
 	line.append(pts[0])
 	_leaf.draw_polyline(line, INK, 3.0, true)

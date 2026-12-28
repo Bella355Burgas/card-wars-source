@@ -10,12 +10,15 @@ extends RefCounted
 ##
 ##   zones     where one can roll: "poly"; "holes" what stands in it; "lift" the height; "on": the front part it is over
 ##   seats     a point on a thing: "at", "lift", "from" the point of a zone it is jumped onto from
-##   links     the ways between zones: by a jump, or by boards ("rungs")
+##   links     the ways between zones: by a jump, or by boards ("rungs"); "gate": where one jumps off and comes down;
+##             "via" this zone from "past" to what is left of "side", and back
 ##   seats     "edge": how far from "at" its front edge is: there one with legs sits, they hang down (house_limbs.gd);
 ##             "look": where the seat faces, radians: 0 to us, more to the right
+##             "burns": at night it is too hot for long: they jump off and run in circles on this oval before it
 ##   exits     to the other places: "rungs" [x, y, floor line], "out" where it leaves the picture
 ##   fronts    what covers an avatar that is behind it, cut out of the picture by "poly"; "base" the line it
 ##             stands on (a number, or [x0, y0, x1, y1] for a thing that stands aslant)
+##             "also": the foot of it for those who are in another zone that touches it
 ##   "under": the avatar on this way is under that front part; "top": over everything
 
 const Masks = preload("res://scripts/ui/house/house_masks.gd")
@@ -25,8 +28,8 @@ const STREET := {
 	"size": Vector2(1920, 1080), "picture": "res://assets/house/street.jpg",
 	"horizon": 737.0, "k": 0.262, "start": Vector2(1010, 1010), "focus": Vector2(880, 760),
 	"zones": {"floor": {
-		"poly": [Vector2(60, 1070), Vector2(330, 962), Vector2(480, 912), Vector2(640, 892), Vector2(840, 884), Vector2(846, 868), Vector2(884, 868), Vector2(900, 880),
-			Vector2(960, 872), Vector2(1060, 860), Vector2(1190, 852), Vector2(1300, 892), Vector2(1400, 936), Vector2(1490, 988), Vector2(1370, 1070)],
+		"poly": [Vector2(60, 1070), Vector2(330, 962), Vector2(480, 912), Vector2(640, 892), Vector2(840, 884), Vector2(846, 868), Vector2(884, 868), Vector2(900, 872),
+			Vector2(960, 852), Vector2(1060, 846), Vector2(1190, 840), Vector2(1240, 852), Vector2(1300, 892), Vector2(1400, 936), Vector2(1490, 988), Vector2(1370, 1070)],
 		"holes": [
 			[Vector2(300, 900), Vector2(405, 900), Vector2(405, 948), Vector2(320, 956)], [Vector2(410, 880), Vector2(470, 880), Vector2(470, 934), Vector2(410, 930)],
 			[Vector2(558, 950), Vector2(626, 950), Vector2(626, 984), Vector2(558, 984)], [Vector2(745, 950), Vector2(806, 950), Vector2(806, 982), Vector2(745, 982)],
@@ -184,7 +187,7 @@ const LIVING := {
 			"click": [Vector2(300, 690), Vector2(312, 645), Vector2(350, 625), Vector2(385, 645), Vector2(396, 690), Vector2(372, 720), Vector2(325, 722)]},
 		{"id": "table", "at": Vector2(655, 545), "look": 0.35, "edge": Vector2(0, 19), "lift": 50.0, "zone": "floor", "from": Vector2(700, 640), "on": "table",
 			"click": [Vector2(588, 545), Vector2(605, 515), Vector2(700, 515), Vector2(722, 545), Vector2(738, 600), Vector2(640, 618), Vector2(588, 602)]},
-		{"id": "stove", "at": Vector2(935, 432), "look": -0.5, "edge": Vector2(-12, 17), "lift": 94.0, "zone": "floor", "from": Vector2(930, 590), "click": [Vector2(874, 430), Vector2(930, 400), Vector2(1020, 430), Vector2(1015, 515), Vector2(975, 535), Vector2(880, 512)]},
+		{"id": "stove", "at": Vector2(935, 432), "look": -0.5, "edge": Vector2(-12, 17), "lift": 94.0, "zone": "floor", "from": Vector2(930, 590), "burns": Rect2(812, 566, 180, 92), "click": [Vector2(874, 430), Vector2(930, 400), Vector2(1020, 430), Vector2(1015, 515), Vector2(975, 535), Vector2(880, 512)]},
 		# the boards of the trunk: a click on the trunk leads to a free one of them (house.gd _on_trunk), there two arrows
 		# ask up or down; "step" is its number from below
 		{"id": "step1", "step": 1, "at": Vector2(1141, 536), "look": -0.45, "edge": Vector2(0, 3), "lift": 464.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r", "rungs": [[1095, 672, 985]]},
@@ -228,11 +231,15 @@ const BEDROOM := {
 		"root": {"lift": 55.0, "poly": [Vector2(1350, 592), Vector2(1500, 606), Vector2(1640, 600), Vector2(1725, 665), Vector2(1748, 760), Vector2(1740, 870), Vector2(1695, 970), Vector2(1620, 1030), Vector2(1540, 1000), Vector2(1500, 945), Vector2(1560, 860),
 			Vector2(1580, 740), Vector2(1540, 680), Vector2(1430, 628)]},
 		"bed": {"lift": 185.0, "on": "bed", "poly": [Vector2(790, 650), Vector2(880, 610), Vector2(1230, 640), Vector2(1420, 690), Vector2(1440, 740), Vector2(1280, 750), Vector2(1000, 740), Vector2(810, 730)]}},
-	"links": [{"a": "floor", "b": "root", "jump": true}, {"a": "root", "b": "floor", "jump": true}, {"a": "floor", "b": "bed", "jump": true}, {"a": "root", "b": "bed", "jump": true}],
+	"links": [
+		# only before the bed, beside the boards; from behind the bed one goes over it
+		{"a": "floor", "b": "root", "jump": true, "gate": [Rect2(1280, 920, 180, 170), Rect2(1490, 850, 90, 170)], "via": "bed", "past": Rect2(1300, 560, 330, 190), "side": 1330.0},
+		{"a": "root", "b": "floor", "jump": true, "gate": [Rect2(1490, 850, 90, 170), Rect2(1280, 920, 180, 170)], "via": "bed", "past": Rect2(1300, 560, 330, 190), "side": 1330.0},
+		{"a": "floor", "b": "bed", "jump": true}, {"a": "root", "b": "bed", "jump": true}],
 	"seats": [{"id": "drawer", "at": Vector2(1862, 462), "look": 0.6, "edge": Vector2(24, 18), "lift": 230.0, "zone": "root", "from": Vector2(1700, 690), "on": "drawer", "rungs": [[1738, 605, 700], [1748, 548, 698]],
 		"click": [Vector2(1715, 400), Vector2(1890, 345), Vector2(2025, 435), Vector2(2020, 500), Vector2(1845, 550), Vector2(1770, 660), Vector2(1700, 640)]}],
 	"exits": [
-		{"id": "boards", "to": "living", "at": "up", "kind": "down", "zone": "floor", "foot": Vector2(1255, 1080), "under": "top", "quick": 1.3,
+		{"id": "boards", "to": "living", "at": "up", "kind": "down", "zone": "floor", "foot": Vector2(1255, 1080), "also": {"root": Vector2(1560, 1000)}, "under": "top", "quick": 1.3,
 			"rungs": [[1440, 1062, 1120], [1360, 1138, 1200], [1262, 1246, 1310], [1198, 1378, 1440]], "out": [1150, 1640, 1560],
 			"click": [[Vector2(1370, 1010), Vector2(1420, 980), Vector2(1520, 1095), Vector2(1430, 1200), Vector2(1330, 1300), Vector2(1280, 1450), Vector2(1100, 1450), Vector2(1150, 1300), Vector2(1200, 1170)]],
 			"glow": [[Vector2(1375, 1010), Vector2(1388, 992), Vector2(1412, 987), Vector2(1506, 1080), Vector2(1508, 1097), Vector2(1478, 1117), Vector2(1462, 1113)], [Vector2(1293, 1080), Vector2(1330, 1059), Vector2(1424, 1160), Vector2(1420, 1174), Vector2(1390, 1190), Vector2(1376, 1185)],

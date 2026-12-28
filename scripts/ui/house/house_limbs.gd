@@ -27,10 +27,20 @@ const FINN := 8                      # his skin
 const SHOES := 100                   # a look is the number of the colour, and so much more with white socks and black shoes
 const THROW := 0.62                  # seconds from the moment it bends for the ice till that flies
 const THROWN := 1.05                 # ... till it stands again
+const SHAKE := 0.42                  # seconds of a shake of the hand in stone, scissors, paper; there are three
+const ENDS := 3.1                    # ... after them it is known who has won
+const FELL := 0.8                    # seconds: it stands straight, falls on its back like a board and hits the floor
+const LAIN := 1.45                   # ... till it lies still
+const WARM := 2.5                    # seconds on the hot stove till it feels it
+const HOT := 8.0                     # ... till it cannot stand it any more
+const RISE := 0.7                    # ... it gets up
+const UP := 1.6                      # seconds till it sits on the head of another one
+const GRIP := 0.6                    # sizes: so near to them it stands to climb up
 const IDLE := {"head": 2.6, "hips": 3.2, "arms": 3.4, "jump": 2.4, "squat": 3.9, "stretch": 2.4, "legs": 3.0}      # seconds
 
 var back := Node2D.new()             # behind the ball: the legs and the far arm
 var front := Node2D.new()            # before it
+var far := Node2D.new()              # an arm behind the other one, in a hug
 var skin := Color.WHITE
 var shoes := false
 var throw_at := -9.0                 # it throws ice since then
@@ -52,6 +62,7 @@ var _side := 1.0                     # where it looks
 func _init() -> void:
 	back.draw.connect(_draw.bind(back, false))
 	front.draw.connect(_draw.bind(front, true))
+	far.draw.connect(_draw_far)
 
 
 static func count() -> int:
@@ -73,6 +84,7 @@ func colors(nick: String, look := -1) -> void:
 func _paint() -> void:
 	back.queue_redraw()
 	front.queue_redraw()
+	far.queue_redraw()
 
 
 ## How fast it goes over the floor against rolling.
@@ -151,23 +163,68 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 	var key := kind + str(s["leg"])
 	var edge := Vector2.ZERO             # it sits at the front edge of a thing
 	var shift := Vector2.ZERO            # the ladder: it does not go the way of a jump
-	if s.get("sink", 0.0) > 0.0:
+	if a.on_head != null and now - a.head_at < UP:
+		# up there with its hands and feet
+		going = false
+		p = _mount(a, s, now - a.head_at)
+		key = "mount"
+	elif a.on_head != null:
+		# on the head of another one: the legs hang down beside their face
+		going = false
+		p = _sit(0.0)
+		p["mid"] = Vector2(0, -HALF)
+		for i in 2:
+			var side := i * 2.0 - 1.0
+			p["kneeat"][i] = Vector2(side * 0.27, -0.02)
+			p["foot"][i] = Vector2(side * 0.33, 0.25)
+			p["toe"][i] = side
+			p["hand"][i] = Vector2(side * 0.5, -0.72 + 0.05 * sin(now * 9.0 + i)) if now - a.head_at < UP + 1.4 else Vector2(side * 0.27, -0.06)
+			p["elbow"][i] = side * 0.08
+		key = "head"
+	elif kind == "rise":
+		p = _rise(p, (t - l["t"]) / l["s"], 1.0, _lie())
+	elif kind == "hop" and l.has("dive"):
+		_dive(p, s, l, t, d)
+	elif s.get("sink", 0.0) > 0.0:
 		# it swims: the arms row, the legs are under the water
 		var row := now * (7.0 if going else 1.8)
-		p.merge({"mid": Vector2(0, -HALF + s["sink"] * 0.55), "legs": false}, true)
+		p.merge({"mid": Vector2(0, -HALF + s["sink"] * 0.55), "legs": false, "water": 0.02}, true)
 		for i in 2:
 			var side := i * 2.0 - 1.0
 			var u := row + (PI * i if going else 0.0)
 			p["hand"][i] = p["mid"] + Vector2(side * (0.5 + 0.06 * cos(u)), -0.02 + (0.16 if going else 0.05) * sin(u))
 			p["elbow"][i] = side * -0.1
 		key = "swim"
+		if kind == "emerge":
+			# up out of the water: the arms fly up, then it wipes its face
+			var u: float = (t - l["t"]) / l["s"]
+			var high := 1.0 - smoothstep(0.25, 0.5, u)
+			var wipe := smoothstep(0.3, 0.5, u) * (1.0 - smoothstep(0.8, 1.0, u))
+			for i in 2:
+				var side := i * 2.0 - 1.0
+				p["hand"][i] = (p["hand"][i] as Vector2).lerp(p["mid"] + Vector2(side * 0.42, -0.6), high).lerp(p["mid"] + Vector2(side * (0.14 + 0.05 * sin(u * 40.0)), -0.12), wipe)
+				p["elbow"][i] = lerpf(p["elbow"][i], side * 0.14, wipe)
+			p["fore"] = [0, 1]
+		if not going and not a.deed.is_empty():
+			shift = _do(p, a, now, d)
+			key = "deed"
 	elif kind == "roll":
 		_go(p, s, l, t)
+	elif kind == "burn":
+		_burn(p, s, now)
 	elif kind == "hop" and _climbs(l):
 		shift = _climb(p, w, s, l, t, d)
 		key = "climb"
 	elif kind == "hop":
 		_jump(p, s, l, t, d)
+		if l.has("yelp"):
+			p["hot"] = 1.0
+		if a.off_head and s["leg"] == 0:
+			# down from a head: it leans on that with both hands and lets itself off
+			var u: float = (t - l["t"]) / l["s"]
+			var lean := 1.0 - smoothstep(0.16, 0.38, u)
+			for i in 2:
+				p["hand"][i] = (p["hand"][i] as Vector2).lerp((_spot(l, 0.0) - (s["p"] as Vector2)) / d + Vector2((i * 2.0 - 1.0) * 0.24, 0.03), lean)
 		if l.has("seat"):
 			edge = a.Places.seat_of(w.place, l["seat"]).get("edge", edge) * smoothstep(0.3, 1.0, (t - l["t"]) / l["s"])
 	elif kind == "swing":
@@ -195,12 +252,22 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 			p = _sit(on.get("look", 0.35))
 			edge = on.get("edge", edge)
 			may = ["head", "stretch", "legs"]
+			if a.heat > WARM:
+				may = []
+				_warm(p, a.heat - WARM, now)
 		elif w.end["zone"] == "bed":
 			p = _lie()
+			var lies: float = t - w.length if w.length > 0.0 else 99.0
+			if lies < LAIN:
+				# it stands on the bed and lets itself fall on its back
+				p = _topple(_rest(), lies, 1.0, p)
 		else:
 			may = ["head", "hips", "arms", "jump", "squat"]
-		_bored(p, may, now, a.hand_to != null or now < waves_until)
+		_bored(p, may, now, a.hand_to != null or now < waves_until or not a.deed.is_empty())
 		key = "end" + seat
+		if not a.deed.is_empty():
+			shift = _do(p, a, now, d)
+			key = "deed"
 	var half := HALF
 	# it gives in the knees, the ball itself only a little
 	p["mid"].y += squash * 0.55
@@ -210,16 +277,17 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 		p["elbow"][1] = lerpf(p["elbow"][1], -0.1, u)
 	# no arm and no leg is longer than this
 	for i in 2:
-		p["hand"][i] = p["mid"] + (p["hand"][i] - p["mid"]).limit_length(0.8)
+		p["hand"][i] = p["mid"] + (p["hand"][i] - p["mid"]).limit_length(0.8 if not p.has("wide") else 0.95)
 		p["foot"][i] = p["mid"] + (p["foot"][i] - p["mid"]).limit_length(STAND + 0.29)
+	_shape(p)
 	# where the knees and the elbows are, and where the feet point
 	p["kj"] = []
-	var turn: float = 0.0 if p.has("lies") else p["turn"]
+	var turn := _turn(p)
 	p["ej"] = []
 	if not p.has("toev"):
 		p["toev"] = [Vector2(p["toe"][0], 0.0), Vector2(p["toe"][1], 0.0)]
 	for i in 2:
-		var hip := _on_ball(p, Vector2((i * 2.0 - 1.0) * HIP, half * 0.82))
+		var hip := _on_ball(p, Vector2((i * 2.0 - 1.0) * HIP, half * 0.82)) + Vector2(p.get("hx", 0.0), 0.0)
 		p["kj"].append(p["kneeat"][i] if p.has("kneeat") else (hip + _with(p["foot"][i], p["mid"], turn)) * 0.5 + Vector2(p["knee"][i] * 1.6, 0.0))
 		if p.has("joints"):
 			p["kj"][i] = p["joints"][0][i]
@@ -227,11 +295,23 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 			# in the air a foot stands across its shin
 			var shin: Vector2 = (_with(p["foot"][i], p["mid"], turn) - p["kj"][i]).normalized()
 			p["toev"][i] = (p["toev"][i] as Vector2).lerp(shin.rotated(-PI * 0.5 * signf(p["toe"][i])), smoothstep(0.03, 0.09, -p["foot"][i].y))
-		var arm := _on_ball(p, Vector2((i * 2.0 - 1.0) * half * 0.92, half * 0.1))
+		var arm := _shoulder(p, i)
 		p["ej"].append((arm + _with(p["hand"][i], p["mid"], turn)) * 0.5 + Vector2(p["elbow"][i] * 1.6, 0.0))
+		if p.has("bow") and p["bow"][0] == i:
+			p["ej"][i] += p["bow"][1]
 		if p.has("joints"):
 			p["ej"][i] = p["joints"][1][i]
-	if a.hand_to != null and kind not in ["swing", "ride", "lift"] and key != "climb" and not p.has("lies") and absf(turn) <= 0.3:
+	if a.carries != null and now - a.carries.head_at < UP and key not in ["climb", "swim", "deed"] and absf(turn) <= 0.3:
+		_step_for(p, a, now - a.carries.head_at)
+		_shape(p)
+	elif a.carries != null and key not in ["climb", "swim", "deed"] and absf(turn) <= 0.3:
+		# it holds the legs of the one on its head
+		for i in 2:
+			var side := i * 2.0 - 1.0
+			p["hand"][i] = p["mid"] + Vector2(side * 0.3, -HALF * 0.72)
+			p["ej"][i] = p["mid"] + Vector2(side * 0.56, -0.1)
+		p["fore"] = [0, 1]
+	if a.hand_to != null and key != "deed" and kind not in ["swing", "ride", "lift"] and key != "climb" and (absf(turn) <= 0.3):
 		_hold(p, (a.hand_to.position + a.hand_to.limbs.back.position - a.position - edge) / d)
 	# from one way to move into the next one softly
 	if key != _key:
@@ -245,22 +325,29 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 		p["turn"] = lerp_angle(_from["turn"], p["turn"], soft)
 		p["yaw"] = lerpf(_from["yaw"], p["yaw"], soft)
 		p["flat"] = lerpf(_from["flat"], p["flat"], soft)
-		for what: String in ["foot", "hand", "kj", "ej", "toev"]:
+		p["rim"] = (_from["rim"] as Vector2).lerp(p["rim"], soft)
+		for what: String in ["mat", "foot", "hand", "kj", "ej", "toev"]:
 			for i in 2:
 				p[what][i] = (_from[what][i] as Vector2).lerp(p[what][i], soft)
 	_edge = _edge_from.lerp(edge, smoothstep(0.0, 0.2, now - _from_at)) if not _from.is_empty() else edge
 	_pose = p
 	_d = d
-	for n: Node2D in [back, front]:
+	front.z_index = 0
+	if p.has("far"):
+		# round each other: one arm before the other one, one behind
+		var by_z: int = a.deed["with"].z_index - a.z_index if not a.deed.is_empty() and is_instance_valid(a.deed["with"]) else 0
+		front.z_index = maxi(0, by_z + 1)
+		far.z_index = mini(0, by_z) - 1
+	for n: Node2D in [back, front, far]:
 		n.visible = not s.get("hide", false) and s.get("cut", INF) == INF
 	_paint()
 	p["shift"] = shift
 	p["edge"] = _edge
 	back.position = _edge
 	front.position = _edge
+	far.position = _edge
 	# the ball turns to where it looks: narrower, and its edge is seen
-	p["ball"] = Transform2D(p["turn"], Vector2.ZERO)
-	p["ball"] = Transform2D(Vector2(cos(p["yaw"]), 0.0), Vector2(0.0, p["flat"]), Vector2.ZERO) * p["ball"]
+	p["ball"] = Transform2D(p["mat"][0], p["mat"][1], Vector2.ZERO)
 	return p
 
 
@@ -273,10 +360,534 @@ func busy(now: float) -> bool:
 func _hold(p: Dictionary, by: Vector2) -> void:
 	if by.length() > 2.4:
 		return
+	if p.has("lies"):
+		# side by side on the bed: over the blanket to the other one
+		var n := 0 if by.dot(Vector2(-0.35, 0.94)) > 0.0 else 1
+		var from := _on_ball(p, Vector2((n * 2.0 - 1.0) * HALF * 0.92, HALF * 0.1))
+		p["hand"][n] = from + (p["mid"] + by * 0.5 + Vector2(0.16, 0.06) - from).limit_length(0.62)
+		p["ej"][n] = (from + p["hand"][n]) * 0.5 + Vector2(0.09, 0.03)
+		p["fore"] = [n]
+		return
 	var i := 1 if by.x >= 0.0 else 0
 	var arm := _on_ball(p, Vector2((i * 2.0 - 1.0) * HALF * 0.92, HALF * 0.1))
 	p["hand"][i] = arm + (by * 0.5 + Vector2(0, -0.36) - arm).limit_length(0.62)
 	p["ej"][i] = (arm + p["hand"][i]) * 0.5 + Vector2(0, 0.05)
+
+
+## Together with another one (house_play.gd): their hands clap, they hug, it pushes the other one, they play stone,
+## scissors, paper. Returns how far it steps to them or from them, in the picture.
+func _do(p: Dictionary, a, now: float, d: float) -> Vector2:
+	var e: Dictionary = a.deed
+	if not is_instance_valid(e["with"]):
+		return Vector2.ZERO
+	var by: Vector2 = (e["with"].base - a.base) / d
+	if absf(by.x) < 0.05:
+		by.x = 0.05 if a.get_index() < e["with"].get_index() else -0.05
+	var side := signf(by.x)
+	var i := 1 if side > 0.0 else 0
+	var u: float = now - e["at"]
+	var k: String = e["k"]
+	var low := p.has("lies")
+	var last: float = a.DEEDS.get(k, 1e9)
+	var on := (smoothstep(0.0, 0.28, u) if k != "hug" else smoothstep(0.12, 0.55, u)) * (1.0 - smoothstep(last - (0.3 if k != "hug" else 0.5), last, u))
+	var edge: bool = k == "hug" and not low and e["both"] > 0.0      # both on edge, face to face, nothing between them
+	var far := by.length()
+	var want: float = {"five": 1.02, "hug": 0.66 if low else 0.05 if e["both"] > 0.0 else 0.5, "push": 0.98, "game": 1.55}[k]
+	var part := 1.0 - want / far if far < 3.0 else 0.0
+	var shift := by * d * part * float(e["share"]) * on
+	by *= 1.0 - part * float(e["both"]) * on
+	_side = side
+	if not low:
+		# like two coins that turn to each other
+		p["yaw"] = lerpf(p["yaw"], {"five": 0.7, "hug": 1.5 if edge else 0.92, "push": 0.8, "game": 0.6}[k] * side, on)
+		if p["legs"] and not p.has("sits"):
+			for n in 2:
+				p["foot"][n].x *= 1.0 - 0.35 * on
+				p["toe"][n] = lerpf(p["toe"][n], side, on)
+		if on > 0.0 and on < 1.0 and absf(part) * far > 0.1 and e["share"] > 0.0 and p["legs"]:
+			for n in 2:
+				p["foot"][n] += Vector2(0, -0.09 * absf(sin(u * 13.0 + PI * 0.5 * n)))
+	var mid: Vector2 = p["mid"]
+	var rest: Vector2 = p["hand"][i]
+	match k:
+		"five":
+			var up := smoothstep(0.0, 0.28, u)
+			var hit := smoothstep(0.3, 0.42, u)
+			var down := smoothstep(0.85, 1.15, u)
+			var at := by * 0.5 + Vector2(0, -0.6 if low or e["both"] < 1.0 else -1.18)
+			p["hand"][i] = rest.lerp(mid + Vector2(-side * 0.02, -0.68), up).lerp(at, hit).lerp(rest, down)
+			p["elbow"][i] = side * 0.07 * (up - hit)
+			p["fore"] = [i]
+			if not low:
+				# it winds up, the other arm goes against it, a little hop into the clap, and the clap throws it back
+				var wind := up * (1.0 - hit)
+				var kicks := hit * (1.0 - smoothstep(0.5, 0.75, u))
+				p["turn"] += side * (-0.2 * wind + 0.16 * kicks)
+				p["mid"].x += side * (-0.06 * wind + 0.08 * kicks)
+				p["hand"][1 - i] += Vector2(side * (0.2 * wind - 0.16 * kicks), -0.12 * (wind + kicks))
+				p["elbow"][1 - i] = -side * 0.08 * (wind + kicks)
+				if not p.has("sits"):
+					var air := sin(clampf((u - 0.28) / 0.34, 0.0, 1.0) * PI)
+					p["mid"].y += 0.07 * wind - 0.14 * air
+					for n in 2:
+						p["foot"][n] += Vector2(-side * 0.1 * air * n, -0.1 * air)
+						p["knee"][n] = side * 0.07 * (wind + air)
+		"hug":
+			if low:
+				for n in 2:
+					p["hand"][n] = (p["hand"][n] as Vector2).lerp(mid + by.limit_length(0.5) + Vector2(0, 0.1 * n - 0.05), on)
+					p["elbow"][n] = lerpf(p["elbow"][n], 0.0, on)
+				p["fore"] = [0, 1]
+			else:
+				# the arms wide open, then round the other one: the near one before it, the far one behind it
+				var near := 1 - i
+				var open := smoothstep(0.0, 0.24, u) * (1.0 - smoothstep(0.32, 0.56, u))
+				var round_ := smoothstep(0.32, 0.56, u) * (1.0 - smoothstep(last - 0.4, last - 0.05, u))
+				# they pat each other on the back, one hand after the other
+				var first: bool = a.get_index() < e["with"].get_index()
+				var pats := smoothstep(0.75, 0.9, u) * (1.0 - smoothstep(last - 0.75, last - 0.6, u))
+				var beat := (u - 0.8) * 9.5 + (0.0 if first else 1.4)
+				var pat := [maxf(0.0, sin(beat)) * pats, maxf(0.0, -sin(beat)) * pats]
+				var reach := minf(absf(by.x), 0.62)
+				var lift := clampf(by.y, -0.3, 0.3)
+				var to := [Vector2.ZERO, Vector2.ZERO]
+				to[near] = Vector2(side * (reach + 0.17), 0.17 + lift - 0.08 * pat[0])
+				to[i] = Vector2(side * (reach + 0.4), -0.14 + lift)
+				if edge:
+					# the hands lie on the back of the other one
+					var back := absf(by.x) + 0.17
+					to[near] = Vector2(side * (back + 0.17 * pat[0]), 0.04 + lift - 0.05 * pat[0])
+					to[i] = Vector2(side * (back + 0.02 + 0.17 * pat[1]), -0.17 + lift - 0.05 * pat[1])
+				for n in 2:
+					var wide := Vector2(side * (0.5 if n == i else 0.1), -0.34 if n == i else 0.2)
+					p["hand"][n] = (p["hand"][n] as Vector2).lerp(mid + wide, open).lerp(mid + to[n], round_)
+					p["elbow"][n] = lerpf(p["elbow"][n], 0.0, maxf(open, round_))
+				p["elbow"][near] = 0.0
+				if edge:
+					p["bow"] = [near, Vector2(side * 0.02, 0.13 * round_)]
+					p["hx"] = -side * 0.065 * on
+				else:
+					p["bow"] = [near, Vector2(0, 0.1 * round_)]
+					p["arm"] = [near, Vector2(-side, 0.1).lerp(Vector2(-side * 0.3, 0.6), maxf(open, round_)) * HALF * 0.92]
+				p["wide"] = true
+				p["fore"] = [near]
+				if round_ > 0.3:
+					p["far"] = i
+				# they press together and rock from foot to foot
+				var rock := sin((u - 0.5) * 4.2) * round_
+				if edge:
+					p["tilt"] = side * 0.05 * round_ + 0.06 * rock
+					p["mid"].x += 0.03 * rock
+				else:
+					p["turn"] += side * 0.1 * round_ + 0.07 * rock
+					p["mid"].x += 0.035 * rock + side * 0.02 * round_
+				p["mid"].y += 0.035 * round_ - 0.03 * absf(rock)
+				if p["legs"] and not p.has("sits"):
+					if edge:
+						for n in 2:
+							p["foot"][n].x = lerpf(p["foot"][n].x, -side * (0.1 + (0.07 if n == near else 0.0)), on)
+					# one of them lifts a foot behind itself, the other stands on its toes
+					if a.get_index() < e["with"].get_index():
+						var kick := smoothstep(0.85, 1.15, u) * (1.0 - smoothstep(last - 0.75, last - 0.45, u))
+						p["foot"][near] += Vector2(-side * 0.2, -0.2 + 0.03 * sin(u * 9.0)) * kick
+						p["knee"][near] = side * 0.07 * kick
+					else:
+						p["foot"][near].y -= 0.05 * maxf(0.0, rock)
+		"push":
+			var back := smoothstep(0.0, 0.25, u) * (1.0 - smoothstep(0.28, 0.38, u))
+			var out := smoothstep(0.28, 0.38, u) * (1.0 - smoothstep(0.62, 0.9, u))
+			for n in 2:
+				var s := n * 2.0 - 1.0
+				p["hand"][n] = p["hand"][n] * (1.0 - back - out) + (mid + Vector2(side * 0.2, 0.02 + 0.05 * s)) * back + (mid + Vector2(side * 0.68, -0.05 + 0.07 * s)) * out
+				p["elbow"][n] = -side * 0.08 * back
+			p["fore"] = [0, 1]
+			# it crouches, throws itself forward, one leg flies up behind it
+			p["foot"][i].x += side * 0.16 * out
+			p["foot"][1 - i] += Vector2(-side * 0.2, -0.16) * out
+			for n in 2:
+				p["knee"][n] = side * (0.09 * back + 0.05 * out)
+			p["mid"].x += side * (0.17 * out - 0.1 * back)
+			p["mid"].y += 0.09 * back
+			p["turn"] += side * (0.28 * out - 0.17 * back)
+			# that is done: it dusts its hands off
+			var dust := smoothstep(0.95, 1.1, u) * (1.0 - smoothstep(1.65, 1.85, u))
+			if dust > 0.0:
+				var rub := sin((u - 1.0) * 20.0)
+				for n in 2:
+					var s := n * 2.0 - 1.0
+					p["hand"][n] = (p["hand"][n] as Vector2).lerp(mid + Vector2(side * 0.24 + s * 0.03, 0.05 + s * 0.09 * rub), dust)
+					p["elbow"][n] = lerpf(p["elbow"][n], s * 0.1, dust)
+		"game":
+			_game(p, side, i, now, now - e["go"] if e["go"] >= 0.0 else -1.0, e["won"], on)
+	return shift
+
+
+## Up on the head of another one: it comes close, takes hold of the crown with both hands, puts a foot into the hand that
+## the other one holds out, pulls itself up, then the other foot, throws a leg over and sits down. All in sizes, from its
+## own foot point; where that is says mount_at().
+func _mount(a, s: Dictionary, u: float) -> Dictionary:
+	var b = a.on_head
+	var d: float = s["d"]
+	var side := -1.0 if a.head_from.x < b.position.x else 1.0      # it comes from there
+	var me: Vector2 = s["p"]
+	var top: Vector2 = (b.crown() - me) / d
+	var sat := smoothstep(1.24, UP, u)
+	var up1 := smoothstep(0.56, 0.86, u)
+	var up2 := smoothstep(1.0, 1.26, u)
+	var p := _rest()
+	var end := _sit(0.0)
+	var inner := 0 if side > 0.0 else 1                             # the arm and the leg at the other one
+	var outer := 1 - inner
+	_side = -side
+	p["yaw"] = -side * 0.85 * smoothstep(0.0, 0.25, u) * (1.0 - sat)
+	# it bends the knees before each pull
+	var bend := smoothstep(0.38, 0.52, u) * (1.0 - smoothstep(0.56, 0.7, u)) + 0.7 * smoothstep(0.84, 0.95, u) * (1.0 - smoothstep(1.0, 1.1, u))
+	p["mid"] = Vector2(0, lerpf(-STAND + 0.1 * bend, -HALF, sat) - 0.09 * sin(sat * PI))
+	p["turn"] = -side * (0.16 * up1 * (1.0 - up2) + 0.3 * up2 * (1.0 - sat)) + side * 0.1 * bend
+	p["arm"] = [outer, Vector2(side * HALF * lerpf(0.15, 0.92, sat), HALF * lerpf(0.5, 0.1, sat))]
+	var feet: Array = p["foot"]
+	# the first steps to it
+	var walks := 1.0 - smoothstep(0.24, 0.34, u)
+	for n in 2:
+		feet[n] = Vector2(feet[n].x * 0.65, -0.1 * absf(sin(u * 13.0 + PI * 0.5 * n)) * walks)
+		p["toe"][n] = -side
+	# what they stand on: the ground, the hand of the other one, its side, over its head
+	var ground: Vector2 = (b.position + Vector2(side * GRIP * d, 0.0) - me) / d
+	var hand: Vector2 = (b.position + b.limbs.hand_at(side > 0.0) - me) / d
+	var hip := top + Vector2(side * 0.4, 0.3)
+	var one := smoothstep(0.36, 0.52, u)
+	var two := smoothstep(0.8, 0.98, u)
+	var stand := smoothstep(0.34, 0.36, u)
+	feet[inner] = (feet[inner] as Vector2).lerp(ground + Vector2(-side * 0.07, 0), stand).lerp(hand + Vector2(0, 0.01), one) - Vector2(0, 0.08 * sin(one * PI))
+	feet[outer] = (feet[outer] as Vector2).lerp(ground + Vector2(side * 0.07, 0), stand).lerp(hip, two) - Vector2(0, 0.08 * sin(two * PI))
+	# the hands: up, on the crown, and down beside itself when it sits
+	var grab := smoothstep(0.16, 0.4, u)
+	var hands: Array = p["hand"]
+	hands[inner] = (hands[inner] as Vector2).lerp(top + Vector2(-side * 0.16, 0.03), grab) - Vector2(0, 0.14 * sin(grab * PI))
+	hands[outer] = (hands[outer] as Vector2).lerp(top + Vector2(side * lerpf(0.3, 0.12, up2), lerpf(0.15, 0.03, up2)), smoothstep(0.24, 0.46, u)) - Vector2(0, 0.1 * sin(grab * PI))
+	var knees := []
+	var elbows := []
+	for n in 2:
+		var s2 := n * 2.0 - 1.0
+		# the inner leg goes over the head to the other side
+		var over := smoothstep(1.2, 1.44, u) if n == inner else smoothstep(1.3, UP, u)
+		feet[n] = (feet[n] as Vector2).lerp(Vector2(s2 * 0.33, 0.25), over) - Vector2(0, (0.3 if n == inner else 0.04) * sin(over * PI))
+		hands[n] = (hands[n] as Vector2).lerp(Vector2(s2 * 0.3, -0.06), sat)
+		var from: Vector2 = _on_ball(p, Vector2(s2 * HIP, HALF * 0.85))
+		var arm: Vector2 = _shoulder(p, n)
+		knees.append(_joint(from, feet[n], 0.46, -side).lerp(Vector2(s2 * 0.27, -0.02), sat))
+		elbows.append(_joint(arm, hands[n], 0.5, side).lerp((arm + hands[n]) * 0.5 + Vector2(s2 * 0.13, 0.0), sat))
+	p["joints"] = [knees, elbows]
+	p["wide"] = true
+	p["over"] = sat > 0.4
+	if sat > 0.4:
+		p["sits"] = true
+		p["toev"] = [Vector2(-1.0, 0.0), Vector2(1.0, 0.0)]
+		p["kneeat"] = knees
+	p["fore"] = [outer]
+	p["behind"] = false
+	return p
+
+
+## The bend of a limb of this length between these two points, to this side of it.
+func _joint(a: Vector2, b: Vector2, long: float, side: float) -> Vector2:
+	var by := b - a
+	var out := sqrt(maxf(0.0, long * long - by.length_squared())) * 0.5
+	var across := by.orthogonal().normalized() if by.length() > 0.01 else Vector2.RIGHT
+	if across.x * side < 0.0:
+		across = -across
+	return a + by * 0.5 + across * out
+
+
+## Where the foot point of the one that climbs up is, in the picture.
+static func mount_at(b, from: Vector2, u: float) -> Vector2:
+	var side := -1.0 if from.x < b.position.x else 1.0
+	var d: float = b.d
+	var top: Vector2 = b.crown()
+	var p := from.lerp(b.position + Vector2(side * GRIP * d, 0.0), smoothstep(0.0, 0.34, u))
+	p = p.lerp(top + Vector2(side * 0.52, 0.58) * d, smoothstep(0.56, 0.86, u))
+	p = p.lerp(top + Vector2(side * 0.34, 0.16) * d, smoothstep(1.0, 1.26, u))
+	return p.lerp(top, smoothstep(1.24, UP, u))
+
+
+## The one below: it bends its knees, holds out a hand as a step, leans against the weight and keeps its balance with
+## the other arm; then it takes the legs of the one up there.
+func _step_for(p: Dictionary, a, u: float) -> void:
+	var c = a.carries
+	var side := -1.0 if c.head_from.x < a.position.x else 1.0
+	var near := 1 if side > 0.0 else 0
+	var ready_ := smoothstep(0.05, 0.32, u) * (1.0 - smoothstep(1.3, UP, u))
+	var load := sin(clampf((u - 0.54) / 0.34, 0.0, 1.0) * PI) + sin(clampf((u - 0.98) / 0.3, 0.0, 1.0) * PI)
+	var sway := sin(u * 21.0) * smoothstep(0.55, 0.7, u) * ready_
+	p["mid"] += Vector2(-side * 0.05 * ready_ + 0.012 * sway, 0.05 * ready_ + 0.05 * load)
+	p["turn"] += -side * 0.09 * ready_ + 0.02 * sway
+	_side = side
+	var step := Vector2(side * 0.42, -0.4 + 0.05 * load)
+	var out: Vector2 = p["mid"] + Vector2(-side * 0.62, -0.12 + 0.1 * sway)
+	p["hand"][near] = (p["hand"][near] as Vector2).lerp(step, ready_)
+	p["hand"][1 - near] = (p["hand"][1 - near] as Vector2).lerp(out, ready_)
+	for n in 2:
+		var s := n * 2.0 - 1.0
+		var arm := _on_ball(p, Vector2(s * HALF * 0.92, HALF * 0.1))
+		p["ej"][n] = (p["ej"][n] as Vector2).lerp((arm + p["hand"][n]) * 0.5 + Vector2(s * (0.1 if n == near else 0.0), 0.05), ready_)
+		if not p.has("sits"):
+			p["foot"][n].x += s * 0.05 * ready_
+			p["kj"][n] += Vector2(s * (0.09 * ready_ + 0.05 * load), 0.0)
+
+
+## Stone, scissors, paper: the hand is up and waits; three shakes and it shows; who has won jumps, who has lost falls on
+## the back and gets up again. `w`: seconds since both have chosen, -1: not yet.
+func _game(p: Dictionary, side: float, i: int, now: float, w: float, won: int, on: float) -> void:
+	var mid: Vector2 = p["mid"]
+	var rest: Vector2 = p["hand"][i]
+	var up := mid + Vector2(side * 0.3, -0.44)
+	p["fore"] = [i]
+	p["elbow"][i] = side * 0.12
+	if w < 0.0:
+		p["hand"][i] = rest.lerp(up + Vector2(0, 0.025 * sin(now * 5.0)), on)
+		return
+	var shows := smoothstep(SHAKE * 3.0, SHAKE * 3.0 + 0.12, w)
+	var beat := absf(sin(w / SHAKE * PI)) if w < SHAKE * 3.0 else 0.0
+	var ends := smoothstep(2.8, 3.0, w)
+	p["hand"][i] = (up + Vector2(side * 0.1, 0.34) * beat).lerp(mid + Vector2(side * 0.56, -0.02), shows).lerp(rest, ends)
+	p["elbow"][i] = side * 0.12 * (1.0 - shows)
+	p["mid"].y += 0.04 * beat
+	if won == 0:
+		# the same: both shrug
+		var shrug := smoothstep(2.1, 2.3, w) * (1.0 - smoothstep(2.8, 3.0, w))
+		for n in 2:
+			var s := n * 2.0 - 1.0
+			p["hand"][n] = (p["hand"][n] as Vector2).lerp(mid + Vector2(s * 0.55, -0.06), shrug)
+			p["elbow"][n] = lerpf(p["elbow"][n], s * 0.02, shrug)
+		p["turn"] += 0.1 * shrug
+	elif won > 0 and w > ENDS:
+		var t := w - ENDS
+		var calm := 1.0 - smoothstep(2.3, 2.6, t)
+		var air := absf(sin(t / 0.5 * PI)) * calm
+		p["mid"].y -= air * 0.34
+		p["yaw"] *= 1.0 - calm
+		p["fore"] = []
+		for n in 2:
+			var s := n * 2.0 - 1.0
+			p["foot"][n] += Vector2(s * 0.04 * air, -air * 0.3)
+			p["knee"][n] = s * 0.05 * air
+			p["hand"][n] = (p["hand"][n] as Vector2).lerp(p["mid"] + Vector2(s * (0.42 + 0.13 * sin(t * 15.0 + n)), -0.5), calm)
+			p["elbow"][n] = 0.0
+	elif won < 0 and w > ENDS:
+		var t := w - ENDS
+		var lies := _rest()
+		lies.merge({"mid": Vector2(-side * 0.44, -0.17), "turn": -side * PI * 0.5, "yaw": 0.0, "flat": 0.62, "toev": []}, true)
+		for n in 2:
+			var s := n * 2.0 - 1.0
+			lies["foot"][n] = lies["mid"] + Vector2(side * (HALF + 0.34), -0.07 * s * side)
+			lies["hand"][n] = lies["mid"] + Vector2(-side * 0.14, -0.42 * s * side)
+			lies["toev"].append(Vector2(side * 0.25, -0.9))
+		p["fore"] = []
+		if t < 2.0:
+			p.merge(_topple(p, t, side, lies), true)
+		else:
+			p.merge(_rise(_rest(), (t - 2.0) / RISE, side, lies), true)
+
+
+## It sits on the hot stove: first it moves from one side to the other, then more and more, lifts itself on its hands,
+## and looks what is so hot there.
+func _warm(p: Dictionary, u: float, now: float) -> void:
+	var much := smoothstep(0.0, HOT - WARM, u)
+	var on := smoothstep(0.0, 0.6, u)
+	var beat := sin(u * 3.2 + u * u * 1.05)
+	p["mid"] += Vector2(0.06 * beat * (0.6 + much), -0.13 * much * absf(beat)) * on
+	p["turn"] += 0.14 * beat * (0.5 + much) * on
+	p["hot"] = much
+	for i in 2:
+		var side := i * 2.0 - 1.0
+		var down: Vector2 = Vector2(side * 0.42, -0.02)
+		var up: Vector2 = p["mid"] + Vector2(side * (0.42 + 0.08 * sin(now * 26.0 + i)), -0.42)
+		p["hand"][i] = (p["hand"][i] as Vector2).lerp(down, on).lerp(up, smoothstep(0.75, 0.95, much))
+		p["elbow"][i] = side * 0.1 * on
+		p["foot"][i] += Vector2(side * 0.05, -0.1) * maxf(0.0, beat * side) * much
+		if p.has("kneeat"):
+			p["kneeat"][i] += Vector2(0.0, -0.06) * maxf(0.0, beat * side) * much
+
+
+## In circles before the stove with the arms up: it turns like a coin as it runs, so from behind only the back of the coin is seen.
+func _burn(p: Dictionary, s: Dictionary, now: float) -> void:
+	_go(p, s, {"times": PackedFloat32Array([0.0, 99.0]), "moving": true}, 0.0)
+	# to the right on the near side of the circle, away from us on its right side, to us on its left
+	var yaw := atan2(cos(s["a"]), -sin(s["a"]))
+	var x := sin(yaw)
+	var z := cos(yaw)
+	p["own"] = true
+	p["yaw"] = yaw if z > 0.0 else signf(x) * 1.2
+	p["mat"] = [Vector2(z, 0.0).rotated(0.1 * x), Vector2.DOWN.rotated(0.1 * x)]
+	p["rim"] = Vector2(-0.13 * x, 0.0)
+	p["turn"] = 0.0
+	if z <= 0.0:
+		p["back"] = true
+	p["hot"] = 1.0 - smoothstep(0.35, 1.0, s["cool"])
+	var elbows: Array = p["joints"][1]
+	for i in 2:
+		var side := i * 2.0 - 1.0
+		var wave := now * 17.0 + PI * i
+		var from: Vector2 = p["mid"] + Vector2(side * HALF * 0.92 * z, HALF * 0.1)
+		p["hand"][i] = p["mid"] + Vector2(side * 0.4 * z + 0.1 * sin(wave) + 0.06 * x, -0.62 + 0.07 * cos(wave * 1.3))
+		elbows[i] = (from + p["hand"][i]) * 0.5 + Vector2(side * 0.1 * z + 0.05 * x * side, 0.03)
+	p["behind"] = false
+	p["fore"] = []
+
+
+## Its ball as two arrows, to the right and down on the avatar, and where the thickness of the coin is seen.
+func _shape(p: Dictionary) -> void:
+	if not p.has("own"):
+		var by := Vector2(cos(p["yaw"]), p["flat"])
+		p["mat"] = [Vector2.RIGHT.rotated(p["turn"]) * by, Vector2.DOWN.rotated(p["turn"]) * by]
+		p["rim"] = Vector2(-0.13 * sin(p["yaw"]), 0.13 * sqrt(maxf(0.0, 1.0 - p["flat"] * p["flat"])))
+	if p.has("tilt"):
+		p["mat"] = [(p["mat"][0] as Vector2).rotated(p["tilt"]), (p["mat"][1] as Vector2).rotated(p["tilt"])]
+		p["rim"] = (p["rim"] as Vector2).rotated(p["tilt"])
+
+
+## How far its hands and feet are turned with the ball.
+func _turn(p: Dictionary) -> float:
+	return 0.0 if p.has("lies") or p.has("own") else p["turn"]
+
+
+## The ball between standing (looking to `side`) and lying on its back as in `end`; angle 0: it stands, PI / 2: it lies.
+func _tip(p: Dictionary, angle: float, yaw: float, end: Dictionary) -> void:
+	var c := cos(angle)
+	var s := sin(angle)
+	var by := Vector2(1.0, end["flat"])
+	p["own"] = true
+	p["mat"] = [Vector2(cos(yaw), 0) * c + Vector2.RIGHT.rotated(end["turn"]) * by * s, Vector2(0, 1) * c + Vector2.DOWN.rotated(end["turn"]) * by * s]
+	p["rim"] = Vector2(-0.13 * sin(yaw) * c, 0.102 * s)
+	p["yaw"] = yaw * c
+	p["turn"] = end["turn"] * angle / (PI * 0.5)
+	p["flat"] = 1.0
+	p["sits"] = true
+	p["behind"] = s > 0.5
+	p["legs"] = true
+	p["over"] = false
+
+
+## It turns away from us, stands stiff as a board, sways, falls on its back - slowly first, then faster - hits the floor,
+## jumps up a little from it, and the arms and the legs fall down after that. `end`: how it lies then.
+func _topple(p: Dictionary, u: float, side: float, end: Dictionary) -> Dictionary:
+	var turned := smoothstep(0.0, 0.26, u)
+	var q := clampf((u - 0.28) / (FELL - 0.28), 0.0, 1.0)
+	var angle := PI * 0.5 * pow(q, 2.3) + 0.05 * sin(u * 15.0) * turned * (1.0 - q)
+	var c := cos(angle)
+	var s := sin(angle)
+	var after := maxf(0.0, u - FELL)
+	var hop := 0.11 * absf(sin(after * PI / 0.24)) * exp(-after * 7.5)
+	var flop := sin(clampf(after / 0.36, 0.0, 1.0) * PI)
+	_tip(p, angle, lerpf(p["yaw"], 1.2 * side, turned), end)
+	var mid := Vector2(0, -STAND) * c + (end["mid"] as Vector2) * s - Vector2(0, hop)
+	var feet := []
+	var hands := []
+	var toes := []
+	var knees := []
+	var elbows := []
+	var still := smoothstep(FELL + 0.2, LAIN - 0.05, u)
+	for n in 2:
+		var out := n * 2.0 - 1.0
+		var across: Vector2 = p["mat"][0] * out
+		var foot: Vector2 = mid + p["mat"][1] * lerpf(STAND, HALF + 0.35, s) + across * 0.13 - Vector2(0, 0.2 * flop)
+		# the arms look for a hold in the air
+		var wheel := u * 19.0 + PI * n
+		var hand: Vector2 = mid + across * 0.56 - p["mat"][1] * 0.16 * s + Vector2(side * (0.2 + 0.24 * sin(wheel)), -0.1 + 0.26 * cos(wheel)) * c * turned + Vector2(0, 0.25) * c * (1.0 - turned) - Vector2(0, 0.26 * flop)
+		foot = foot.lerp(end["foot"][n], still)
+		hand = hand.lerp(end["hand"][n], still)
+		feet.append(foot)
+		hands.append(hand)
+		toes.append(Vector2(lerpf(out, side, turned) * c, -0.9 * s))
+		knees.append((mid + p["mat"][1] * HALF * 0.85 + foot) * 0.5 - Vector2(0, 0.06 * flop))
+		elbows.append((mid + across * HALF * 0.9 + hand) * 0.5)
+	p.merge({"mid": mid, "foot": feet, "hand": hands, "toev": toes, "joints": [knees, elbows]}, true)
+	if s > 0.5:
+		p["lies"] = true
+	return p
+
+
+## Up again: it sits up and leans on its hands, puts its feet under itself and stands up.
+func _rise(p: Dictionary, k: float, side: float, end: Dictionary) -> Dictionary:
+	var sit := smoothstep(0.0, 0.5, k)
+	var up := smoothstep(0.45, 1.0, k)
+	_tip(p, PI * 0.5 * (1.0 - 0.75 * sit - 0.25 * up), side * lerpf(1.0, 0.3, up), end)
+	var low: Vector2 = end["mid"]
+	var mid := low.lerp(Vector2(low.x * 0.6, -0.43), sit).lerp(Vector2(0, -STAND), up)
+	var feet := []
+	var hands := []
+	var toes := []
+	var knees := []
+	var elbows := []
+	for n in 2:
+		var out := n * 2.0 - 1.0
+		var foot := (end["foot"][n] as Vector2).lerp(Vector2(side * 0.12 + out * 0.08, 0.0), smoothstep(0.1, 0.5, k)).lerp(p["foot"][n], up)
+		var hand := (end["hand"][n] as Vector2).lerp(Vector2(mid.x - side * 0.34 + out * 0.07, -0.03), sit).lerp(p["hand"][n], up)
+		feet.append(foot)
+		hands.append(hand)
+		toes.append(Vector2(side * 0.25, -0.9).lerp(Vector2(side, 0), sit).lerp(Vector2(out, 0), up))
+		var hip: Vector2 = mid + p["mat"][1] * HALF * 0.85 + p["mat"][0] * HIP * out
+		var arm: Vector2 = mid + p["mat"][0] * HALF * 0.92 * out
+		knees.append(_joint(hip, foot, 0.44, side).lerp((hip + foot) * 0.5, up))
+		elbows.append((arm + hand) * 0.5 - Vector2(side * 0.07 * sit * (1.0 - up), 0.0))
+	p.merge({"mid": mid, "foot": feet, "hand": hands, "toev": toes, "joints": [knees, elbows]}, true)
+	return p
+
+
+## Into the pond, each time another way: 0 like a fish, the hands before the head; 1 a bomb, all in a ball; 2 a somersault,
+## then the feet first; 3 flat on the belly; 4 straight as a candle, with the nose held. `water`: what is under that is gone.
+func _dive(p: Dictionary, s: Dictionary, l: Dictionary, t: float, d: float) -> void:
+	_jump(p, s, l, t, d)
+	var k := clampf((t - l["t"]) / l["s"], 0.0, 1.0)
+	var side := 1.0 if l["b"].x >= l["a"].x else -1.0
+	_side = side
+	var fly := smoothstep(0.05, 0.26, k)
+	var in_ := smoothstep(0.72, 1.0, k)
+	var how: int = l["dive"]
+	var turn: float = [2.65 * smoothstep(0.12, 0.92, k), 0.25 * sin(k * PI), TAU * smoothstep(0.12, 0.78, k), 1.5 * smoothstep(0.1, 0.5, k), 0.05 * sin(k * 9.0)][how] * side
+	var tuck: float = [0.0, fly, sin(clampf((k - 0.1) / 0.7, 0.0, 1.0) * PI), 0.0, 0.0][how]
+	var yaw: float = side * ([0.75, 0.5, 0.4, 0.35, 0.3][how] as float) * fly
+	var mid := Vector2(0, lerpf(p["mid"].y, -0.45, fly)).lerp(Vector2(0, [0.5, 0.45, 0.45, 0.12, 0.45][how]), in_)
+	p["mid"] = mid
+	p["own"] = true
+	p["mat"] = [Vector2(cos(yaw), 0).rotated(turn), Vector2.DOWN.rotated(turn)]
+	p["rim"] = Vector2(-0.13 * sin(yaw), 0).rotated(turn)
+	p["yaw"] = yaw
+	p["turn"] = turn
+	p["sits"] = true
+	p["toev"] = []
+	var knees := []
+	var elbows := []
+	for n in 2:
+		var out := n * 2.0 - 1.0
+		# from its middle, when it stands upright
+		var foot := Vector2(out * 0.07, 0.72)
+		var hand := Vector2(out * 0.05 + side * 0.05, -0.78)
+		match how:
+			1:
+				hand = Vector2(side * 0.3 + out * 0.03, 0.3)
+			2:
+				hand = Vector2(out * 0.42, -0.45).lerp(Vector2(side * 0.3, 0.28), tuck)
+			3:
+				hand = Vector2(out * 0.62, -0.32 + 0.05 * sin(k * 40.0 + n * PI))
+				foot = Vector2(out * 0.3, 0.6)
+			4:
+				hand = Vector2(side * 0.1, -0.02) if (out > 0.0) == (side > 0.0) else Vector2(-side * 0.12, -0.78)
+		foot = foot.lerp(Vector2(side * 0.2 + out * 0.08, 0.46), tuck)
+		foot = (p["foot"][n] as Vector2).lerp(mid + foot.rotated(turn), fly)
+		hand = (p["hand"][n] as Vector2).lerp(mid + hand.rotated(turn), fly)
+		p["foot"][n] = foot
+		p["hand"][n] = hand
+		p["toev"].append(Vector2(side * 0.3, 0.9).rotated(turn).lerp(Vector2(side, 0), maxf(tuck, 1.0 - fly)))
+		var hip := _on_ball(p, Vector2(out * HIP, HALF * 0.85))
+		var arm := _on_ball(p, Vector2(out * HALF * 0.92, HALF * 0.1))
+		knees.append(((hip + foot) * 0.5).lerp(mid + Vector2(side * 0.42 + out * 0.04, 0.12).rotated(turn), tuck))
+		elbows.append((arm + hand) * 0.5 + Vector2(out * 0.1, 0.0).rotated(turn) * (1.0 if how == 4 and hand.distance_to(mid) < 0.3 else 0.3))
+	p["joints"] = [knees, elbows]
+	p["fore"] = [0, 1] if tuck > 0.5 else [1 if side > 0.0 else 0] if how == 4 else []
+	p["over"] = tuck > 0.5
+	if s.has("pool"):
+		p["water"] = (float(s["pool"]) - (s["p"] as Vector2).y) / d
 
 
 ## It takes a piece of ice out of the box with both hands, lifts it over its head, leans back and throws it.
@@ -304,6 +915,11 @@ func _throw(p: Dictionary, u: float) -> void:
 ## Where its hands are now, over its foot point: what they hold is there.
 func hands() -> Vector2:
 	return ((_pose["hand"][0] + _pose["hand"][1]) * 0.5 + Vector2(0, -0.06)) * _d if not _pose.is_empty() else Vector2(0, -_d)
+
+
+## Where this hand of it is now, over its foot point.
+func hand_at(right: bool) -> Vector2:
+	return _edge + _with(_pose["hand"][1 if right else 0], _pose["mid"], 0.0 if _pose.has("lies") else _pose["turn"]) * _d if not _pose.is_empty() else Vector2.ZERO
 
 
 ## Can it be bored there? Not in the water, on the bed, in the fridge.
@@ -504,6 +1120,8 @@ func _climb(p: Dictionary, w, s: Dictionary, l: Dictionary, t: float, d: float) 
 
 ## A point of the ball, from its middle, where it is now.
 func _on_ball(p: Dictionary, q: Vector2) -> Vector2:
+	if p.has("mat"):
+		return p["mid"] + p["mat"][0] * q.x + p["mat"][1] * q.y
 	return p["mid"] + q.rotated(p["turn"]) * Vector2(cos(p["yaw"]), p["flat"])
 
 
@@ -512,46 +1130,236 @@ func _draw(on: Node2D, before: bool) -> void:
 		return
 	var p := _pose
 	var mid: Vector2 = p["mid"]
-	var turn: float = p["turn"] if not p.has("lies") else 0.0
+	var turn := _turn(p)
 	var half := HALF
+	_fresh()
 	if not before:
 		_arms(on, p, false, mid, turn, half)
 	var look := signf(p["yaw"]) if absf(p["yaw"]) > 0.5 else 0.0
 	if p["legs"] and before == p["over"]:
 		for i: int in ([0, 1] if look < 0.0 else [1, 0]):
 			var side := i * 2.0 - 1.0
-			_limb(on, _on_ball(p, Vector2(side * HIP * (1.0 if not p.has("joints") else 0.6), half * (0.7 if before else 0.85))), p["kj"][i], _with(p["foot"][i], mid, turn), p["toev"][i], true, side == look)
+			_limb(on, _on_ball(p, Vector2(side * HIP * (1.0 if not p.has("joints") else 0.6), half * (0.7 if before else 0.85))) + Vector2(p.get("hx", 0.0), 0.0), p["kj"][i], _with(p["foot"][i], mid, turn), p["toev"][i], true, side == look)
 	if before:
 		_arms(on, p, true, mid, turn, half)
 	else:
 		_rim(on, p, half)
+	_flush(on)
+
+
+# All that a node shows is one piece for the video card, with one texture (across a limb: ink, skin, ink, soft edges): a
+# line of its own for each of them costs 40 times as much, and in a room full of running players that is what counts.
+
+const DISC := 48                     # texels of a round end of a limb
+const WIDE := 4.2                    # half of a limb with its soft edges, in hundredths of the avatar
+const ROUNDS := 26                   # corners of the coin
+const FLAT := Vector2(2.5 / 3.0, 0.5)
+static var _skins := {}              # the colour -> its texture
+static var _orders := {}             # the numbers of the corners for the pieces that are drawn
+var _pts := PackedVector2Array()
+var _uvs := PackedVector2Array()
+var _cols := PackedColorArray()
+var _parts := []
+
+
+func _fresh() -> void:
+	_pts.clear()
+	_uvs.clear()
+	_cols.clear()
+	_parts = []
+
+
+func _flush(on: Node2D) -> void:
+	if _parts.is_empty():
+		return
+	RenderingServer.canvas_item_add_triangle_array(on.get_canvas_item(), _order(_parts), _pts, _cols, _uvs, PackedInt32Array(), PackedFloat32Array(), _skin().get_rid())
+
+
+## Round ends: ink outside, the colour of the skin inside; the same with white for a sock; plain white.
+func _skin() -> Texture2D:
+	var key := skin.to_rgba32()
+	if not _skins.has(key):
+		var img := Image.create(DISC * 3, DISC, false, Image.FORMAT_RGBA8)
+		for y in DISC:
+			for x in DISC:
+				var r := Vector2(x + 0.5 - DISC * 0.5, y + 0.5 - DISC * 0.5).length() / (DISC * 0.5) * WIDE
+				var in_ := 1.0 - smoothstep(THIN * 0.5 - 0.3, THIN * 0.5 + 0.3, r)
+				var all := 1.0 - smoothstep(THIN * 0.5 + 1.3, THIN * 0.5 + 1.9, r)
+				for n in 2:
+					var c := INK.lerp(skin if n == 0 else Color.WHITE, in_)
+					c.a = all
+					img.set_pixel(x + DISC * n, y, c)
+				img.set_pixel(x + DISC * 2, y, Color.WHITE)
+		img.generate_mipmaps()
+		_skins[key] = ImageTexture.create_from_image(img)
+	return _skins[key]
+
+
+## The corners of the triangles: a number is a strip of so many rows, -1 the coin.
+static func _order(parts: Array) -> PackedInt32Array:
+	if _orders.has(parts):
+		return _orders[parts]
+	var all := PackedInt32Array()
+	var at := 0
+	for n: int in parts:
+		if n > 0:
+			for i in n - 1:
+				var a := at + i * 2
+				all.append_array([a, a + 1, a + 2, a + 1, a + 3, a + 2])
+			at += n * 2
+		else:
+			for i in ROUNDS:
+				var a := at + i * 4
+				var b := at + ((i + 1) % ROUNDS) * 4
+				if i > 0 and i < ROUNDS - 1:
+					all.append_array([at, a, b])
+				all.append_array([a + 1, a + 2, b + 1, b + 1, a + 2, b + 2, a + 2, a + 3, b + 2, b + 2, a + 3, b + 3])
+			at += ROUNDS * 4
+	if _orders.size() > 400:
+		_orders.clear()
+	_orders[parts.duplicate()] = all
+	return all
+
+
+## A line with round ends; `which`: 0 the skin, 1 white, 2 one colour without ink.
+func _strip(pts: PackedVector2Array, half: float, which: int, c: Color) -> void:
+	var n := pts.size()
+	var u0 := which / 3.0
+	var u1 := (which + 1) / 3.0
+	if which == 2:
+		u0 = FLAT.x
+		u1 = FLAT.x
+	var dir := pts[0].direction_to(pts[1])
+	for i in n:
+		var by := pts[mini(i + 1, n - 1)] - pts[maxi(i - 1, 0)]
+		if by.length_squared() > 0.0001:
+			dir = by.normalized()
+		var side := Vector2(-dir.y, dir.x) * half
+		if i == 0:
+			var a := pts[0] - dir * half
+			_pts.push_back(a + side)
+			_pts.push_back(a - side)
+			_uvs.push_back(Vector2(u0, 0.0))
+			_uvs.push_back(Vector2(u1, 0.0))
+		_pts.push_back(pts[i] + side)
+		_pts.push_back(pts[i] - side)
+		_uvs.push_back(Vector2(u0, 0.5))
+		_uvs.push_back(Vector2(u1, 0.5))
+	var b := pts[n - 1] + dir * half
+	var side2 := Vector2(-dir.y, dir.x) * half
+	_pts.push_back(b + side2)
+	_pts.push_back(b - side2)
+	_uvs.push_back(Vector2(u0, 1.0))
+	_uvs.push_back(Vector2(u1, 1.0))
+	for i in (n + 2) * 2:
+		_cols.push_back(c)
+	_parts.append(n + 2)
+
+
+## The coin from its near side to its far side, with a line of ink round it.
+func _coin(p: Dictionary, by: Vector2, r: float, c: Color) -> void:
+	var x: Vector2 = p["mat"][0]
+	var y: Vector2 = p["mat"][1]
+	var mid: Vector2 = p["mid"]
+	var clear := Color(INK, 0.0)
+	var way := -1.0 if x.cross(y) < 0.0 else 1.0
+	for i in ROUNDS:
+		var dir := Vector2.from_angle(TAU * i / ROUNDS)
+		var out := Vector2(y.y * dir.x - x.y * dir.y, x.x * dir.y - y.x * dir.x).normalized() * way
+		var q := mid + x * dir.x * r + y * dir.y * r
+		if out.dot(by) > 0.0:
+			q += by
+		q *= _d
+		_pts.push_back(q)
+		_pts.push_back(q)
+		_pts.push_back(q + out * 0.027 * _d)
+		_pts.push_back(q + out * (0.027 * _d + 1.0))
+		_cols.push_back(c)
+		_cols.push_back(INK)
+		_cols.push_back(INK)
+		_cols.push_back(clear)
+		for k in 4:
+			_uvs.push_back(FLAT)
+	_parts.append(-1)
+
+
+## Where this arm begins: at the side of the ball, or lower on it, when the arm would lie over the face.
+func _shoulder(p: Dictionary, i: int) -> Vector2:
+	if p.has("arm") and p["arm"][0] == i:
+		return _on_ball(p, p["arm"][1])
+	return _on_ball(p, Vector2((i * 2.0 - 1.0) * HALF * 0.92, HALF * 0.1))
+
+
+## The arm behind the other one.
+func _draw_far() -> void:
+	if not _pose.has("far"):
+		return
+	var i: int = _pose["far"]
+	_fresh()
+	_limb(far, _on_ball(_pose, Vector2((i * 2.0 - 1.0) * HALF * 0.92, HALF * 0.1)), _pose["ej"][i], _pose["hand"][i], Vector2.ZERO, false, true)
+	_flush(far)
 
 
 func _arms(on: Node2D, p: Dictionary, before: bool, mid: Vector2, turn: float, half: float) -> void:
 	for i in 2:
+		if p.get("far", -1) == i:
+			continue
 		var side := i * 2.0 - 1.0
 		# the arm on the side it comes from is the near one
 		var look := signf(p["yaw"]) if absf(p["yaw"]) > 0.05 else _side
 		if before != (((side != look or p.has("kneeat")) and not p["behind"]) or i in p.get("fore", [])):
 			continue
-		_limb(on, _on_ball(p, Vector2(side * half * 0.92, half * 0.1)), p["ej"][i], _with(p["hand"][i], mid, turn), Vector2.ZERO, false, side == look and absf(p["yaw"]) > 0.5)
+		_limb(on, _shoulder(p, i), p["ej"][i], _with(p["hand"][i], mid, turn), Vector2.ZERO, false, side == look and absf(p["yaw"]) > 0.5)
 
 
 ## It is thick like a coin: its edge, on the side it turns away from us, or under it when it lies.
 func _rim(on: Node2D, p: Dictionary, half: float) -> void:
-	var by := Vector2(-0.13 * sin(p["yaw"]), 0.13 * sqrt(maxf(0.0, 1.0 - p["flat"] * p["flat"])))
-	if by.length() < 0.012:
+	var by: Vector2 = p["rim"]
+	if by.length() < 0.012 and not p.has("back"):
 		return
 	var c := Color8(196, 128, 34) if gold else Color8(172, 164, 158)
-	for look: Array in [[half * 1.0 + 0.012, INK], [half * 1.0 - 0.012, c]]:
-		for n in 5:
-			var pts := PackedVector2Array()
-			for i in 32:
-				pts.append((_on_ball(p, Vector2.from_angle(TAU * i / 32.0) * look[0]) + by * ((n + 1) / 5.0)) * _d)
+	if not p.has("water"):
+		_coin(p, by, half - 0.012, c)
+		if p.has("back"):
+			# its back: nothing is on it, only its colour, a little lighter than the edge
+			_coin({"mat": p["mat"], "mid": p["mid"] + by}, Vector2.ZERO, half - 0.03, c.lightened(0.16))
+			_coin({"mat": p["mat"], "mid": p["mid"] + by}, Vector2.ZERO, half * 0.72, c.lightened(0.08))
+		elif by.length() > 0.115:
+			# on edge like a coin: its rim has a line round it
+			for k: float in [0.3, 0.7]:
+				var at: Vector2 = p["mid"] + by * k
+				_strip(PackedVector2Array([(at - p["mat"][1] * half * 0.86) * _d, (at + p["mat"][1] * half * 0.86) * _d]), 0.006 * _d, 2, c.darkened(0.22))
+		return
+	# one shape: the hull of the near and the far side of the coin
+	var out := by.normalized() * 0.024
+	for look: Array in [[half + 0.012, INK, out], [half - 0.012, c, Vector2.ZERO]]:
+		var pts := PackedVector2Array()
+		for i in 28:
+			var q := _on_ball(p, Vector2.from_angle(TAU * i / 28.0) * look[0])
+			pts.append((q - look[2] * 0.5) * _d)
+			pts.append((q + by + look[2] * 0.5) * _d)
+		pts = _dry(p, Geometry2D.convex_hull(pts))
+		if pts.size() > 3:
 			on.draw_colored_polygon(pts, look[1])
-			if n == 4:
-				pts.append(pts[0])
-				on.draw_polyline(pts, look[1], 1.0, true)
+			on.draw_polyline(pts, look[1], 1.0, true)
+
+
+## Only what is over the water of this shape.
+func _dry(p: Dictionary, pts: PackedVector2Array) -> PackedVector2Array:
+	if not p.has("water") or pts.size() < 4:
+		return pts
+	var y: float = p["water"] * _d
+	var all := PackedVector2Array()
+	for i in pts.size() - 1:
+		var a := pts[i]
+		var b := pts[i + 1]
+		if a.y <= y:
+			all.append(a)
+		if (a.y <= y) != (b.y <= y):
+			all.append(a.lerp(b, (y - a.y) / (b.y - a.y)))
+	if all.size() > 2:
+		all.append(all[0])
+	return all if all.size() > 3 else PackedVector2Array()
 
 
 ## In a somersault the hands and the feet go round with the ball; a little leaning leaves them where they are.
@@ -573,8 +1381,8 @@ func _limb(on: Node2D, a: Vector2, joint: Vector2, b: Vector2, toe: Vector2, leg
 	var pts := PackedVector2Array([a])
 	var p0 := joint.lerp(a, soft)
 	var p1 := joint.lerp(end, soft)
-	for i in 9:
-		var u := i / 8.0
+	for i in 7:
+		var u := i / 6.0
 		pts.append(p0.lerp(joint, u).lerp(joint.lerp(p1, u), u))
 	var ankle := pts.size()
 	if leg:
@@ -584,17 +1392,30 @@ func _limb(on: Node2D, a: Vector2, joint: Vector2, b: Vector2, toe: Vector2, leg
 		if above.distance_to(pts[-1]) > 0.5:
 			pts.append(above)
 			ankle += 1
-		for i in 5:
-			var u := (i + 1) / 5.0
+		for i in 3:
+			var u := (i + 1) / 3.0
 			pts.append(above.lerp(end, u).lerp(end.lerp(tip, u), u))
 	elif end.distance_to(pts[-1]) > 0.3:
 		pts.append(end)
-	_line(on, pts, (thin + 3.2) * k, INK)
-	_line(on, pts, thin * k, skin.darkened(0.16) if far else skin)      # the far one is a little in the shade
+	if _pose.has("water"):
+		# into the water: only what is over it
+		var y: float = _pose["water"] * _d
+		var dry := PackedVector2Array()
+		for i in pts.size():
+			if i > 0 and (pts[i].y <= y) != (pts[i - 1].y <= y):
+				dry.append(pts[i - 1].lerp(pts[i], (y - pts[i - 1].y) / (pts[i].y - pts[i - 1].y)))
+			if pts[i].y <= y:
+				dry.append(pts[i])
+		if dry.size() < 2:
+			return
+		_line(on, dry, (thin + 3.2) * k, INK)
+		_line(on, dry, thin * k, skin.darkened(0.16) if far else skin)
+		return
+	_strip(pts, WIDE * k, 0, Color(0.84, 0.84, 0.84) if far else Color.WHITE)      # the far one is a little in the shade
 	if leg and shoes:
 		# a white sock, a black shoe
-		_line(on, PackedVector2Array([pts[ankle - 1].move_toward(pts[ankle - 2], 5.0 * k), pts[ankle - 1]]), thin * k, Color.WHITE)
-		_line(on, pts.slice(ankle), (thin + 3.6) * k, INK)
+		_strip(PackedVector2Array([pts[ankle - 1].move_toward(pts[ankle - 2], 5.0 * k), pts[ankle - 1]]), WIDE * k, 1, Color.WHITE)
+		_strip(pts.slice(ankle), WIDE * 1.06 * k, 1, INK)
 
 
 func _line(on: Node2D, pts: PackedVector2Array, wide: float, c: Color) -> void:

@@ -38,6 +38,10 @@ var unix := func() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
 var store := {"n": ICE_ALL, "at": -ICE_REST}      # the ice after the last throw, and when that was
 var threw := {}                      # nick -> [pieces in a row, ms of the last one]; it stays when they leave
 var hands := {}                      # who is led by the hand -> who leads them
+var heads := {}                      # ... those of them who sit on the head of that one
+const ACT := 600                     # ms between two things one does with others
+const ACTS := ["five", "hug", "push", "game"]
+var games: Array = []                # stone, scissors, paper: {"who": [nick, nick], "v": [0, 0]}
 var players := {}                    # nick -> {"p": place, "at": the last h_go, "go", "say", "in": ms of the last ones, "wait": h_go that came too early}
 
 
@@ -49,6 +53,7 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			return
 		if players.has(nick) and now - int(players[nick]["in"]) < ENTER:
 			return
+		_stop(nick)
 		_out(nick)
 		players[nick] = {"p": place, "at": {}, "go": -GO, "say": -SAY, "in": now, "ice": -ICE, "wait": {}, "f": clampi(int(d["f"]), 0, 4) if d.get("f") is int else 0, "l": clampi(d["l"], 0, 999) if d.get("l") is int else -1}
 		# a board of the trunk, the first one that is free
@@ -80,7 +85,7 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 		var pairs := []
 		for led: String in hands:
 			if [led, hands[led]].any(func(o): return players.has(o) and players[o]["p"] == place):
-				pairs.append([hands[led], led])
+				pairs.append([hands[led], led, true] if heads.has(led) else [hands[led], led])
 		if not pairs.is_empty():
 			room["hands"] = pairs
 		if d.get("i") is Array:
@@ -93,7 +98,7 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 		_tell(nick, hello)
 		for pair: Array in pairs:
 			if nick in pair:
-				_tell(nick, {"op": "h_hand", "nick": pair[0], "to": pair[1]})
+				_tell(nick, _pair(pair[1]))
 		if place == "store":
 			send.call(nick, {"op": "h_tv", "all": matches})
 		return
@@ -107,6 +112,8 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			var go := _clean(d)
 			if not go.is_empty() and hands.has(nick) and d.get("w") != true:
 				_part(nick)              # their own click: they have pulled the hand away
+			if not go.is_empty() and d.get("w") != true:
+				_stop(nick)
 			if go.get("k", "") == "exit" and go["i"] == "jake" and _jake_taken(nick, now):
 				send.call(nick, {"op": "h_go", "r": "busy", "i": "jake"})
 			elif not go.is_empty():
@@ -119,9 +126,14 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			_part(nick)
 			if to != nick and players.has(to) and players[to]["p"] == p["p"]:
 				_part(to)
-				hands[to] = nick
-				send.call(nick, {"op": "h_hand", "nick": nick, "to": to})
-				_tell(nick, {"op": "h_hand", "nick": nick, "to": to})
+				var led := nick if d.get("h") == true else to
+				hands[led] = to if led == nick else nick
+				if d.get("h") == true:
+					heads[led] = true
+				send.call(nick, _pair(led))
+				_tell(nick, _pair(led))
+		"h_act":
+			_act(nick, d, now)
 		"h_pie":
 			if now - int(neptr["pie"].get(p["p"], -PIE)) >= PIE:
 				neptr["pie"][p["p"]] = now
@@ -134,12 +146,65 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 				_tell(nick, {"op": "h_say", "nick": nick, "text": text})
 
 
+func _pair(led: String) -> Dictionary:
+	var d := {"op": "h_hand", "nick": hands[led], "to": led}
+	if heads.has(led):
+		d["h"] = true
+	return d
+
+
+## Together with another one who is there.
+func _act(nick: String, d: Dictionary, now: int) -> void:
+	var p: Dictionary = players[nick]
+	var k := str(d.get("k", ""))
+	if k == "stop":
+		_stop(nick)
+	elif k == "pick":
+		for g: Dictionary in games:
+			var i: int = g["who"].find(nick)
+			if i < 0 or not d.get("v") is int or g["v"][i] > 0:
+				continue
+			g["v"][i] = clampi(d["v"], 1, 3)
+			if g["v"][0] > 0 and g["v"][1] > 0:
+				var say := {"op": "h_act", "k": "fight", "nick": g["who"][0], "to": g["who"][1], "v": g["v"]}
+				if g["v"][0] == g["v"][1]:
+					g["v"] = [0, 0]      # once more
+				else:
+					games.erase(g)
+				send.call(nick, say)
+				_tell(nick, say)
+			return
+	elif k in ACTS:
+		var to := str(d.get("to", ""))
+		if to == nick or not players.has(to) or players[to]["p"] != p["p"] or now - int(p.get("act", -ACT)) < ACT:
+			return
+		p["act"] = now
+		_stop(nick)
+		_stop(to)
+		if k == "game":
+			games.append({"who": [nick, to], "v": [0, 0]})
+		var say := {"op": "h_act", "k": k, "nick": nick, "to": to}
+		send.call(nick, say)
+		_tell(nick, say)
+
+
+## This one plays no longer.
+func _stop(nick: String) -> void:
+	for g: Dictionary in games.duplicate():
+		if nick in g["who"]:
+			games.erase(g)
+			if players.has(nick):
+				send.call(nick, {"op": "h_act", "k": "stop", "nick": nick})
+				_tell(nick, {"op": "h_act", "k": "stop", "nick": nick})
+
+
 ## This one holds nobody's hand any more; those in the places of both hear it.
 func _part(nick: String) -> void:
 	for led: String in hands.keys():
 		if led == nick or hands[led] == nick:
 			var both := [led, hands[led]]
 			hands.erase(led)
+			heads.erase(led)
 			var places := both.filter(func(o): return players.has(o)).map(func(o): return players[o]["p"])
 			for other: String in players:
 				if players[other]["p"] in places:
@@ -203,6 +268,7 @@ func _away(now: int) -> bool:
 
 func leave(nick: String) -> void:
 	_part(nick)
+	_stop(nick)
 	_out(nick)
 	players.erase(nick)
 
@@ -304,7 +370,7 @@ func _ice(nick: String, d: Dictionary, now: int) -> void:
 
 func _clean(d: Dictionary) -> Dictionary:
 	match str(d.get("k", "")):
-		"go", "hit":
+		"go", "hit", "burn":
 			if d.get("x") is int and d.get("y") is int:
 				return {"op": "h_go", "k": str(d["k"]), "z": str(d.get("z", "")).left(16), "x": clampi(d["x"], 0, 4000), "y": clampi(d["y"], 0, 4000)}
 		"seat", "exit":

@@ -1,0 +1,501 @@
+extends RefCounted
+## What two players do together in the house (house.gd): the little squares over a player one has clicked, and what they
+## begin: their hands clap, they hug, one sits on the head of the other, one pushes the other into the pond, and stone,
+## scissors, paper. The poses are in house_limbs.gd, the drawings in house_deeds.gd; the messages are over _send in house.gd.
+##
+## Every game shows it by itself from the moment it hears of it. Something is counted every frame only while a game of
+## stone, scissors, paper is on; the drawings that fly are moved by tweens.
+
+const Deeds = preload("res://scripts/ui/house/house_deeds.gd")
+const Places = preload("res://scripts/ui/house/house_places.gd")
+const Walk = preload("res://scripts/ui/house/house_walk.gd")
+const Limbs = preload("res://scripts/ui/house/house_limbs.gd")
+const HouseAvatar = preload("res://scripts/ui/house/house_avatar.gd")
+const UI = preload("res://scripts/ui/ui_kit.gd")
+const TouchInput = preload("res://scripts/ui/touch_input.gd")
+const NAMES := ["", "stone", "scissors", "paper"]      # each one beats the next, the last one the first
+const THINK := 15.0                  # seconds to choose, then nobody plays
+const MEET := 8.0                    # ... to come to each other
+const OVER := 6.0                    # ... from the choice till all is over
+const AGAIN := 3.0                   # ... till they choose once more after the same
+const GAP := 5.0                     # between two squares
+const SHOVE := 0.33                  # the moment of the push
+
+var h                                # house.gd
+var games: Array = []                # {"a", "b", "at", "ready", "since", "go", "v": [a's, b's], "bot"}
+var _row: Array = []                 # the three squares over us while we choose
+
+
+func _init(house) -> void:
+	h = house
+
+
+# ================================================================ what one can do
+
+## Does it stand on a floor (it does not sit, lie or swim)?
+func stands(a: HouseAvatar) -> bool:
+	return a.walk != null and a.walk.end["seat"] == "" and a.walk.end["zone"] not in ["bed", "pond"] and a.on_head == null
+
+
+## The water beside this one, INF: there is none near.
+func _water(a: HouseAvatar) -> Vector2:
+	if not Places.ALL[h.place]["zones"].has("pond") or a.walk == null or a.walk.end["zone"] != "floor" or not stands(a):
+		return Vector2.INF
+	var p := Walk.nearest(h.place, "pond", a.base)
+	return p if p.distance_to(a.base) < a.d * 1.35 else Vector2.INF
+
+
+## The squares for this player.
+func can(a: HouseAvatar) -> Array:
+	var me: HouseAvatar = h.me
+	if a.on_head == me or me.on_head == a:
+		return ["loose"]
+	var all := ["hold"]
+	if h._led(me) == h._key(a):
+		all = ["loose"]
+	elif h._leader(me) == h._key(a):
+		all = ["loose", "hold"]
+	if a.on_head != null:
+		return []                        # up there nobody reaches them
+	all.append("five")
+	if a.carries == null and a.walk.end["zone"] != "bed":
+		all.append("head")
+	all.append_array(["hug", "game"])
+	if _water(a) != Vector2.INF and not a.moving(h.clock) and h._gap(me, a) < 2.8:
+		all.append("push")
+	return all
+
+
+## A row of squares; `then` is called with the one that is clicked.
+func row(names: Array, side: float, then: Callable) -> Control:
+	var box := Control.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.z_index = 4080
+	box.size = Vector2(names.size() * (side + GAP) - GAP, side)
+	for i in names.size():
+		var b := Deeds.new(names[i], side)
+		b.position = Vector2(i * (side + GAP), 0)
+		b.live()
+		b.picked.connect(func(): then.call(names[i]))
+		box.add_child(b)
+	return box
+
+
+static func side() -> float:
+	return Deeds.side * (1.25 if TouchInput.finger else 1.0)
+
+
+# ================================================================ on the way to them
+
+## Where we go for it. {}: we are where we should be.
+func goal(what: String, a: HouseAvatar) -> Dictionary:
+	var me: HouseAvatar = h.me
+	var e: Dictionary = a.walk.end
+	if what == "push":
+		var by := (a.base - _water(a)).normalized()
+		return {"k": "go", "zone": "floor", "p": Walk.nearest(h.place, "floor", a.base + by * a.d * 0.98).round()}
+	if what == "game" and not stands(a):
+		# they come down to us
+		var from: Vector2 = Places.seat_of(h.place, e["seat"])["from"] if e["seat"] != "" else e["p"]
+		var lift := Places.lift(h.place, Places.seat_of(h.place, e["seat"])["zone"] if e["seat"] != "" else e["zone"])
+		return {"k": "go", "zone": "floor", "p": Walk.nearest(h.place, "floor", from + Vector2(a.d * 0.8, lift)).round()}
+	return h._beside({"k": "seat", "id": e["seat"]} if e["seat"] != "" else {"k": "go", "zone": e["zone"], "p": e["p"]}, a, me)
+
+
+## Are we near enough for it?
+func near(what: String, a: HouseAvatar, tries: int) -> bool:
+	var me: HouseAvatar = h.me
+	if what == "hold":
+		return h._gap(me, a) < (h.HAND_NEAR if me.moving(h.clock) or tries < 1 else 2.3) and me.walk.end["zone"] == a.walk.end["zone"]
+	if me.moving(h.clock) or a.moving(h.clock):
+		return false
+	if what == "push":
+		var w := _water(a)
+		return w != Vector2.INF and h._gap(me, a) < 1.7 and (a.base - w).dot(me.base - a.base) > 0.0
+	if what == "game":
+		return stands(me) and (tries > 0 if not stands(a) else h._gap(me, a) < 1.8)
+	return h._gap(me, a) < (1.45 if tries < 1 else 2.0) and (absf(me.base.x - a.base.x) > a.d * 0.45 or tries > 1)
+
+
+## We are with them: it begins; online when the server says it to all.
+func ask(what: String, a: HouseAvatar) -> void:
+	match what:
+		"hold":
+			h._join_hands(h._key(h.me), h._key(a))
+			h._send({"op": "h_hand", "to": a.nick})
+		"head":
+			h._join_hands(h._key(a), h._key(h.me), true)
+			h._send({"op": "h_hand", "to": a.nick, "h": true})
+		_:
+			if h._joined:
+				h._send({"op": "h_act", "k": what, "to": a.nick})
+			else:
+				act(what, h.me, a)
+
+
+# ================================================================ it happens
+
+func act(what: String, a: HouseAvatar, b: HouseAvatar, tries := 0) -> void:
+	if not is_instance_valid(a) or not is_instance_valid(b) or a == b or a.walk == null or b.walk == null or a.place != h.place or b.place != h.place:
+		return
+	if what != "game" and tries < 8 and [a, b].any(func(x): return x.moving(h.clock) or x.has_meta("next")):
+		# the message of what they do is here a little before our picture of them has come to the other one
+		_later(0.12, func(): act(what, a, b, tries + 1))
+		return
+	if what == "game":
+		_begin(a, b)
+		return
+	if not HouseAvatar.DEEDS.has(what):
+		return
+	quit(a)
+	quit(b)
+	_pose(what, a, b)
+	if what != "push":
+		_pose(what, b, a)
+	var on: Node2D = h.scene
+	var loud := 0.0 if h.me in [a, b] else -9.0
+	match what:
+		"five":
+			_later(0.4, func():
+				var right := b.base.x > a.base.x
+				var at: Vector2 = (a.position + a.limbs.hand_at(right) + b.position + b.limbs.hand_at(not right)) * 0.5
+				_fly("clap", at, a.d * 0.75, 0.45, 0.3, 1.0)
+				UI.sfx("hit", 0.08, loud - 3.0))
+		"hug":
+			UI.sfx("floop", 0.05, loud - 6.0)
+			for i in 5:
+				_later(0.7 + i * 0.4, func():
+					var at: Vector2 = (a.base + b.base) * 0.5 + Vector2(a.d * [0.15, -0.3, 0.3, -0.1, 0.2][i], -a.d * 1.15)
+					_fly("love", at, a.d * [0.42, 0.3, 0.34, 0.4, 0.3][i], 1.1, 0.4, 1.0, Vector2(0, -a.d * 0.9)))
+		"push":
+			_later(SHOVE, func():
+				if b.place != h.place or b.walk == null or _water(b) == Vector2.INF:
+					return
+				UI.sfx("floop", 0.05, loud)
+				b.bounce(h.clock)
+				if b == h.me or not h._joined:
+					shoved(a, b))
+
+
+## Into the water, away from the one who has pushed it: its own game says where to.
+func shoved(a: HouseAvatar, b: HouseAvatar) -> void:
+	var w := _water(b)
+	var p := Walk.nearest(h.place, "pond", w + (w - a.base).normalized() * b.d * 1.1).round()
+	h._thrown(b, {"k": "hit", "zone": "pond", "p": p})
+
+
+func _pose(what: String, a: HouseAvatar, b: HouseAvatar) -> void:
+	if a.moving(h.clock) or a.on_head != null:
+		return
+	var free := [1.0 if stands(a) or a.walk.end["zone"] == "pond" else 0.0, 1.0 if stands(b) or b.walk.end["zone"] == "pond" else 0.0]
+	if what == "push":
+		free[1] = 0.0
+	var all: float = free[0] + free[1]
+	a.deed = {"k": what, "at": h.clock, "with": b, "share": free[0] / maxf(all, 1.0), "both": minf(all, 1.0), "go": -1.0, "won": 0}
+	a.limbs.idle = ""
+	a._bored_at = INF
+	a.wake()
+
+
+func _later(seconds: float, what: Callable) -> void:
+	var on: Node2D = h.scene
+	h.m.get_tree().create_timer(seconds).timeout.connect(func():
+		if is_instance_valid(on) and on == h.scene and h.is_open():
+			what.call())
+
+
+# ================================================================ stone, scissors, paper
+
+func _of(a: HouseAvatar) -> Dictionary:
+	for g: Dictionary in games:
+		if a in [g["a"], g["b"]]:
+			return g
+	return {}
+
+
+func _begin(a: HouseAvatar, b: HouseAvatar) -> void:
+	quit(a)
+	quit(b)
+	games.append({"a": a, "b": b, "at": h.clock, "ready": false, "since": INF, "go": -1.0, "v": [0, 0], "bot": INF})
+	UI.sfx("chip", 0.05, 0.0 if h.me in [a, b] else -10.0)
+	for x: HouseAvatar in [b, a]:
+		if not stands(x) and (x == h.me or not h._joined):
+			# down to the other one
+			var o: HouseAvatar = a if x == b else b
+			var to: Dictionary = h._beside({"k": "go", "zone": o.walk.end["zone"], "p": o.walk.end["p"]}, o, x)
+			to["w"] = true
+			h._led_goes(x, to)
+
+
+## This one does not play any more (it goes somewhere); `tell`: it is our own wish.
+func quit(a: HouseAvatar, tell := false) -> void:
+	var g := _of(a)
+	if g.is_empty():
+		return
+	if tell and g["go"] < 0.0:
+		h._send({"op": "h_act", "k": "stop"})
+	_end(g)
+
+
+func _end(g: Dictionary) -> void:
+	games.erase(g)
+	for x in [g["a"], g["b"]]:
+		if is_instance_valid(x):
+			if x.deed.get("k", "") == "game":
+				x.deed = {}
+				x.wake()
+			if x == h.me:
+				_no_row()
+
+
+func tick() -> void:
+	for g: Dictionary in games.duplicate():
+		if not is_instance_valid(g["a"]) or not is_instance_valid(g["b"]) or [g["a"], g["b"]].any(func(x): return x.place != h.place or x.walk == null or x.walk.exit != "" or x.on_head != null or x._hidden):
+			_end(g)
+			continue
+		var a: HouseAvatar = g["a"]
+		var b: HouseAvatar = g["b"]
+		var mine: bool = h.me in [a, b]
+		var still: bool = not a.moving(h.clock) and not b.moving(h.clock) and not a.has_meta("next") and not b.has_meta("next") and (not mine or h._next.is_empty())
+		if not g["ready"]:
+			if still and stands(a) and stands(b):
+				_ready_(g)
+			elif h.clock - g["at"] > MEET:
+				if mine:
+					h._send({"op": "h_act", "k": "stop"})
+				_end(g)
+		elif g["go"] < 0.0:
+			if not still and not (h._joined and not mine):
+				_end(g)
+			elif h.clock - g["since"] > THINK + (0.0 if mine else 3.0):
+				if mine:
+					h._send({"op": "h_act", "k": "stop"})
+				_end(g)
+			elif not h._joined and h.clock > g["bot"]:
+				g["bot"] = INF
+				for i in 2:
+					if [a, b][i] != h.me:
+						_chosen(g, i, randi_range(1, 3))
+		elif h.clock - g["go"] > (AGAIN if g["v"][0] == g["v"][1] else OVER):
+			if g["v"][0] == g["v"][1]:
+				g["go"] = -1.0
+				g["v"] = [0, 0]
+				_ready_(g)
+			else:
+				_end(g)
+	if not _row.is_empty():
+		_row_at()
+
+
+## They stand face to face with a hand up; who of them we are chooses.
+func _ready_(g: Dictionary) -> void:
+	g["ready"] = true
+	g["since"] = h.clock
+	g["bot"] = h.clock + randf_range(1.0, 2.6)
+	for x: Array in [[g["a"], g["b"]], [g["b"], g["a"]]]:
+		if x[0].deed.get("k", "") != "game":
+			_pose("game", x[0], x[1])
+		else:
+			x[0].deed["go"] = -1.0
+	if h.me in [g["a"], g["b"]]:
+		_no_row()
+		var box := row(NAMES.slice(1), side(), func(name: String): _pick(g, NAMES.find(name)))
+		h.root.add_child(box)
+		_row = [box]
+		_row_at()
+
+
+func _row_at() -> void:
+	var box: Control = _row[0]
+	var at: Vector2 = h.world.transform * (h.me.position - Vector2(0, h.me.d * 1.32))
+	box.position = (at - Vector2(box.size.x * 0.5, box.size.y)).clamp(Vector2(8, 8), h.root.size - box.size - Vector2(8, 8))
+
+
+func _no_row() -> void:
+	for box: Control in _row:
+		if is_instance_valid(box):
+			box.queue_free()
+	_row = []
+
+
+## Our choice: only this square stays, and only we see it.
+func _pick(g: Dictionary, n: int) -> void:
+	if not g in games or g["go"] >= 0.0:
+		return
+	_no_row()
+	var one := Deeds.new(NAMES[n], side())
+	one.over = true
+	one.z_index = 4080
+	h.root.add_child(one)
+	_row = [one]
+	_row_at()
+	UI.sfx("press", 0.05, -4.0)
+	if h._joined:
+		h._send({"op": "h_act", "k": "pick", "v": n})
+	else:
+		_chosen(g, 0 if g["a"] == h.me else 1, n)
+
+
+func _chosen(g: Dictionary, i: int, n: int) -> void:
+	g["v"][i] = n
+	if g["v"][0] > 0 and g["v"][1] > 0:
+		fight(g["a"], g["b"], g["v"])
+
+
+## Both have chosen: three shakes, the squares jump out, one of them wins.
+func fight(a: HouseAvatar, b: HouseAvatar, v: Array) -> void:
+	var g := _of(a)
+	if g.is_empty() or not b in [g["a"], g["b"]] or v.size() != 2 or not v.all(func(n): return n is int and n >= 1 and n <= 3):
+		return
+	if not g["ready"]:
+		_ready_(g)
+	if g["a"] != a:
+		v = [v[1], v[0]]
+		a = g["a"]
+		b = g["b"]
+	g["v"] = v.duplicate()
+	g["go"] = h.clock
+	g["bot"] = INF
+	_no_row()
+	var won: int = 0 if v[0] == v[1] else 1 if v[0] % 3 + 1 == v[1] else -1
+	for x: Array in [[a, won], [b, -won]]:
+		if x[0].deed.get("k", "") == "game":
+			x[0].deed["go"] = h.clock
+			x[0].deed["won"] = x[1]
+	var loud := 0.0 if h.me in [a, b] else -10.0
+	for i in 3:
+		_later(Limbs.SHAKE * (i + 0.5), func(): UI.sfx("place", 0.03, loud - 4.0))
+	_show(a, b, v, won, loud)
+
+
+## The drawings of the two: out of the hands, then the one breaks, cuts or covers the other.
+func _show(a: HouseAvatar, b: HouseAvatar, v: Array, won: int, loud: float) -> void:
+	var on: Node2D = h.scene
+	var d: float = a.d
+	var out := Limbs.SHAKE * 3.0 + 0.04
+	var over := func(x: HouseAvatar) -> Vector2: return x.position - Vector2(0, d * 1.62)
+	_later(out, func():
+		if not a.deed.get("k", "") == "game" and not b.deed.get("k", "") == "game":
+			return
+		UI.sfx("chip", 0.05, loud)
+		var pa: Vector2 = over.call(a)
+		var pb: Vector2 = over.call(b)
+		var two := [_prop(NAMES[v[0]], pa, d * 0.8), _prop(NAMES[v[1]], pb, d * 0.8)]
+		var tw := on.create_tween()
+		for i in 2:
+			two[i].bare = false
+			two[i].scale *= 0.2
+			var big: Vector2 = two[i].scale * 5.0
+			(tw if i == 0 else tw.parallel()).tween_property(two[i], "scale", big, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_interval(0.55)
+		if won == 0:
+			for i in 2:
+				(tw if i == 0 else tw.parallel()).tween_property(two[i], "modulate:a", 0.0, 0.35)
+			tw.tween_callback(func():
+				for t in two:
+					t.queue_free())
+			return
+		var win: Control = two[0] if won > 0 else two[1]
+		var lose: Control = two[1] if won > 0 else two[0]
+		var mid := (pa + pb) * 0.5
+		var side := signf((pa.x if won > 0 else pb.x) - mid.x)
+		if side == 0.0:
+			side = 1.0
+		tw.tween_callback(func():
+			win.bare = true
+			lose.bare = true
+			win.z_index += 1)
+		_slide(tw, lose, mid, 0.28)
+		var what: String = win.what
+		if what == "paper":
+			# over the stone, and round it
+			_slide(tw.parallel(), win, mid + Vector2(0, -d * 0.75), 0.28)
+			_slide(tw, win, mid + Vector2(0, -d * 0.02), 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			tw.tween_callback(func():
+				lose.visible = false
+				UI.sfx("place", 0.05, loud))
+			var full: Vector2 = win.scale
+			tw.tween_property(win, "scale", full * Vector2(1.25, 0.95), 0.09)
+			tw.tween_property(win, "scale", full * 1.1, 0.12)
+			tw.tween_property(win, "rotation", 0.12, 0.1)
+			tw.tween_property(win, "rotation", -0.1, 0.1)
+			tw.tween_property(win, "rotation", 0.0, 0.08)
+		elif what == "stone":
+			# down on the scissors, they fall to pieces
+			_slide(tw.parallel(), win, mid + Vector2(0, -d * 0.95), 0.3)
+			tw.tween_interval(0.08)
+			_slide(tw, win, mid + Vector2(0, -d * 0.05), 0.13).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			tw.tween_callback(func():
+				lose.visible = false
+				UI.sfx("glass_crack", 0.05, loud)
+				_fly("clap", mid, d * 1.0, 0.35, 0.4, 1.1)
+				for s in [-1.0, 1.0]:
+					var half := _prop("blade_l" if s < 0.0 else "blade_r", mid, d * 0.8)
+					_fall(half, Vector2(s * d * 0.75, d * 0.5), s * 2.2))
+			tw.tween_interval(0.45)
+		else:
+			# through the paper, snip, snip
+			var turn := -side * PI * 0.5
+			tw.parallel().tween_property(win, "rotation", turn, 0.25)
+			_slide(tw.parallel(), win, mid + Vector2(side * d * 0.72, 0), 0.28)
+			var full: Vector2 = win.scale
+			for i in 3:
+				tw.tween_property(win, "scale", full * Vector2(0.55, 1.0), 0.07)
+				tw.tween_callback(func(): UI.sfx("press", 0.1, loud - 4.0))
+				tw.tween_property(win, "scale", full, 0.07)
+				_slide(tw.parallel(), win, mid + Vector2(side * d * (0.5 - 0.2 * i), 0), 0.07)
+			tw.tween_callback(func():
+				lose.visible = false
+				for up in [true, false]:
+					_fall(_prop("half_up" if up else "half_down", mid, d * 0.8), Vector2(side * (d * 0.25 if up else -d * 0.3), d * (0.35 if up else 0.75)), side * (1.1 if up else -0.8)))
+			tw.tween_interval(0.35)
+		tw.tween_interval(0.5)
+		tw.tween_property(win, "modulate:a", 0.0, 0.3)
+		tw.tween_callback(func():
+			win.queue_free()
+			lose.queue_free()))
+	if won != 0:
+		_later(Limbs.ENDS + Limbs.FELL, func():
+			var x: HouseAvatar = b if won > 0 else a
+			if x.deed.get("k", "") == "game":
+				UI.sfx("land", 0.05, loud)
+				h.scene.dust(x.middle() + Vector2(0, d * 0.2), d))
+
+
+# ================================================================ the drawings that fly
+
+## A drawing in the picture of the place, `side` pixels of it wide.
+func _prop(what: String, at: Vector2, side: float) -> Control:
+	var p := Deeds.new(what, side * 3.0)
+	p.bare = true
+	p.pivot_offset = p.size * 0.5
+	p.scale = Vector2.ONE / 3.0
+	p.position = at - p.size * 0.5
+	p.z_index = 3990
+	h.scene.add_child(p)
+	return p
+
+
+func _slide(tw: Tween, p: Control, to: Vector2, seconds: float) -> PropertyTweener:
+	return tw.tween_property(p, "position", to - p.size * 0.5, seconds).set_trans(Tween.TRANS_SINE)
+
+
+## It grows from `from` to `to` of its size, drifts by `by` and is gone.
+func _fly(what: String, at: Vector2, side: float, seconds: float, from: float, to: float, by := Vector2.ZERO) -> void:
+	var p := _prop(what, at, side)
+	var full := p.scale
+	p.scale = full * from
+	var tw := p.create_tween()
+	tw.tween_property(p, "scale", full * to, minf(0.22, seconds * 0.5)).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(p, "position", p.position + by, seconds)
+	tw.parallel().tween_property(p, "modulate:a", 0.0, seconds * 0.45).set_delay(seconds * 0.55)
+	tw.tween_callback(p.queue_free)
+
+
+func _fall(p: Control, by: Vector2, turn: float) -> void:
+	var tw := p.create_tween()
+	tw.tween_property(p, "position:x", p.position.x + by.x, 0.65)
+	tw.parallel().tween_property(p, "position:y", p.position.y + by.y, 0.65).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+	tw.parallel().tween_property(p, "rotation", turn, 0.65)
+	tw.parallel().tween_property(p, "modulate:a", 0.0, 0.25).set_delay(0.45)
+	tw.tween_callback(p.queue_free)

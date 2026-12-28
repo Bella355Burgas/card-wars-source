@@ -34,10 +34,11 @@ const AWAY := [0, 6300, 9750, 13200, 13200]      # ms Jake is upstairs with some
 const PLACES_UP := ["street", "store", "kitchen", "living", "bedroom", "living", "kitchen", "store"]
 const SLOT := 300000                 # ms НЕПТР is in one place (house_neptr.gd)
 const PIE := 5000                    # ms between two pies that somebody has asked him for
+const AGAIN := 1300                  # ms between two throws of one who stays on the die
 const DIE := "die"                   # the D100 of the living room
 const RAIN := 18000                  # ms: 1 on it, the cloud (house_fate.gd); it comes RAINS after the h_go
 const RAINS := 2700
-const FLIES := 26000                 # ms: 100 on it, the wings, the longest
+const FLIES := 28000                 # ms: 100 on it, the wings, the longest
 var next_roll := 0                   # tests: the next number
 
 var send := Callable()
@@ -645,6 +646,10 @@ func _go(nick: String, now: int) -> void:
 	var go: Dictionary = p["wait"]
 	p["wait"] = {}
 	p["go"] = now
+	if go["k"] == "seat" and go["i"] == DIE:
+		if p["at"].get("i", "") == DIE and now - int(p.get("threw", -AGAIN)) < AGAIN:
+			return
+		p["threw"] = now
 	if go["k"] == "seat":
 		for other: String in players:
 			var o: Dictionary = players[other]

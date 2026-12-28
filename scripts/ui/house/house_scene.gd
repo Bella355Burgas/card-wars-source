@@ -595,6 +595,11 @@ func result(number: int) -> void:
 		_result = number
 
 
+## Do its numbers still run?
+func rolling() -> bool:
+	return _running
+
+
 func _show_number(n: int, c: Color) -> void:
 	_number.text = str(n)
 	_number.add_theme_color_override("font_color", c)

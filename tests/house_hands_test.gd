@@ -99,5 +99,14 @@ func _initialize() -> void:
 	_ok("comes down to play", room.games.size() == 1)
 	room.handle("b", {"op": "h_go", "k": "go", "z": "floor", "x": 5, "y": 5}, t + 8500)
 	_ok("goes away: over", room.games.is_empty() and _last("a", "h_act") == {"op": "h_act", "k": "stop", "nick": "b"})
+	# the die: who stays on it cannot throw again before the last number is there
+	room.handle("a", {"op": "h_in", "p": "living", "e": ""}, 200000)
+	var throws := func() -> int: return got["a"].filter(func(d): return d.get("r") == "roll").size()
+	for ms in [0, 250, 500, 750, 1000, 1250]:
+		room.handle("a", {"op": "h_go", "k": "seat", "i": "die"}, 203000 + ms)
+		room.tick(203000 + ms)
+	_ok("one throw out of six", throws.call() == 1, str(throws.call()))
+	room.handle("a", {"op": "h_go", "k": "seat", "i": "die"}, 203000 + 1700)
+	_ok("... and then the next one", throws.call() == 2, str(throws.call()))
 	print("fails=%d" % fails)
 	quit(fails)

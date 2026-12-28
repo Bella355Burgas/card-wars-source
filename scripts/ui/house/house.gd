@@ -956,6 +956,8 @@ func _here() -> Array:
 func go(goal: Dictionary, must := false) -> void:
 	if goal.is_empty() or busy or me.walk == null or clock < _held or (_watching() or play.locked(me) or fate.holds(me)) and not must:
 		return
+	if goal["k"] == "seat" and goal["id"] == "die" and scene.rolling():
+		return                           # one throw at a time: first the number of the last one
 	if me.sits:
 		if goal.get("id", "") != "jake":
 			_get_off(me, goal)
@@ -2395,7 +2397,8 @@ func _gone(a: HouseAvatar) -> void:
 ##        not more often than once in PIE there.
 ##   The die ("i": "die") is thrown by the server at every h_go to it: the others get "n" (1..100) in that h_go, we get
 ##        <- {"op": "h_go", "r": "roll", "i": "die", "n"}. It is never "taken" for the one who comes: the one who sits
-##           on it gets "taken" and makes room.
+##           on it gets "taken" and makes room. Who sits on it throws again only when the last number is there: an h_go to it
+##           less than AGAIN = 1.3 s after their last one is dropped.
 ##        1 brings a cloud (house_fate.gd): it hangs over them RAIN = 18 s, wherever they go. h_in has "rain": ms since it came, the
 ##           server passes it on in that h_in and in the rows of h_room ("rain": ms ago; before the first h_in: 2.7 s after the h_go).
 ##        100 brings wings: 1.9 s after the landing they fly through the whole house and back onto the die (house_flight.gd). Each

@@ -1,17 +1,17 @@
 extends RefCounted
 ## 100 on the die: with wings through the whole house and back to the die. Each part of the flight is a way through one place
-## that goes in at one edge of the picture and out at another, as the ladders do; house_places.gd gives them out as exits
+## that goes in and out where one climbs: along the boards of the trunk, through the hole of the ladder and the hatch over it; house_places.gd gives them out as exits
 ## "fly0".."fly6", so nothing new goes over the net: the game says h_in with "e": "fly1" and all there see it fly in.
 
 ## [the place, seconds, the edge it leaves over is up, its way: x, y of its feet, how big it is]
 const STAGES := [
-	["living", 4.2, true, [Vector3(349, 650, 82), Vector3(349, 596, 84), Vector3(420, 560, 90), Vector3(640, 640, 104), Vector3(900, 610, 108), Vector3(1010, 470, 100), Vector3(860, 350, 88), Vector3(610, 340, 84), Vector3(470, 460, 90), Vector3(660, 590, 104), Vector3(960, 470, 104), Vector3(1060, 200, 100), Vector3(1080, -90, 100)]],
-	["bedroom", 3.1, false, [Vector3(1180, 1580, 200), Vector3(1080, 1230, 190), Vector3(800, 960, 170), Vector3(690, 690, 150), Vector3(950, 500, 140), Vector3(1400, 470, 140), Vector3(1790, 640, 150), Vector3(1780, 930, 165), Vector3(1430, 990, 175), Vector3(1190, 1190, 190), Vector3(1150, 1640, 200)]],
-	["living", 1.3, false, [Vector3(1080, -40, 100), Vector3(960, 290, 96), Vector3(740, 470, 98), Vector3(850, 640, 106), Vector3(1010, 890, 112)]],
-	["kitchen", 2.7, false, [Vector3(600, -40, 84), Vector3(520, 250, 82), Vector3(360, 430, 88), Vector3(560, 600, 100), Vector3(890, 540, 98), Vector3(1010, 330, 86), Vector3(790, 230, 80), Vector3(560, 360, 86), Vector3(450, 560, 96), Vector3(440, 860, 100)]],
-	["store", 2.9, true, [Vector3(1500, -40, 100), Vector3(1370, 300, 98), Vector3(1010, 470, 100), Vector3(620, 420, 96), Vector3(330, 540, 102), Vector3(390, 770, 116), Vector3(830, 830, 122), Vector3(1270, 740, 116), Vector3(1470, 470, 104), Vector3(1520, 180, 100), Vector3(1520, -90, 100)]],
-	["kitchen", 1.1, true, [Vector3(440, 860, 100), Vector3(530, 580, 94), Vector3(720, 390, 86), Vector3(640, 160, 82), Vector3(600, -80, 82)]],
-	["living", 3.1, true, [Vector3(1010, 890, 112), Vector3(1050, 640, 106), Vector3(860, 400, 92), Vector3(540, 370, 86), Vector3(300, 440, 84), Vector3(320, 580, 83), Vector3(349, 640, 82), Vector3(349, 650, 82)]]]
+	["living", 4.4, true, [Vector3(349, 650, 82), Vector3(349, 596, 84), Vector3(420, 560, 90), Vector3(640, 640, 104), Vector3(900, 610, 108), Vector3(1010, 470, 100), Vector3(860, 350, 88), Vector3(610, 340, 84), Vector3(470, 460, 90), Vector3(640, 620, 106), Vector3(920, 690, 122), Vector3(1095, 650, 130), Vector3(1165, 480, 134), Vector3(1247, 320, 138), Vector3(1215, 110, 140), Vector3(1235, -90, 142)]],
+	["bedroom", 3.4, false, [Vector3(1150, 1640, 204), Vector3(1205, 1370, 198), Vector3(1310, 1170, 190), Vector3(1440, 1030, 178), Vector3(1290, 890, 166), Vector3(900, 900, 164), Vector3(690, 690, 150), Vector3(950, 500, 140), Vector3(1400, 470, 140), Vector3(1790, 640, 150), Vector3(1790, 900, 165), Vector3(1600, 1010, 174), Vector3(1400, 1100, 184), Vector3(1230, 1310, 194), Vector3(1150, 1660, 204)]],
+	["living", 1.4, false, [Vector3(1235, -90, 142), Vector3(1205, 110, 140), Vector3(1250, 300, 138), Vector3(1175, 490, 134), Vector3(1100, 670, 130), Vector3(1125, 960, 138)]],
+	["kitchen", 3.4, false, [Vector3(465, -40, 64), Vector3(512, 110, 67), Vector3(545, 240, 72), Vector3(575, 390, 80), Vector3(720, 560, 98), Vector3(930, 520, 98), Vector3(1010, 330, 86), Vector3(800, 230, 80), Vector3(640, 370, 84), Vector3(500, 470, 78), Vector3(410, 425, 63), Vector3(388, 480, 59), Vector3(384, 582, 59)]],
+	["store", 3.2, true, [Vector3(1548, 120, 84), Vector3(1530, 270, 88), Vector3(1400, 450, 98), Vector3(1010, 480, 100), Vector3(620, 420, 96), Vector3(330, 540, 102), Vector3(390, 770, 116), Vector3(830, 830, 122), Vector3(1230, 720, 114), Vector3(1440, 480, 98), Vector3(1530, 290, 88), Vector3(1548, 120, 84)]],
+	["kitchen", 2.0, true, [Vector3(384, 582, 59), Vector3(388, 480, 59), Vector3(412, 425, 63), Vector3(510, 470, 78), Vector3(600, 390, 80), Vector3(545, 240, 72), Vector3(512, 110, 67), Vector3(465, -60, 64)]],
+	["living", 3.2, true, [Vector3(1125, 960, 138), Vector3(1100, 680, 130), Vector3(1000, 540, 112), Vector3(820, 400, 92), Vector3(540, 370, 86), Vector3(300, 440, 84), Vector3(320, 580, 83), Vector3(349, 640, 82), Vector3(349, 650, 82)]]]
 const LAST := 6
 
 static var _ways := {}
@@ -47,6 +47,10 @@ static func at(n: int, k: float) -> Vector3:
 	var way: Array = _ways[n]
 	if n == 0:
 		k = 0.045 * smoothstep(0.0, 0.3, k) + 0.955 * pow(clampf((k - 0.24) / 0.76, 0.0, 1.0), 1.35)
+	elif n == 3:
+		k = 1.0 - pow(1.0 - k, 1.45)     # slower into the hole, and out of it
+	elif n == 5:
+		k = pow(k, 1.4)
 	elif n == LAST:
 		k = 1.0 - pow(1.0 - k, 1.7)
 	var to: float = k * way[1][-1]
@@ -59,3 +63,13 @@ static func wings(n: int, k: float) -> float:
 	if n == 0:
 		return smoothstep(0.06, 0.24, k)
 	return 1.0 - smoothstep(0.86, 1.0, k) if n == LAST else 1.0
+
+
+## In the hole of the kitchen and in the hatch of the store it is behind their edge: that front part, the line of the floor under
+## it, and how much of the light comes out ("shine").
+static func under(n: int, k: float, p: Vector3) -> Dictionary:
+	if (n == 3 and k > 0.5 or n == 5 and k < 0.5) and p.x < 430.0 and p.y > 440.0:
+		return {"z": "edge", "g": 430.0, "shine": 1.0 - smoothstep(478.0, 560.0, p.y)}
+	if n == 4 and p.x > 1450.0 and p.y < 285.0:
+		return {"z": "hatch", "g": 655.0, "shine": smoothstep(125.0, 240.0, p.y)}
+	return {}

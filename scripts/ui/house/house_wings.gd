@@ -126,7 +126,7 @@ func gone() -> void:
 func tick(now: float, d: float, s: Dictionary, pose: Dictionary) -> void:
 	var much: float = s["wings"]
 	visible = much > 0.01
-	_dust.emitting = visible
+	_dust.emitting = visible and s["shine"] > 0.5
 	if not visible:
 		ring().visible = false
 		return
@@ -135,7 +135,8 @@ func tick(now: float, d: float, s: Dictionary, pose: Dictionary) -> void:
 	scale = Vector2.ONE * k
 	# strong beats when it climbs, long ones when it glides
 	var beat := sin(now * (11.0 + 4.0 * clampf(-s["rises"], -0.4, 1.0)))
-	var grown := much * (1.0 + 0.25 * sin(much * PI))
+	# folded where it is narrow
+	var grown := much * (1.0 + 0.25 * sin(much * PI)) * (0.45 + 0.55 * float(s["shine"]))
 	var lean: float = s["lean"]
 	for i in 2:
 		var side := i * 2.0 - 1.0
@@ -145,9 +146,9 @@ func tick(now: float, d: float, s: Dictionary, pose: Dictionary) -> void:
 		w.scale = 0.84 * Vector2(side * (0.86 + 0.14 * beat) * near, 1.0) * grown
 		w.rotation = side * (0.1 - 0.42 * beat) + pose["turn"] * 0.6
 	_glow.scale = Vector2.ONE * (0.7 + 0.3 * much) * (1.0 + 0.04 * sin(now * 5.0))
-	_glow.modulate.a = much
+	_glow.modulate.a = much * s["shine"]
 	_rays.rotation = now * 0.35
-	_rays.modulate.a = much * (0.8 + 0.2 * sin(now * 3.1))
+	_rays.modulate.a = much * s["shine"] * (0.8 + 0.2 * sin(now * 3.1))
 	_ring.visible = true
 	_ring.modulate.a = much
 	_ring.scale = scale * grown

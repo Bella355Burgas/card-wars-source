@@ -349,6 +349,20 @@ func _die() -> void:
 		if i == 0:
 			await _wait(0.3)
 			await _shot("die")
+	# clicks without end: one number for each jump, never the next jump before it
+	var had: int = h.scene.rolled.size()
+	var began: float = h.clock
+	var jumps := 0
+	var last = h.me.walk
+	while h.clock < began + 5.0:
+		await _tap(Vector2(349, 680))
+		if h.me.walk != last:
+			last = h.me.walk
+			jumps += 1
+			_ok("a new jump only after the number", h.scene.rolled.size() == had + jumps - 1, "%d %d" % [jumps, h.scene.rolled.size() - had])
+	await _rest()
+	await _until(func(): return not h.scene.rolling())
+	_ok("as many numbers as jumps", jumps > 1 and h.scene.rolled.size() == had + jumps, "%d %d" % [jumps, h.scene.rolled.size() - had])
 	_ok("not the same number again and again", h.scene.rolled.any(func(n): return n != h.scene.rolled[0]), str(h.scene.rolled))
 	h.scene.rock(h.clock, 100)
 	await _wait(1.15)

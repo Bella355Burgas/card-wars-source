@@ -271,6 +271,7 @@ func close() -> void:
 	me = null
 	_say = null
 	_menu = null
+	_voices.clear()                      # they go with the layer
 	# only the way back is kept: the bedroom
 	for p: String in textures.keys():
 		if p != "bedroom":
@@ -303,8 +304,9 @@ func _show(p: String) -> void:
 	scene.setup(p, _texture(p), menu_shot)
 	world.add_child(scene)
 	if scene.tree != null:
-		for v: AudioStreamPlayer in _voices.values():
-			v.stop()                # what somebody was shouting behind us
+		for v in _voices.values():
+			if is_instance_valid(v):
+				v.stop()            # what somebody was shouting behind us
 		scene.tree.over(self, Scene.TOP)
 		scene.neptr.away = func(): return clock - king_at < 30.0
 	scene.neptr.asks = func(): return _here().filter(func(a): return a.visible and not a._hidden and a.walk != null and a.rides == null and not a.sits and a.walk.exit == "" and not _rides(a))
@@ -341,8 +343,8 @@ func _sound(path: String, db: float, voice := false) -> void:
 	var sfx = m.get_node("/root/Sfx")
 	if voice and not sfx.voices_on or not ResourceLoader.exists(path):
 		return
-	var v: AudioStreamPlayer = _voices.get(path)
-	if v == null or not is_instance_valid(v):
+	var v: AudioStreamPlayer = _voices[path] if is_instance_valid(_voices.get(path)) else null
+	if v == null:
 		v = AudioStreamPlayer.new()
 		v.max_polyphony = 3
 		v.bus = sfx._voice.bus

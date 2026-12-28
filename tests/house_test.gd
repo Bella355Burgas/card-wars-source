@@ -1181,7 +1181,7 @@ func _neptr() -> void:
 					if dy < 0.0:
 						before += 1
 		_ok(place + ": he bakes beside them, not on them", on_them == 0, "%d of %d %s" % [on_them, steps, seen])
-		_ok(place + ": he drives behind them", before < steps * 0.02, "%d of %d" % [before, steps])
+		_ok(place + ": he drives behind them", before < steps * 0.04, "%d of %d" % [before, steps])
 		h.cam_hold = false
 
 

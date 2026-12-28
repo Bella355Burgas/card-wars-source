@@ -46,7 +46,32 @@ func _run() -> void:
 	h.me.set_player("Финн", _face(0), true)
 	var Sh = h.Scene.Shelby
 	Sh.off = false
-	if part == "hit":
+	if part == "again":
+		# out of the house and in again, with sounds, Shelby and the snail in use: every place is whole, the New Year room too
+		h.Scene.Snail.off = false
+		h.fakes = true
+		for turn in 3:
+			for sound: String in ["ding", "pop", "throw", "splat", "laugh"]:
+				h._neptr_says(sound)
+			h._marcy_says("hiss")
+			for x: Array in [["kitchen", "trunk"], ["tree", "back"], ["street", "door"], ["tree", "back"], ["living", "boards"]]:
+				await _to(x[0], x[1])
+				var full: bool = h.scene != null and h.scene.place == x[0] and h.me.get_parent() == h.scene.players and h.scene.neptr.asks.is_valid()
+				_ok("%d %s: whole" % [turn, x[0]], full and (x[0] != "tree" or h.scene.tree != null and h.scene.tree.h != null))
+				if x[0] == "tree":
+					await _shot("tree_%d" % turn)
+			h.worm._take(h.me)
+			await _wait(0.2)
+			if turn == 1:
+				h.worm.down()
+				await _wait(0.4)
+			h.close()
+			await _wait(0.4)
+			h.open()
+			await h.entered
+			await _wait(0.3)
+			_ok("%d: in again" % turn, h.is_open() and h.me.walk != null)
+	elif part == "hit":
 		# a real pie, and ice where it lands: Shelby flies off the head, the snail out of the arms
 		h.Scene.Neptr.off = false
 		_at_stay(8002, 40.0)

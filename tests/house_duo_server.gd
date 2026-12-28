@@ -9,6 +9,7 @@ const Room := preload("res://tests/house_room.gd")
 const Assets := preload("res://scripts/dev_assets.gd")
 const Account := preload("res://scripts/net/account.gd")
 const Avatar := preload("res://scripts/net/avatar.gd")
+const Load := preload("res://tests/house_duo_load.gd")
 const FACES := "user://duo_faces"
 const AFK := {"Пупырка": "lsp", "Ледышка": "ice_king"}
 const HEROES := ["marceline", "pb", "gunter", "lemongrab"]
@@ -22,14 +23,20 @@ var room := Room.new()
 var faces := {}                      # nick -> {"av", "data"}
 var afk: Array = []                  # the processes of those who sit there
 var last := FIRST
-var talks := 0
+var version: Dictionary = Load.list()      # house_duo_load.gd: what this folder is, given out to the friend
+var _looks := 0
 
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--port="):
 			port = int(a.get_slice("=", 1))
-	if tcp.listen(port) != OK:
+	# started anew after an update: the one from before still goes
+	for i in (40 if OS.get_cmdline_user_args().has("--again") else 0):
+		if tcp.listen(port) == OK:
+			break
+		OS.delay_msec(250)
+	if not tcp.is_listening() and tcp.listen(port) != OK:
 		print("DUO the server runs already")
 		quit()
 		return
@@ -73,7 +80,7 @@ func _process(_delta: float) -> bool:
 	while tcp.is_connection_available():
 		var ws := WebSocketPeer.new()
 		ws.inbound_buffer_size = 256 * 1024
-		ws.outbound_buffer_size = 256 * 1024
+		ws.outbound_buffer_size = 2 * 1024 * 1024
 		ws.accept_stream(tcp.take_connection())
 		links.append({"ws": ws, "nick": "", "at": now})
 	for l in links.duplicate():
@@ -93,6 +100,13 @@ func _process(_delta: float) -> bool:
 			if d is Dictionary:
 				_hears(l, d, now)
 	room.tick(now)
+	if now > _looks:
+		_looks = now + 2000
+		if int(Load.list()["v"]) != int(version["v"]):
+			print("DUO a new version, once more")
+			OS.create_process(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), "-s", "res://tests/house_duo_server.gd", "--", "--port=%d" % port, "--again"] + (["--alone"] if afk.is_empty() else []))
+			quit()
+			return false
 	if links.any(func(l): return l["nick"] != "" and not AFK.has(l["nick"])):
 		last = now + EMPTY
 	if now > last:
@@ -127,6 +141,18 @@ func _hears(l: Dictionary, d: Dictionary, now: int) -> void:
 			print("DUO %s is here" % nick)
 		"ping":
 			say.call({"op": "pong", "n": links.filter(func(o): return o["nick"] != "").size()})
+		"duo_hello":
+			say.call({"op": "duo_hello", "v": version["v"]})
+		"duo_files":
+			say.call({"op": "duo_files", "v": version["v"], "files": version["files"]})
+		"duo_get":
+			var path := str(d.get("f", ""))
+			if not Load.good(path) or not version["files"].has(path) or not d.get("at") is int:
+				return
+			var f := FileAccess.open("res://" + path, FileAccess.READ)
+			if f != null:
+				f.seek(clampi(d["at"], 0, f.get_length()))
+				say.call({"op": "duo_part", "f": path, "at": d["at"], "data": f.get_buffer(Load.PART)})
 		"acc_token":
 			var nick := _nick(d.get("token"))
 			say.call({"op": "acc_token_error", "r": "token"} if nick == "" else {"op": "acc_token", "nick": nick, "av": _face(nick)["av"]})

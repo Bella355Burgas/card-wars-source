@@ -1001,13 +1001,23 @@ func _james() -> void:
 					bad.append([snappedf(i * 0.05, 0.1), p])
 		_ok("visit %d: he rolls round what stands there" % n, bad.is_empty(), str(bad.slice(0, 4)))
 		_ok("visit %d: he is never too fast" % n, worst < 7.0, str(worst))
+		# he never gets off his ball: always right over it, and on it when he does not jump
+		var off := []
+		J.number = n
+		for i in 2900:
+			h.scene.james.tick(i * 0.1, i * 0.1)
+			var J_ = h.scene.james
+			var middle: Vector2 = J_._him.transform * J.HEART - (J.HEART - J.FEET)
+			if absf(middle.x) > 1.0 or middle.y > 70.0 or J_.air <= 0.0 and middle.y < -40.0:
+				off.append([i * 0.1, middle])
+		_ok("visit %d: he is always on his ball" % n, off.is_empty(), str(off.slice(0, 3)))
 	var plan: Dictionary = J.plan(4)
 	var spin: float = absf(plan["roll"][100] - plan["roll"][0])
 	h.zoom = 1.0
 	h.cam = h._clamped(h.scene.data["focus"], 1.0)
 	h._apply_camera()
 	# every act once: its pictures one after the other
-	var acts := {"round the pond": [2.0, 5.8, 7.3, 10.4], "over the water": [3.6, 5.5, 6.95, 9.0], "over the pond": [2.45, 3.3, 4.8, 7.2], "over the bushes": [3.4, 4.0, 8.5, 9.3], "the ball runs away": [1.2, 2.9, 3.8, 6.1], "close to us": [2.8, 3.9], "behind the feeder": [5.6, 9.8], "the ball bounces": [1.4, 2.2], "twice over": [1.2, 1.5]}
+	var acts := {"round the pond": [2.0, 5.8, 7.3, 10.4], "over the water": [3.6, 5.5, 6.95, 9.0], "along the pond": [3.4, 3.75, 4.8, 7.2], "round the bushes": [3.6, 3.85, 8.6, 12.9], "there and back": [0.5, 2.6, 3.8, 5.7], "close to us": [2.8, 3.9], "behind the feeder": [5.6, 9.8], "the ball bounces": [1.4, 2.2], "twice over": [1.2, 1.5]}
 	h.clock += 400.0
 	for a: String in acts:
 		var act: Dictionary = {}

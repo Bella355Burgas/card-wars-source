@@ -665,7 +665,7 @@ func at(t: float) -> Dictionary:
 		return {"p": top, "g": Places.ALL[place]["size"].y * 0.8, "h": 0.0, "d": l["d"], "turn": 0.0, "squash": 0.0, "z": under_ if place == "kitchen" and top.y > 474.0 else "ride", "leg": i, "firm": true, "bare": true, "hide": t - l["t"] < 0.09}
 	if l["kind"] == "swing":
 		var turn := -Swing.angle(t - l["t"])
-		return {"p": Swing.hole(t - l["t"]) + Vector2(0, Swing.WIDE * 0.5), "g": 879.0, "h": 0.0, "d": Swing.WIDE, "turn": turn, "squash": 0.0, "z": "top", "leg": i, "firm": true, "bare": true}
+		return {"p": Swing.hole(t - l["t"]) + Vector2(0, Swing.WIDE * 0.5), "g": 879.0, "h": 0.0, "d": Swing.WIDE, "turn": turn, "squash": 0.0, "z": "swing", "leg": i, "firm": true, "bare": true}
 	if l["kind"] == "gone":
 		return {"p": WELL, "g": WELL.y, "h": 0.0, "d": 44.0, "turn": 0.0, "squash": 0.0, "z": "well", "leg": i, "hide": true}
 	if l["kind"] in ["knock", "shut"]:

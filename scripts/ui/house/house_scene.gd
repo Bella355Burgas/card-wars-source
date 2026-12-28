@@ -59,6 +59,7 @@ var night: Night = null              # the dark and the fires, when it is night 
 var choice: Choice = null            # his question to us, while we sit on his head
 var tree: Tree_ = null               # the New Year room
 var _swing_glow: Node2D = null
+var _swing_z := 0
 var _drop: Texture2D = null
 var arrows := {}                     # "up", "boards" -> the arrow in the corner while we are on the trunk
 var _arrow_at := 0.0
@@ -226,6 +227,8 @@ func z_for(s: Dictionary) -> int:
 	var z: String = s["z"]
 	if z == "top":
 		return TOP
+	if z == "swing":
+		return james.z_index - 1 if james != null and james.visible else TOP
 	if z == "ride":
 		return TOP + 6                   # on Jake's head: over him, he is over all
 	if z == "ladder":
@@ -292,6 +295,7 @@ func _glow(e: Dictionary) -> void:
 		var g := _mask(id, TOP - 60 if over else 2)
 		if e["id"] == "swing":
 			_swing_glow = g
+			_swing_z = g.z_index
 		var m := ShaderMaterial.new()
 		m.shader = S_GLOW
 		m.set_shader_parameter("masked", true)
@@ -664,6 +668,10 @@ func tick(now: float, delta := 0.0) -> void:
 		james.tick(now - james_at if james_at >= 0.0 else James.visit(Clock.unix()), now)
 		if james.visible:
 			james.z_index = z_for({"p": james.position, "g": james.position.y, "z": ""})
+		# he is always nearer to us than the swing
+		if swing != null:
+			swing.z_index = james.z_index - 2 if james.visible else TOP - 20
+			_swing_glow.z_index = james.z_index - 2 if james.visible else _swing_z
 	if not arrows.is_empty():
 		if _arrow_at < 0.0:
 			_arrow_at = now

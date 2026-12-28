@@ -18,17 +18,14 @@ const HEART := Vector2(255, 330)      # he turns over round this
 const PIC := Vector2(494, 600)
 const Places = preload("res://scripts/ui/house/house_places.gd")
 ## What he does, in any order. "long": seconds; "ball": the way of the ball [second, x, y]; "hops": he jumps on it
-## [second, how long, how high, turns over, the ball jumps, too]; "him": he goes without the ball [second, where (null: on
-## the ball), how high the jump that ends here is, turns over in it].
+## [second, how long, how high, turns over, the ball jumps, too].
+## He never gets off the ball: what he jumps, he jumps over it, and he comes down on it.
 const ACTS := [
 	{"id": "round the pond", "long": 15.0, "ball": [[1.6, 1370, 985], [3.0, 1362, 925], [4.6, 1275, 868], [5.8, 1180, 855], [7.6, 1060, 862], [9.2, 962, 878], [10.4, 915, 930], [11.8, 960, 990], [13.4, 1080, 1022]], "hops": [[6.9, 0.8, 100.0, 0.0]]},
 	{"id": "over the water", "long": 15.0, "ball": [[1.6, 1345, 990], [2.9, 1350, 950], [4.1, 1255, 935], [6.7, 1120, 918], [9.4, 985, 902], [10.4, 924, 908], [11.6, 930, 965], [13.2, 1060, 1012]], "hops": [[6.4, 1.1, 220.0, 1.0]]},
-	{"id": "over the pond", "long": 11.4, "ball": [[1.9, 1335, 962], [2.5, 1335, 962], [4.2, 1200, 1016], [5.6, 1040, 1006], [6.8, 945, 950], [7.7, 945, 950], [9.7, 1060, 1016]],
-		"him": [[2.5, null, 0.0, 0.0], [4.1, Vector2(925, 912), 300.0, 1.0], [6.9, Vector2(925, 912), 0.0, 0.0], [7.6, null, 90.0, 0.0]]},
-	{"id": "over the bushes", "long": 17.6, "ball": [[2.4, 905, 1002], [3.0, 870, 994], [3.7, 765, 1062], [4.3, 620, 1068], [5.0, 515, 1010], [5.9, 500, 975], [7.0, 536, 958], [7.9, 536, 960], [8.5, 455, 992], [9.2, 365, 1000], [10.3, 335, 1034], [12.6, 560, 1070], [14.8, 820, 1068]],
-		"him": [[3.0, null, 0.0, 0.0], [4.9, null, 380.0, 1.0], [7.9, null, 0.0, 0.0], [9.1, null, 230.0, -1.0]]},
-	{"id": "the ball runs away", "long": 8.0, "ball": [[0.9, 1190, 1022], [1.7, 1140, 1020], [3.2, 975, 985], [4.6, 940, 1010], [6.0, 1090, 1046]],
-		"him": [[0.8, null, 0.0, 0.0], [1.5, Vector2(1290, 1034), 100.0, 0.0], [2.0, Vector2(1290, 1034), 0.0, 0.0], [5.0, Vector2(1035, 1026), 0.0, 0.0], [5.8, Vector2(1030, 1030), 0.0, 0.0], [6.6, null, 150.0, 1.0]]},
+	{"id": "along the pond", "long": 11.4, "ball": [[1.9, 1335, 985], [2.9, 1290, 1008], [4.2, 1200, 1016], [5.6, 1040, 1006], [6.8, 945, 950], [7.7, 960, 985], [9.7, 1060, 1016]], "hops": [[3.2, 1.1, 230.0, 1.0], [6.9, 0.7, 80.0, 0.0]]},
+	{"id": "round the bushes", "long": 17.6, "ball": [[2.4, 905, 1002], [3.0, 870, 994], [3.7, 765, 1062], [4.3, 620, 1068], [5.0, 515, 1010], [5.9, 500, 975], [7.0, 536, 958], [7.9, 536, 960], [8.5, 455, 992], [9.2, 365, 1000], [10.3, 335, 1034], [12.6, 560, 1070], [14.8, 820, 1068]], "hops": [[3.3, 1.1, 240.0, 1.0], [8.2, 0.9, 160.0, 0.0], [12.4, 1.0, 200.0, -1.0]]},
+	{"id": "there and back", "long": 8.0, "ball": [[0.9, 1190, 1022], [1.9, 1130, 1020], [3.4, 975, 985], [4.8, 940, 1010], [6.4, 1090, 1046]], "hops": [[0.2, 0.6, 70.0, 0.0], [2.2, 0.9, 170.0, 0.0], [5.2, 1.1, 230.0, -1.0]]},
 	{"id": "an eight", "long": 9.2, "ball": [[1.2, 1300, 998], [2.2, 1395, 1018], [3.2, 1310, 1052], [4.5, 1190, 1022], [5.7, 1070, 995], [6.7, 985, 1020], [7.8, 1060, 1054]]},
 	{"id": "close to us", "long": 9.0, "ball": [[2.0, 1060, 1066], [5.0, 1060, 1066], [7.2, 1200, 996]], "hops": [[2.5, 0.6, 70.0, 0.0], [3.3, 1.3, 270.0, -1.0]]},
 	{"id": "behind the feeder", "long": 14.2, "ball": [[2.5, 930, 1000], [4.2, 830, 918], [5.6, 690, 905], [7.2, 525, 918], [8.4, 505, 990], [9.8, 640, 1070], [11.8, 860, 1062]]},
@@ -50,7 +47,6 @@ var _ball := Node2D.new()
 var _shade := Node2D.new()
 var _legs: Array = []
 var _hoofs := [Vector2.ZERO, Vector2.ZERO]
-var _own := Node2D.new()             # his shadow when he is not on the ball
 var _rings := Node2D.new()           # on the water
 var _sink := 0.0
 
@@ -78,7 +74,7 @@ func setup() -> void:
 	visible = false
 	scale = Vector2.ONE * SIZE
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	for s: Node2D in [_shade, _own]:
+	for s: Node2D in [_shade]:
 		s.draw.connect(func():
 			s.draw_set_transform(Vector2(0, -4), 0.0, Vector2(1.0, 0.17))
 			for i in 5:
@@ -189,7 +185,7 @@ func _draw_rings() -> void:
 
 # ---------------------------------------------------------------- what he does in one visit
 
-## {"ball": [[second, where, how fast]], "hops", "him": [[key, key, ...] each time he is without the ball], "roll": how far
+## {"ball": [[second, where, how fast]], "hops", "roll": how far
 ## the ball has turned, every TICK}.
 static func plan(n: int) -> Dictionary:
 	if _plans.has(n):
@@ -197,7 +193,6 @@ static func plan(n: int) -> Dictionary:
 	_plans.clear()
 	var keys := []
 	var hops := [[7.0, 0.7, 70.0, 0.0]]
-	var him := []
 	for c: Array in COMES:
 		keys.append([c[0], Vector2(c[1], c[2]), Vector2.ZERO])
 	var rng := RandomNumberGenerator.new()
@@ -230,13 +225,6 @@ static func plan(n: int) -> Dictionary:
 			keys.append([t + b[0], Vector2(b[1], b[2]), Vector2.ZERO])
 		for h: Array in act.get("hops", []):
 			hops.append([t + h[0]] + h.slice(1))
-		var part := []
-		for h: Array in act.get("him", []):
-			part.append([t + h[0]] + h.slice(1))
-			# on the ball again: a jump that ends there ends the part, too
-			if h[1] == null and part.size() > 1:
-				him.append(part)
-				part = []
 		t += act["long"]
 		keys.append([t, HOME, Vector2.ZERO])
 		t += rng.randf_range(0.5, 1.4)
@@ -249,7 +237,7 @@ static func plan(n: int) -> Dictionary:
 		var b: Array = keys[mini(i + 1, keys.size() - 1)]
 		if b[1] != keys[i][1] and a[1] != keys[i][1] or i == 0 or i == keys.size() - 1:
 			keys[i][2] = (b[1] - a[1]) / maxf(b[0] - a[0], 0.01)
-	var r := {"ball": keys, "hops": hops, "him": him, "roll": PackedFloat32Array()}
+	var r := {"ball": keys, "hops": hops, "roll": PackedFloat32Array()}
 	var sum := 0.0
 	var was := _ball_at(r, 0.0)
 	var way := -1.0
@@ -320,30 +308,6 @@ func tick(t: float, now: float) -> void:
 				ball_air = air * (0.8 if h[3] == 0.0 else 0.3)
 		# down before it and after it
 		squat = maxf(squat, maxf(smoothstep(-0.25, 0.0, k) * float(k <= 0.0), smoothstep(1.3, 1.0, k) * float(k >= 1.0)))
-	# he goes by himself: from here to there on the ground, and with a jump onto the ball again
-	var ground := at
-	var on_ball := 1.0
-	for part: Array in r["him"]:
-		if t < part[0][0] - 0.2 or t > part[-1][0] + 0.25:
-			continue
-		if t <= part[0][0]:
-			squat = 1.0 + (t - part[0][0]) / 0.2
-		elif t >= part[-1][0]:
-			squat = 1.0 - (t - part[-1][0]) / 0.25
-		else:
-			for i in range(1, part.size()):
-				var a: Array = part[i - 1]
-				var b: Array = part[i]
-				if t >= b[0]:
-					continue
-				var u: float = (t - a[0]) / (b[0] - a[0])
-				var p0: Vector2 = a[1] if a[1] != null else _ball_at(r, a[0])
-				var p1: Vector2 = b[1] if b[1] != null else _ball_at(r, b[0])
-				ground = p0.lerp(p1, u if b[2] > 0.0 else smoothstep(0.0, 1.0, u))
-				on_ball = lerpf(1.0 if a[1] == null else 0.0, 1.0 if b[1] == null else 0.0, u)
-				air = b[2] * 4.0 * u * (1.0 - u)
-				turn = b[3] * TAU * smoothstep(0.12, 0.88, u)
-				break
 	var step := clampf(t / TICK, 0.0, r["roll"].size() - 1.001)
 	var roll: float = lerpf(r["roll"][int(step)], r["roll"][int(step) + 1], step - floorf(step))
 	# in the pond it swims: a part of it is under the water
@@ -359,22 +323,11 @@ func tick(t: float, now: float) -> void:
 	_shade.modulate.a = 1.0 - 0.5 * minf(1.0, ball_air / 100.0)
 	_ball.rotation = fposmod(roll, TAU)
 	_ball.position = MID - FEET + Vector2(0, _sink - ball_air)
-	var alone := on_ball < 1.0
-	var near := size_at(ground.y) / s
 	var walks := roll
-	if alone:
-		speed = 0.0
-		walks = (ground.x + ground.y * 0.5) / (RAD * s * near)
 	var lean := clampf(speed * 0.0006, -0.16, 0.16) + 0.035 * sin(now * 3.0)
 	var bob := absf(sin(walks * PI / SPAN)) * 5.0
-	var low := (1.0 - on_ball) * 2.0 * RAD + _sink * on_ball
-	var place := Transform2D(turn + lean, HEART + Vector2(0, bob - air + squat * 24.0 - 24.0 + low)) * Transform2D(0.0, -HEART)
-	_him.transform = Transform2D(0.0, Vector2(near, near), 0.0, (ground - at) / s) * Transform2D(0.0, -FEET) * place
-	_him.z_index = -1 if alone and on_ball <= 0.0 and ground.y < at.y - 4.0 else 0
-	_own.visible = alone
-	_own.position = (ground - at) / s
-	_own.scale = Vector2(near, near) * 0.8
-	_own.modulate.a = 1.0 - on_ball * 0.6
+	var place := Transform2D(turn + lean, HEART + Vector2(0, bob - air + squat * 24.0 - 24.0 + _sink)) * Transform2D(0.0, -HEART)
+	_him.transform = Transform2D(0.0, -FEET) * place
 	var back := place.affine_inverse()
 	var up := smoothstep(0.0, 34.0, air - ball_air)
 	for i in 2:
@@ -387,8 +340,6 @@ func tick(t: float, now: float) -> void:
 			a = mid + SPAN * (0.5 - smoothstep(0.0, 1.0, q))
 			lift = sin(q * PI) * 40.0
 		var hoof := MID + Vector2(sin(a), -cos(a)) * (RAD - 5.0 + lift) + Vector2(0, _sink - ball_air)
-		if alone:
-			hoof = hoof.lerp(Vector2(MID.x + a * RAD, FEET.y - lift), 1.0 - on_ball)
 		var hang: Vector2 = LEGS[i][0] + Vector2(-58.0 + 88.0 * i, 146.0 - 10.0 * i)
 		_hoofs[i] = (back * hoof).lerp(hang, up)
 		_legs[i].queue_redraw()

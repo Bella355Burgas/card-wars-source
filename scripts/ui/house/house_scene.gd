@@ -82,6 +82,7 @@ var _number: Label = null
 var _result := 0
 var _run_at := 0.0
 var _running := false
+var _waits := false                  # the number comes from the server, we make none up
 var rolled: Array = []               # what the die has shown here (tests)
 var _screen: ShaderMaterial = null
 
@@ -566,9 +567,10 @@ func _draw_die_floor(on: Node2D, poly: PackedVector2Array) -> void:
 
 ## Somebody has jumped on the die (D100): it rocks, the numbers run and stop at `number`; 0: it is not known yet, it
 ## comes by result().
-func rock(now: float, number: int) -> void:
+func rock(now: float, number: int, waits := false) -> void:
 	if _die == null:
 		return
+	_waits = waits
 	_toy_at = now
 	_result = number
 	_run_at = now
@@ -619,8 +621,12 @@ static func _coin() -> Texture2D:
 
 func _run_numbers(now: float) -> void:
 	var t := now - _toy_at
-	if _result == 0 and t > 2.0:
-		_result = randi_range(1, 100)        # the server is silent
+	if _result == 0 and _waits and t > 6.0:
+		_running = false                 # the link is dead: no number at all
+		_number.queue_free()
+		return
+	if _result == 0 and not _waits and t > 2.0:
+		_result = randi_range(1, 100)
 	if t < 0.7 or _result == 0:
 		# slower and slower
 		if now - _run_at > 0.035 + 0.11 * minf(t, 0.7):

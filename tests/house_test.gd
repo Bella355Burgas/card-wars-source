@@ -343,6 +343,7 @@ func _die() -> void:
 	what = "die"
 	await _see(Vector2(349, 680))
 	for i in 4:
+		h.fate.roll = 40 + i                 # (1 and 100 have a test of their own)
 		await _tap(Vector2(349, 680))
 		await _until(func(): return h.scene.rolled.size() == i + 1)
 		_ok("jump %d: a number" % (i + 1), h.scene.rolled.size() == i + 1 and h.scene.rolled[-1] in range(1, 101), str(h.scene.rolled))
@@ -355,6 +356,7 @@ func _die() -> void:
 	var jumps := 0
 	var last = h.me.walk
 	while h.clock < began + 5.0:
+		h.fate.roll = 50 + jumps
 		await _tap(Vector2(349, 680))
 		if h.me.walk != last:
 			last = h.me.walk
@@ -366,6 +368,7 @@ func _die() -> void:
 	_ok("not the same number again and again", h.scene.rolled.any(func(n): return n != h.scene.rolled[0]), str(h.scene.rolled))
 	# nobody gets off it before the number
 	had = h.scene.rolled.size()
+	h.fate.roll = 70
 	await _tap(Vector2(349, 680))
 	var early := 0
 	var since: float = h.clock
@@ -390,10 +393,26 @@ func _die() -> void:
 	await _rest()
 	a.start(Walk.still("living", "", Vector2.ZERO, "die"), h.clock)
 	await _see(Vector2(349, 680))
+	h.go({"k": "seat", "id": "die"})
 	h.go(h.goal_at(Vector2(349, 700)))
 	await _wait(0.1)
 	await _rest()
-	_ok("the one who sat there made room for us", h.me.walk.end["seat"] == "die" and a.walk.end["seat"] == "", str(a.walk.end))
+	_ok("another one is on it: nothing", h.me.walk.end["seat"] == "" and a.walk.end["seat"] == "die", str(h.me.walk.end))
+	h._send_to(a, {"k": "go", "zone": "floor", "p": Vector2(800, 690)})
+	await _until(func(): return a.walk.end["seat"] == "")
+	# the fiftieth in a row: off it by ourselves
+	h.fate.jumped = 49
+	h.fate._turn_at = h.clock
+	h.fate.roll = 50
+	h.go({"k": "seat", "id": "die"})
+	_ok("it is free: we go", h.me.walk.end["seat"] == "die")
+	await _until(func(): return h.fate.jumped == 50, 6.0)
+	await _until(func(): return h.me.walk.end["seat"] == "", 6.0)
+	_ok("after fifty we get off", h.me.walk.end["seat"] == "" and h.fate.jumped == 50, str(h.me.walk.end))
+	await _rest()
+	await _shot("die_fifty")
+	h.go({"k": "seat", "id": "die"})
+	_ok("... and wait for our turn", h.me.walk.end["seat"] == "")
 
 
 ## Into the pond and out of it by clicks; the ways round it never touch the water.

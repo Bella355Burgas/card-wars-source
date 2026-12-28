@@ -20,6 +20,13 @@ var _came := -1                      # our last cloud, by the clock of the compu
 var _whose := ""
 var _may := false                    # this flight of ours may be cut short
 var _hint: Label = null
+const MOST := 50                     # jumps in a row, then it is the turn of another one
+const REST := 60.0                   # seconds, when nobody else wants to; who only stands on the die that long gets off, too
+var jumped := 0                       # our jumps in a row
+var _turn_at := -99.0
+var refused := false                 # another one was the first on the die: our jump gives no number
+var _flown := {}                     # who has flown off the die and comes back to it: {"who", "till"}
+var _note := -99.0                   # since when we say that it is the turn of another one
 
 
 func _init(house) -> void:
@@ -33,10 +40,41 @@ func opens() -> void:
 	_hint = null
 	_may = false
 	_off = false
+	jumped = 0
+	_turn_at = -99.0
+	refused = false
+	_flown = {}
+	_note = -99.0
 	var since := (Time.get_ticks_msec() - _came) * 0.001
 	if _came >= 0 and h._key(h.me) == _whose and since < HouseAvatar.RAIN:
 		rain[_whose] = -since
 		h.me.rain_at = -since
+
+
+## May we jump on the die? One at a time: not while another one is on it or flies and comes back to it, nor after MOST jumps.
+func may_jump() -> bool:
+	if h._taken("die") != null or not _flown.is_empty() and h.clock < _flown["till"]:
+		return false
+	if jumped >= MOST and h.clock - _turn_at < REST:
+		return false
+	return true
+
+
+## Somebody has landed on it: a number.
+func jumps(a) -> void:
+	if a != h.me:
+		jumped = 0
+		return
+	if h.clock - _turn_at > REST:
+		jumped = 0
+	jumped += 1
+	_turn_at = h.clock
+
+
+## The server: another one was the first.
+func refuse() -> void:
+	refused = true
+	h.go(h._off("die"), true)
 
 
 ## Waits on the die for what it brings, or flies.
@@ -55,6 +93,8 @@ func rolls(a) -> bool:
 	var t: float = h.clock - a.walk_at
 	if a.moving(h.clock):
 		return t > 0.0 and a.walk.legs[a.walk._leg(t)].get("seat", "") == "die"
+	if not a.walk.rocked and t - a.walk.length < 0.5 and a.walk.legs.any(func(l): return l.get("seat", "") == "die"):
+		return true                      # just landed, the numbers begin in this moment
 	return h.scene.rolling()
 
 
@@ -93,6 +133,15 @@ func tick() -> void:
 		_off = false
 		if h.me.walk != null and h.me.walk.end["seat"] == "die":
 			h.go(h._off("die"), true)     # another one has come to the die, our number is there
+	if not _flown.is_empty():
+		var f = h.others.get(_flown["who"])
+		if f != null and f.place == h.place and f.walk != null and not f.walk.flies:
+			_flown = {}
+	if h.me.walk != null and h.me.walk.end["seat"] == "die" and not h.me.moving(h.clock) and not h.busy and not holds(h.me) and not rolls(h.me):
+		if jumped >= MOST and h.clock - _turn_at > 1.6 or h.clock - maxf(_turn_at, h.me.walk_at + h.me.walk.length) > REST:
+			if jumped >= MOST:
+				_note = h.clock
+			h.go(h._off("die"), true)
 	_tell()
 
 
@@ -123,6 +172,8 @@ func _fly(a, at: float) -> void:
 		times = times.duplicate()
 		times[key] = int(times.get(key, 0)) + 1
 		h.m._save_setting("ui", "house_hundreds", times)
+	else:
+		_flown = {"who": h._key(a), "till": at + 27.0}
 	a.start(Walk.arrive("living", "fly0"), at, h.clock)
 	UI.sfx("win", 0.0, -2.0 if a == h.me else -8.0)
 
@@ -151,15 +202,20 @@ func _can() -> bool:
 
 func _tell() -> void:
 	var on := _may and _stage() >= 0 and _stage() < Flight.LAST and (_stage() > 0 or _can())
-	if on and (_hint == null or not is_instance_valid(_hint)):
+	var note: bool = not on and h.clock - _note < 4.5
+	if (on or note) and (_hint == null or not is_instance_valid(_hint)):
 		_hint = WoodUI.label("Нажми, чтобы пропустить", 30, UI.CREAM, 9, UI.UI_FONT)
 		_hint.z_index = 4085
 		_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		h.root.add_child(_hint)
 		_hint.reset_size()
 	if _hint != null and is_instance_valid(_hint):
-		_hint.visible = on
-		if on:
+		_hint.visible = on or note
+		if on or note:
+			var text := "Нажми, чтобы пропустить" if on else "50 прыжков подряд! Теперь очередь другого"
+			if _hint.text != text:
+				_hint.text = text
+				_hint.reset_size()
 			_hint.position = Vector2((h.root.size.x - _hint.size.x) * 0.5, h.root.size.y - _hint.size.y - 26.0)
 			_hint.modulate.a = 0.62 + 0.38 * sin(h.clock * 4.6)
 

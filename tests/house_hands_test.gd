@@ -120,5 +120,34 @@ func _initialize() -> void:
 	got["a"].clear()
 	room.handle("a", {"op": "h_in", "p": "street", "e": "away"}, 240000)
 	_ok("... but not for ever", got["a"].filter(func(d): return d.has("rain")).is_empty())
+	# one at a time on the die, MOST jumps in a row
+	room.leave("a")
+	var tt := 300000
+	for n in ["a", "b"]:
+		room.handle(n, {"op": "h_in", "p": "living", "e": ""}, tt)
+	var rolls_ := func(n) -> int: return got[n].filter(func(d): return d.get("r") == "roll").size()
+	var taken := func(n) -> int: return got[n].filter(func(d): return d.get("r") == "taken").size()
+	for n in ["a", "b"]:
+		got[n].clear()
+	for j in 53:
+		tt += 2000
+		room.next_roll = 50
+		room.handle("a", {"op": "h_go", "k": "seat", "i": "die"}, tt)
+		if j == 3:
+			room.next_roll = 50
+			room.handle("b", {"op": "h_go", "k": "seat", "i": "die"}, tt + 500)
+	_ok("fifty in a row", rolls_.call("a") == 50 and taken.call("a") == 3, "%d %d" % [rolls_.call("a"), taken.call("a")])
+	_ok("nobody else while one is on it", rolls_.call("b") == 0 and taken.call("b") == 1)
+	room.handle("a", {"op": "h_go", "k": "go", "z": "floor", "x": 500, "y": 700}, tt + 1000)
+	room.next_roll = 100
+	room.handle("b", {"op": "h_go", "k": "seat", "i": "die"}, tt + 2000)
+	_ok("then the other one", rolls_.call("b") == 1)
+	room.handle("b", {"op": "h_in", "p": "bedroom", "e": "fly1"}, tt + 8000)
+	room.handle("a", {"op": "h_go", "k": "seat", "i": "die"}, tt + 9000)
+	_ok("it is kept for the one who flies", rolls_.call("a") == 50)
+	room.handle("b", {"op": "h_in", "p": "living", "e": "fly7"}, tt + 12000)
+	room.handle("b", {"op": "h_go", "k": "go", "z": "floor", "x": 700, "y": 700}, tt + 16000)
+	room.handle("a", {"op": "h_go", "k": "seat", "i": "die"}, tt + 17000)
+	_ok("and free again after it", rolls_.call("a") == 51)
 	print("fails=%d" % fails)
 	quit(fails)

@@ -37,6 +37,7 @@ var exit := ""                       # it goes out through this exit
 var roll := 0                        # what the die shows when it lands on it (1..100), 0: not known yet
 var flies := false                   # with wings, the part of the flight "stage" (house_flight.gd)
 var stage := -1
+var rocked := false                  # it has landed on the die, the numbers run
 var told := false                    # what the die has brought has begun (house_fate.gd)
 var queue := ""                      # what carries one at a time on this way: "jake", "swing"
 var queue_leg := 0                   # the jump on it: it waits before this one (house.gd _line)

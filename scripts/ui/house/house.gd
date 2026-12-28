@@ -905,6 +905,8 @@ func goal_at(at: Vector2) -> Dictionary:
 				best = {"k": "seat", "id": s["id"]}
 	if not best.is_empty() and _taken(best["id"]) != null and Places.seat_of(place, best["id"]).has("else"):
 		best["id"] = Places.seat_of(place, best["id"])["else"]
+	if best.get("id", "") == "die" and not fate.may_jump():
+		return {}                        # another one is on it: nothing
 	if not best.is_empty() and (_taken(best["id"]) == null or Places.seat_of(place, best["id"]).has("toy")):
 		return best
 	for e: Dictionary in scene.data["exits"]:
@@ -960,8 +962,8 @@ func _here() -> Array:
 func go(goal: Dictionary, must := false) -> void:
 	if goal.is_empty() or busy or me.walk == null or clock < _held or (_watching() or play.locked(me) or fate.holds(me) or fate.rolls(me)) and not must:
 		return
-	if goal["k"] == "seat" and goal["id"] == "die" and scene.rolling():
-		return                           # one throw at a time: first the number of the last one
+	if goal["k"] == "seat" and goal["id"] == "die" and (scene.rolling() or not fate.may_jump()):
+		return                           # one player and one throw at a time
 	if me.sits:
 		if goal.get("id", "") != "jake":
 			_get_off(me, goal)
@@ -1292,12 +1294,17 @@ func _landed(leg: Dictionary, a: HouseAvatar) -> void:
 		return
 	if leg.get("seat", "") == "die":
 		# online the server throws the die, so all see the same number; ours may still be on its way
+		a.walk.rocked = true
+		if a == me and fate.refused:
+			fate.refused = false
+			return
+		fate.jumps(a)
 		var number: int = a.walk.roll
 		if number == 0 and not _joined:
 			number = fate.roll if fate.roll > 0 else randi_range(1, 100)
 			fate.roll = 0
 			a.walk.roll = number
-		scene.rock(clock, number)
+		scene.rock(clock, number, _joined)
 		UI.sfx("coin_tick", 0.08, quiet)
 	elif not leg.has("suck"):
 		UI.sfx("place", 0.08, -10.0 + quiet)
@@ -2400,14 +2407,15 @@ func _gone(a: HouseAvatar) -> void:
 ##   -> {"op": "h_pie"}   we have pushed him   <- to all there, us too: {"op": "h_pie", "nick"}: he bakes one for us,
 ##        not more often than once in PIE there.
 ##   The die ("i": "die") is thrown by the server at every h_go to it: the others get "n" (1..100) in that h_go, we get
-##        <- {"op": "h_go", "r": "roll", "i": "die", "n"}. It is never "taken" for the one who comes: the one who sits
-##           on it gets "taken" and makes room. Who sits on it throws again only when the last number is there: an h_go to it
-##           less than AGAIN = 1.3 s after their last one is dropped.
+##        <- {"op": "h_go", "r": "roll", "i": "die", "n"}. One player at a time: while somebody is on it, or flies (100) and
+##           comes back to it, all others get "taken". After MOST = 50 jumps in a row one gets off by oneself (the game does it, and
+##           after REST = 60 s without a jump, too) and gets "taken" till another one has jumped or REST is over. Who sits on it throws again only when the last number is there: an h_go to it
+##           less than AGAIN = 1.3 s after their last one is done when that is over. The game never makes up a number while it has a link.
 ##        1 brings a cloud (house_fate.gd): it hangs over them RAIN = 18 s, wherever they go. h_in has "rain": ms since it came, the
 ##           server passes it on in that h_in and in the rows of h_room ("rain": ms ago; before the first h_in: 2.7 s after the h_go).
 ##        100 brings wings: 1.9 s after the landing they fly through the whole house and back onto the die (house_flight.gd). Each
 ##           game knows it by "n"; from place to place the flyer sends the usual h_in with "e": "fly1" .. "fly6". "fly6" ends on the
-##           die: from then on that one sits there ("k": "seat", "i": "die"), who sat there gets "taken".
+##           die: from then on that one sits there ("k": "seat", "i": "die").
 ##           The one who cuts the flight short (not the first time) sends {"op": "h_go", "k": "exit", "i": "fly:x:y"}: from that
 ##           point it flies home through the places, the last h_in has "e": "fly6" or "fly7" (both end on the die). In the living
 ##           room it goes right to the die: that h_go is passed on, then it sits there as after "fly6". The cloud cannot be cut short:
@@ -2682,7 +2690,9 @@ func on_server(d: Dictionary) -> void:
 				a.set_meta("gone", true)
 		"h_go":
 			if str(d.get("r", "")) == "taken":
-				if me.walk != null and me.walk.end["seat"] == str(d.get("i", "")) and not fate.makes_room():
+				if me.walk != null and me.walk.end["seat"] == "die" and str(d.get("i", "")) == "die" and me.walk.roll == 0 and not me.walk.flies:
+					fate.refuse()
+				elif me.walk != null and me.walk.end["seat"] == str(d.get("i", "")) and not fate.makes_room():
 					go(_off(str(d["i"])), true)
 				return
 			if str(d.get("r", "")) == "busy":

@@ -50,6 +50,9 @@ var neptr := {"n": -1, "p": ["", "", ""], "pie": {}}      # the stay and his pla
 var unix := func() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
 var store := {"n": ICE_ALL, "at": -ICE_REST}      # the ice after the last throw, and when that was
 var clouds := {}                     # nick -> when their cloud came; it stays when they leave
+const MOST := 50                     # jumps on the die in a row, then it is the turn of another one
+const REST := 60000                  # ... or so long nobody has jumped
+var dice := {"nick": "", "n": 0, "at": -REST}      # who has jumped last, how many in a row, when
 var threw := {}                      # nick -> [pieces in a row, ms of the last one]; it stays when they leave
 var hands := {}                      # who is led by the hand -> who leads them
 var heads := {}                      # ... those of them who sit on the head of that one
@@ -86,6 +89,9 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 		var back: bool = players.has(nick) and players[nick]["p"] == place and d.get("at") is Dictionary      # its link is back, it has not moved
 		var rain := -RAIN
 		var apart := 0
+		var flies: int = players[nick].get("flies", 0) if players.has(nick) else 0
+		if not str(d.get("e", "")).begins_with("fly") or str(d["e"]) in ["fly6", "fly7"]:
+			flies = 0                    # it is back, or it does not fly at all
 		if players.has(nick):
 			rain = players[nick].get("rain", rain)
 			apart = players[nick].get("apart", 0)
@@ -104,6 +110,7 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			"c": _number(d), "did": [], "came": [str(d.get("e", "")).left(16), clampi(int(d["f"]), 0, 4) if d.get("f") is int else 0, "", now]}
 		players[nick]["rain"] = rain
 		players[nick]["apart"] = apart
+		players[nick]["flies"] = flies
 		if str(d.get("e", "")) in ["fly6", "fly7"] and place == "living":
 			# it comes down on the die and stays there; who sat there makes room
 			for other: String in players:
@@ -654,16 +661,26 @@ func _go(nick: String, now: int) -> void:
 	p["go"] = now
 	if go["k"] == "seat" and go["i"] == DIE:
 		if p["at"].get("i", "") == DIE and now - int(p.get("threw", -AGAIN)) < AGAIN:
+			p["wait"] = go               # a little later (tick): it is not lost, else that jump had no number
 			return
+		for other: String in players:
+			# one at a time: another one is on it, or flies and comes back to it
+			var o: Dictionary = players[other]
+			if other != nick and (now < int(o.get("flies", 0)) or o["p"] == p["p"] and o["at"].get("k", "") == "seat" and o["at"]["i"] == DIE):
+				send.call(nick, {"op": "h_go", "r": "taken", "i": DIE})
+				return
+		if dice["nick"] != nick or now - int(dice["at"]) >= REST:
+			dice = {"nick": nick, "n": 0, "at": now}
+		if dice["n"] >= MOST:
+			send.call(nick, {"op": "h_go", "r": "taken", "i": DIE})
+			return
+		dice["n"] += 1
+		dice["at"] = now
 		p["threw"] = now
 	if go["k"] == "seat":
 		for other: String in players:
 			var o: Dictionary = players[other]
 			if other != nick and o["p"] == p["p"] and o["at"].get("k", "") == "seat" and o["at"]["i"] == go["i"] and go["i"] != COLD:
-				if go["i"] == DIE:
-					# the die is for all: who sits on it makes room for the next one
-					send.call(other, {"op": "h_go", "r": "taken", "i": DIE})
-					continue
 				send.call(nick, {"op": "h_go", "r": "taken", "i": go["i"]})
 				return
 		if go["i"] == DIE:
@@ -678,6 +695,7 @@ func _go(nick: String, now: int) -> void:
 				p["rain"] = -RAIN
 				clouds.erase(nick)
 				p["apart"] = now + FLIES
+				p["flies"] = now + FLIES
 			send.call(nick, {"op": "h_go", "r": "roll", "i": DIE, "n": go["n"]})
 	if go["k"] == "exit" and LINES.has(go["i"]):
 		if p["at"].get("k", "") == "exit" and p["at"]["i"] == go["i"]:
@@ -701,6 +719,7 @@ func _go(nick: String, now: int) -> void:
 				send.call(other, {"op": "h_go", "r": "taken", "i": DIE})
 		p["at"] = {"op": "h_go", "k": "seat", "i": DIE}
 		p["apart"] = now + 2600
+		p["flies"] = 0
 
 
 ## From the edge of the fridge: at a player, or at a place at the table: that one comes back, the thrower is in the fridge.

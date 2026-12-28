@@ -13,6 +13,8 @@ const Load := preload("res://tests/house_duo_load.gd")
 const FACES := "user://duo_faces"
 const AFK := {"Пупырка": "lsp", "Ледышка": "ice_king"}
 const HEROES := ["marceline", "pb", "gunter", "lemongrab"]
+const James := preload("res://scripts/ui/house/house_james.gd")
+const EVENT := "user://duo_event"    # who writes "james" into it lets James Baxter come now
 const EMPTY := 90000                 # ms without any of the friends, then it ends
 const FIRST := 600000                # ... before the first one has come
 
@@ -25,6 +27,7 @@ var afk: Array = []                  # the processes of those who sit there
 var last := FIRST
 var version: Dictionary = Load.list()      # house_duo_load.gd: what this folder is, given out to the friend
 var _looks := 0
+var _ahead := 0                      # ms the clock of the house was put forward (_james_now)
 
 
 func _initialize() -> void:
@@ -67,6 +70,26 @@ func _finalize() -> void:
 			OS.kill(pid)
 
 
+## Everything in the house goes by the clock of the server: it is put forward to the next time he comes, and all are told.
+## The games need nothing new for it. The clock stays so till this server ends.
+func _james_now() -> void:
+	var u: float = room.unix.call() / 1000.0
+	if James.visit(u) >= 0.0:
+		print("DUO James is here already")
+		return
+	for i in 8000:
+		if James.visit(u + i) >= 0.0:
+			_ahead += i * 1000
+			room.unix = func() -> int: return int(Time.get_unix_time_from_system() * 1000.0) + _ahead
+			room.tick(Time.get_ticks_msec())
+			for l in links:
+				if l["nick"] != "":
+					for row: Dictionary in [room._neptr(), room._snail(), room._shelby()]:
+						room.send.call(l["nick"], row)
+			print("DUO James comes, the clock is %d s ahead" % (_ahead / 1000))
+			return
+
+
 ## The avatar of this nick: what they have chosen in the game, else one of the heroes.
 func _face(nick: String) -> Dictionary:
 	if not faces.has(nick):
@@ -105,6 +128,11 @@ func _process(_delta: float) -> bool:
 	room.tick(now)
 	if now > _looks:
 		_looks = now + 2000
+		if FileAccess.file_exists(EVENT):
+			var what := FileAccess.get_file_as_string(EVENT).strip_edges()
+			DirAccess.remove_absolute(EVENT)
+			if what == "james":
+				_james_now()
 		if int(Load.list()["v"]) != int(version["v"]):
 			print("DUO a new version, once more")
 			OS.create_process(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), "-s", "res://tests/house_duo_server.gd", "--", "--port=%d" % port, "--again"] + (["--alone"] if afk.is_empty() else []))

@@ -1,0 +1,76 @@
+extends "res://tests/zoom_test.gd"
+## Two friends and the two who only sit there (start house_duo_server.gd first):
+##   godot --path . -s res://tests/house_duo_test.gd -- <dir> 1 --nick=<nick> [--does] --relay ws://127.0.0.1:18990
+## The one with --does takes them by the hand, plays, pushes; both write down what they see.
+
+const Walk := preload("res://scripts/ui/house/house_walk.gd")
+var h
+var nick := ""
+
+
+func _until(what: Callable, seconds := 12.0) -> bool:
+	var t0 := Time.get_ticks_msec()
+	while not what.call():
+		if Time.get_ticks_msec() - t0 > seconds * 1000.0:
+			return false
+		await process_frame
+	return true
+
+
+func _ok(name: String, good: bool, more := "") -> void:
+	fails += int(not good)
+	print("OK   " if good else "FAIL ", nick, ": ", name, "  ", more)
+
+
+func _asks(what: String, a) -> void:
+	h._take = {"what": what, "who": a, "at": h.clock, "asked": 0.0, "tries": 0, "walk": null}
+
+
+func _run() -> void:
+	await _wait(0.5)
+	h = main.house
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--nick="):
+			nick = a.get_slice("=", 1)
+	main.account.path = "user://duo_test_%s.cfg" % nick.md5_text().left(6)
+	main.account.nick = nick
+	main.account.token = "@" + nick
+	await main.account.verify(self)
+	_ok("the server knows the name", main.account.nick == nick and main.account.av != "" and main.account.texture() != null, main.account.av)
+	main.social.reconnect()
+	_ok("linked", await _until(func(): return main.social.link_up and main.social.has_house))
+	if fails > 0:
+		quit(1)
+		return
+	h.open()
+	await h.entered
+	h._change("kitchen", "trunk")
+	var other := "вторая" if nick == "Первый" else "первый"
+	_ok("both friends in the kitchen", await _until(func(): return h.others.has(other) and h.others[other].place == "kitchen", 20.0), str(h.others.keys()))
+	_ok("Пупырка sits there", await _until(func(): return h.others.has("пупырка") and h.others["пупырка"].walk != null and h.others["пупырка"].walk.end["seat"] == "sofa2" and h.others["пупырка"].tex != null, 25.0))
+	await _until(func(): return h.others[other].tex != null, 5.0)
+	_ok("the face of the friend", h.others[other].tex != null)
+	if OS.get_cmdline_user_args().has("--does"):
+		var p = h.others["пупырка"]
+		_asks("game", p)
+		_ok("a game with Пупырка", await _until(func(): return h.play._of(p).get("ready", false), 12.0))
+		h.play._pick(h.play._of(h.me), 1)
+		_ok("Пупырка has chosen too", await _until(func(): return h.play._of(p).get("go", -1.0) > 0.0, 8.0))
+		await _until(func(): return h.play._of(p).is_empty(), 60.0)
+		await _wait(0.5)
+		_asks("five", h.others[other])
+		_ok("five with the friend", await _until(func(): return h.me.deed.get("k", "") == "five", 12.0))
+	else:
+		_ok("sees the game", await _until(func(): return h.play._of(h.others["пупырка"]).get("go", -1.0) > 0.0, 40.0))
+		_ok("five", await _until(func(): return h.me.deed.get("k", "") == "five", 60.0))
+	await _wait(2.0)
+	h._change("street", "door")
+	_ok("Ледышка stands at the pond", await _until(func(): return h.place == "street" and h.others.has("ледышка") and h.others["ледышка"].walk != null and h.others["ледышка"].walk.end["p"].distance_to(h.BATH) < 90.0, 15.0))
+	var l = h.others["ледышка"]
+	if OS.get_cmdline_user_args().has("--does"):
+		await _wait(1.0)
+		_asks("push", l)
+	_ok("into the water", await _until(func(): return l.walk.end["zone"] == "pond", 20.0))
+	_ok("and back again", await _until(func(): return l.walk.end["zone"] == "floor" and not l.moving(h.clock), 40.0), str(l.walk.end))
+	print("fails=%d" % fails)
+	quit()

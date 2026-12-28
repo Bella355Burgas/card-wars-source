@@ -149,5 +149,33 @@ func _initialize() -> void:
 	room.handle("b", {"op": "h_go", "k": "go", "z": "floor", "x": 700, "y": 700}, tt + 16000)
 	room.handle("a", {"op": "h_go", "k": "seat", "i": "die"}, tt + 17000)
 	_ok("and free again after it", rolls_.call("a") == 51)
+	# alone there is no limit; one who sleeps at the computer does not count
+	room.leave("b")
+	got["a"].clear()
+	tt += 100000
+	for j in 70:
+		tt += 2000
+		room.next_roll = 50
+		room.handle("a", {"op": "h_go", "k": "seat", "i": "die"}, tt)
+	_ok("alone: no limit", rolls_.call("a") == 70, str(rolls_.call("a")))
+	room.handle("b", {"op": "h_in", "p": "living", "e": ""}, tt)
+	got["a"].clear()
+	for j in 60:
+		tt += 2000
+		room.next_roll = 50
+		if j == 30:
+			# off it and on again: the count goes on
+			room.handle("a", {"op": "h_go", "k": "go", "z": "floor", "x": 500, "y": 700}, tt - 1000)
+		if j < 52:
+			room.handle("a", {"op": "h_go", "k": "seat", "i": "die"}, tt)
+	_ok("somebody has come: fifty from then on", rolls_.call("a") == 50, str(rolls_.call("a")))
+	room.next_roll = 1
+	room.handle("a", {"op": "h_go", "k": "seat", "i": "die"}, tt + 2000)
+	_ok("they sleep: go on", rolls_.call("a") == 51, str(rolls_.call("a")))
+	room.handle("a", {"op": "h_go", "k": "seat", "i": "die"}, tt + 8000)
+	_ok("not under the cloud", rolls_.call("a") == 51)
+	room.next_roll = 50
+	room.handle("a", {"op": "h_go", "k": "seat", "i": "die"}, tt + 23000)
+	_ok("after it again", rolls_.call("a") == 52)
 	print("fails=%d" % fails)
 	quit(fails)

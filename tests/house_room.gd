@@ -52,6 +52,7 @@ var store := {"n": ICE_ALL, "at": -ICE_REST}      # the ice after the last throw
 var clouds := {}                     # nick -> when their cloud came; it stays when they leave
 const MOST := 50                     # jumps on the die in a row, then it is the turn of another one
 const REST := 60000                  # ... or so long nobody has jumped
+const AWAKE := 110000                # who has not moved for so long is not at the computer: no limit because of them
 var dice := {"nick": "", "n": 0, "at": -REST}      # who has jumped last, how many in a row, when
 var threw := {}                      # nick -> [pieces in a row, ms of the last one]; it stays when they leave
 var hands := {}                      # who is led by the hand -> who leads them
@@ -669,12 +670,16 @@ func _go(nick: String, now: int) -> void:
 			if other != nick and (now < int(o.get("flies", 0)) or o["p"] == p["p"] and o["at"].get("k", "") == "seat" and o["at"]["i"] == DIE):
 				send.call(nick, {"op": "h_go", "r": "taken", "i": DIE})
 				return
-		if dice["nick"] != nick or now - int(dice["at"]) >= REST:
+		if now < int(p.get("rain", -RAIN)) + RAIN:
+			send.call(nick, {"op": "h_go", "r": "taken", "i": DIE})      # not under the cloud
+			return
+		var alone := not players.keys().any(func(o): return o != nick and players[o]["p"] == p["p"] and now - maxi(int(players[o]["go"]), int(players[o]["in"])) < AWAKE)
+		if dice["nick"] != nick or now - int(dice["at"]) >= REST or alone:
 			dice = {"nick": nick, "n": 0, "at": now}
 		if dice["n"] >= MOST:
 			send.call(nick, {"op": "h_go", "r": "taken", "i": DIE})
 			return
-		dice["n"] += 1
+		dice["n"] += 0 if alone else 1
 		dice["at"] = now
 		p["threw"] = now
 	if go["k"] == "seat":

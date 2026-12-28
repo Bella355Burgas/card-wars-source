@@ -2408,8 +2408,10 @@ func _gone(a: HouseAvatar) -> void:
 ##        not more often than once in PIE there.
 ##   The die ("i": "die") is thrown by the server at every h_go to it: the others get "n" (1..100) in that h_go, we get
 ##        <- {"op": "h_go", "r": "roll", "i": "die", "n"}. One player at a time: while somebody is on it, or flies (100) and
-##           comes back to it, all others get "taken". After MOST = 50 jumps in a row one gets off by oneself (the game does it, and
-##           after REST = 60 s without a jump, too) and gets "taken" till another one has jumped or REST is over. Who sits on it throws again only when the last number is there: an h_go to it
+##           comes back to it, all others get "taken". After MOST = 50 jumps one gets off by oneself (the game does it, and
+##           after REST = 60 s without a jump, too) and gets "taken" till another one has jumped or REST is over; getting off and on
+##           again does not begin a new count. All that only while somebody else is in the room who has moved in the last
+##           AWAKE = 110 s (the games: 120 s): alone one jumps without a limit. Under the cloud (1) one gets off, too, and "taken". Who sits on it throws again only when the last number is there: an h_go to it
 ##           less than AGAIN = 1.3 s after their last one is done when that is over. The game never makes up a number while it has a link.
 ##        1 brings a cloud (house_fate.gd): it hangs over them RAIN = 18 s, wherever they go. h_in has "rain": ms since it came, the
 ##           server passes it on in that h_in and in the rows of h_room ("rain": ms ago; before the first h_in: 2.7 s after the h_go).

@@ -22,7 +22,8 @@ var _may := false                    # this flight of ours may be cut short
 var _hint: Label = null
 const MOST := 50                     # jumps in a row, then it is the turn of another one
 const REST := 60.0                   # seconds, when nobody else wants to; who only stands on the die that long gets off, too
-var jumped := 0                       # our jumps in a row
+const AWAKE := 120.0                 # who has not moved for so long is not at the computer
+var jumped := 0                      # our jumps while others are here; getting off and on again does not change it
 var _turn_at := -99.0
 var refused := false                 # another one was the first on the die: our jump gives no number
 var _flown := {}                     # who has flown off the die and comes back to it: {"who", "till"}
@@ -51,11 +52,19 @@ func opens() -> void:
 		h.me.rain_at = -since
 
 
-## May we jump on the die? One at a time: not while another one is on it or flies and comes back to it, nor after MOST jumps.
+## Is anybody here who may want to jump, too? Alone one jumps as long as one likes.
+func _others() -> bool:
+	return h._here().any(func(a): return a != h.me and a.visible and a.walk != null and h.clock - a.walk_at < AWAKE)
+
+
+## May we jump on the die? One at a time: not while another one is on it or flies and comes back to it, nor under the cloud, nor after
+## MOST jumps while others are here.
 func may_jump() -> bool:
+	if h.me.rains(h.clock):
+		return false
 	if h._taken("die") != null or not _flown.is_empty() and h.clock < _flown["till"]:
 		return false
-	if jumped >= MOST and h.clock - _turn_at < REST:
+	if jumped >= MOST and h.clock - _turn_at < REST and _others():
 		return false
 	return true
 
@@ -67,7 +76,7 @@ func jumps(a) -> void:
 		return
 	if h.clock - _turn_at > REST:
 		jumped = 0
-	jumped += 1
+	jumped = jumped + 1 if _others() else 0
 	_turn_at = h.clock
 
 
@@ -137,7 +146,7 @@ func tick() -> void:
 		var f = h.others.get(_flown["who"])
 		if f != null and f.place == h.place and f.walk != null and not f.walk.flies:
 			_flown = {}
-	if h.me.walk != null and h.me.walk.end["seat"] == "die" and not h.me.moving(h.clock) and not h.busy and not holds(h.me) and not rolls(h.me):
+	if h.me.walk != null and h.me.walk.end["seat"] == "die" and not h.me.moving(h.clock) and not h.busy and not holds(h.me) and not rolls(h.me) and _others():
 		if jumped >= MOST and h.clock - _turn_at > 1.6 or h.clock - maxf(_turn_at, h.me.walk_at + h.me.walk.length) > REST:
 			if jumped >= MOST:
 				_note = h.clock
@@ -153,8 +162,7 @@ func _cloud(a, at: float) -> void:
 		_came = Time.get_ticks_msec() - int((h.clock - at) * 1000.0)
 		_whose = h._key(a)
 		_alone()
-		if _off:
-			h.go(h._off("die"), true)     # another one has come to the die
+		h.go(h._off("die"), true)         # off it, and not on it again till the cloud is gone
 	_off = false
 	UI.sfx("debuff", 0.0, 0.0 if a == h.me else -8.0)
 

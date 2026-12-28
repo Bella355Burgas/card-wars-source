@@ -413,6 +413,21 @@ func _die() -> void:
 	await _shot("die_fifty")
 	h.go({"k": "seat", "id": "die"})
 	_ok("... and wait for our turn", h.me.walk.end["seat"] == "")
+	# alone there is no limit
+	h.others.erase("друг")
+	a.queue_free()
+	h.fate.roll = 1
+	h.go({"k": "seat", "id": "die"})
+	_ok("alone: at once again", h.me.walk.end["seat"] == "die")
+	await _until(func(): return h.me.rains(h.clock), 6.0)
+	await _wait(1.5)
+	_ok("the cloud: off the die", h.me.walk.end["seat"] == "", str(h.me.walk.end))
+	await _shot("die_cloud")
+	h.go({"k": "seat", "id": "die"})
+	_ok("... and not on it", h.me.walk.end["seat"] == "")
+	h.me.rain_at = -99.0
+	h.go({"k": "seat", "id": "die"})
+	_ok("the cloud is gone: we jump", h.me.walk.end["seat"] == "die")
 
 
 ## Into the pond and out of it by clicks; the ways round it never touch the water.

@@ -4,6 +4,7 @@ extends RefCounted
 ## it, stroke its shell and put it down: meanwhile its own clock stands still, and afterwards it first crawls back to where
 ## it was. The messages are over _send in house.gd.
 
+const Clock = preload("res://scripts/ui/house/house_clock.gd")
 const Snail = preload("res://scripts/ui/house/house_snail.gd")
 const Places = preload("res://scripts/ui/house/house_places.gd")
 const Walk = preload("res://scripts/ui/house/house_walk.gd")
@@ -15,7 +16,32 @@ const STROKE := 1.7                  # seconds of one stroking
 
 ## Its clock: "pause": so many seconds it is behind the world; "tt": where it stood still, "who": in whose hands (a nick in
 ## small letters), "from", "at", "walk": put down there, then, so long it crawls back.
-static var state := {"pause": 0.0, "tt": 0.0, "who": "", "from": Vector2.ZERO, "at": -1.0, "walk": 0.0, "since": 0.0, "mine": -99.0}
+static var state := {"pause": 0.0, "tt": 0.0, "who": "", "from": Vector2.ZERO, "at": -1.0, "walk": 0.0, "since": 0.0, "mine": -99.0, "out": false}
+static var _silent_till := -1.0      # we have come into a place and the server has not said yet where it is: it is not shown
+
+const OUT := 40.0                    # seconds from its hiding place to where it is by its clock, when somebody comes into the empty place
+
+
+static func waits(now: float) -> bool:
+	return now < _silent_till
+
+
+## We are in another place now.
+func comes() -> void:
+	_silent_till = h.clock + 4.0 if h._joined else -1.0
+	if h._joined or state["who"] != "":
+		return
+	var t: float = now_()["t"]
+	var s := fposmod(t, Snail.SLOT)
+	if Snail.place_at(Snail.number(t)) == h.place and s > Snail.CLIMB and s < Snail.SLOT - Snail.CLIMB:
+		state["tt"] = t
+		_out(0.0)
+
+
+func _out(ago: float) -> void:
+	_let()
+	state.merge({"who": "", "out": true, "walk": OUT, "at": unix() - ago, "from": Vector2.ZERO}, true)
+	state["pause"] = state["at"] + OUT - state["tt"]
 
 var h                                # house.gd
 var _holder = null                   # the avatar that has it here
@@ -33,7 +59,7 @@ func _init(house) -> void:
 
 
 static func unix() -> float:
-	return Time.get_unix_time_from_system() + Snail.shift
+	return Clock.unix() + Snail.shift
 
 
 ## {"t": its own clock, "back": 0..1 how far it has crawled back, 1: it is on its way as ever}.
@@ -256,6 +282,7 @@ func _put(p: Vector2, walk: float, ago: float, how := 0) -> void:
 			h.scene.snail.spins = how == 2
 		_let()
 	state["who"] = ""
+	state["out"] = false
 	state["from"] = p
 	state["walk"] = walk
 	state["at"] = unix() - ago
@@ -265,14 +292,44 @@ func _put(p: Vector2, walk: float, ago: float, how := 0) -> void:
 		UI.sfx("place", 0.05, -4.0)
 
 
+var _word := 0                       # counts the messages: a newer one is worth more than one that waits
+
+## Has somebody else just taken it or put it down, and does our picture of them still walk? Not for long (tries).
+static func not_yet(house, d: Dictionary, holder, tries: int) -> bool:
+	if d.get("new") != true or tries > 50:
+		return false
+	var nick := str(d.get("nick", "")).to_lower()
+	var a = house.others.get(nick) if nick != "" else holder if int(d.get("j", 1)) == 0 else null
+	if a == null or not is_instance_valid(a) or a == house.me or a.place != house.place or a.walk == null or a.walk.exit != "":
+		return false
+	return a.moving(house.clock) or a.has_meta("next")
+
+
 ## "h_snail" of the server, or that part of h_room.
-func on_server(d: Dictionary) -> void:
+func on_server(d: Dictionary, tries := 0) -> void:
+	if not d.has("k"):
+		if tries == 0:
+			_word += 1
+		if not_yet(h, d, _holder, tries):
+			# in our picture they are still on the last step to it: we see it when they stand there
+			if h.scene.snail != null and str(d.get("nick", "")) != "":
+				h.scene.snail.wait(h.clock)
+			var word := _word
+			h.play._later(0.05, func():
+				if word == _word:
+					on_server(d, tries + 1))
+			return
 	var nick := str(d.get("nick", "")).to_lower()
 	if str(d.get("k", "")) == "stroke":
 		if _holder != null and is_instance_valid(_holder) and _holder != h.me and h._key(_holder) == nick:
 			stroke(_holder)
 		return
+	_silent_till = -1.0
 	state["tt"] = float(d.get("tt", 0)) * 0.001
+	if nick == "" and d.get("out") == true:
+		_out(int(d.get("ms", 0)) * 0.001)
+		state["pause"] = float(d.get("pause", 0)) * 0.001
+		return
 	if nick != "":
 		var a = h.me if nick == h.me.nick.to_lower() else h.others.get(nick)
 		state["who"] = "me" if a == h.me else nick

@@ -1056,9 +1056,16 @@ func _james() -> void:
 			h._called = -1.0
 			h.scene.james_at = h.clock - h.scene.James.SHOUTS[i] - 0.1
 			await _wait(0.6)
+			if i == 1:
+				_ok("%s: that he goes is heard only in the yard" % place, h._called < 0.0)
+				continue
 			_ok("%s: shout %d is heard" % [place, i + 1], h._called == h.scene.James.SHOUTS[i] and not h._voices.is_empty() and (h._voices.values().any(func(v): return v.playing) or not h.m.get_node("/root/Sfx").voices_on))
 		await _shot("shout_" + place)
 	_ok("he does not shout in the middle", h.scene.James.SHOUTS.size() == 2)
+	h._called = -1.0
+	h.scene.james_at = h.clock - 100.0
+	await _wait(0.3)
+	_ok("who was not here when he came hears him later", h._called == h.scene.James.SHOUTS[0])
 	h._change("tree", "back")
 	await _wait(0.4)
 	await _rest()

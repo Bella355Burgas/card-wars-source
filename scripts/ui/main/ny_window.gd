@@ -103,6 +103,8 @@ func _init() -> void:
 	_make_cracks()
 
 
+var line := -1                       # which of his lines he says: the server picks it for all (the house); -1: any
+
 func playing() -> bool:
 	return _scene != null
 
@@ -128,6 +130,10 @@ func play(now: float, age := 0.0) -> void:
 ## The clock of the room.
 func tick(now: float) -> void:
 	_clock = now
+	# the cracks and the candle over them are as dark as the picture under them till the fire and the lamps burn
+	var lit := maxf(Art.lit_at(CANDLE, Art.power_at(now)), 0.05 * smoothstep(Art.DARK, Art.DARK + Art.EMBER, now))
+	if _glass.modulate.r != lit:
+		_glass.modulate = Color(lit, lit, lit)
 	if not _splats.is_empty():
 		_splats = _splats.filter(func(s): return now - s["t"] < SPLAT)
 		_glass.queue_redraw()
@@ -658,7 +664,7 @@ func _sounds(t: float) -> void:
 			if what.begins_with("!"):
 				var sfx := get_node_or_null("/root/Sfx")
 				if sfx != null:
-					_spoke = sfx.hero_voice("ice_king", what.substr(1), 1.0, true) or _spoke
+					_spoke = sfx.hero_voice("ice_king", what.substr(1), 1.0, true, line) or _spoke
 			else:
 				UI.sfx(what)
 

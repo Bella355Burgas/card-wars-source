@@ -44,7 +44,7 @@ const WAYS := {
 	"store": {"coil": 1.0, "spots": [Vector2(540, 810), Vector2(720, 770), Vector2(900, 760), Vector2(1080, 800), Vector2(1240, 830)], "gate": Vector2(300, 800), "hide": Vector2(120, 742), "door": true,
 		"land": Vector2(1452, 838), "top": [[Vector2(1500, 560), Vector2(1548, 300), Vector2(1556, 30)], 72.0], "pass": [Vector2.ZERO, Vector2(1564, 320), Vector2(1604, 60)], "leg": 0.4},
 	"kitchen": {"coil": 1.0, "spots": [Vector2(560, 610), Vector2(720, 640), Vector2(900, 610), Vector2(1000, 690), Vector2(800, 700)], "gate": Vector2(1010, 580), "hide": Vector2(1215, 500),
-		"land": Vector2(650, 625), "root": Vector2(394, 580), "over": Vector2(396, 425), "down": [[Vector2(560, 380), Vector2(404, 400), Vector2(396, 700)], 60.0], "top": [[Vector2(600, 420), Vector2(530, 200), Vector2(462, -110)], 68.0], "pass": [Vector2(404, 440), Vector2(560, 200), Vector2(462, -60)]},
+		"land": Vector2(650, 625), "root": Vector2(394, 580), "over": Vector2(396, 425), "down": [[Vector2(560, 380), Vector2(404, 400), Vector2(396, 612)], 60.0], "top": [[Vector2(600, 420), Vector2(530, 200), Vector2(462, -110)], 68.0], "pass": [Vector2(404, 440), Vector2(560, 200), Vector2(462, -60)]},
 	"living": {"skin": Vector2(850, 656), "coil": -1.0, "spots": [Vector2(480, 668), Vector2(640, 690), Vector2(780, 660), Vector2(880, 650), Vector2(900, 705)], "gate": Vector2(930, 640), "hide": Vector2(1180, 610),
 		"land": Vector2(850, 690), "root": Vector2(1130, 980), "down": [[Vector2(920, 560), Vector2(1130, 700), Vector2(1130, 1060)], 146.0], "top": [[Vector2(960, 480), Vector2(1210, 420), Vector2(1230, -190)], 146.0], "pass": [Vector2(1120, 700), Vector2(1250, 400), Vector2(1230, -80)]},
 	"bedroom": {"skin": Vector2(985, 1094), "coil": -1.0, "spots": [Vector2(1000, 1050), Vector2(1100, 1080), Vector2(1040, 1130), Vector2(900, 1128), Vector2(960, 1090)], "gate": Vector2(720, 1118), "hide": Vector2(390, 1070),
@@ -337,7 +337,7 @@ func _draw_leg(on: Node2D, front: bool) -> void:
 		return
 	var hide := PackedVector2Array(preload("res://scripts/ui/house/house_fridge.gd").EDGE) if place == "kitchen" else PackedVector2Array()
 	var foot: bool = _line["wind"] < SEEN or _line["through"]
-	Arm.draw(on, leg_line(w["root"], _line), _thick(_line), 0.0, hide, true, int(-w["coil"]) if foot else 0)
+	Arm.draw(on, leg_line(w["root"], _line), _thick(_line), 0.0, hide, true, int(-w["coil"]) if foot else 0, foot and not hide.is_empty())      # the foot, too, is behind the edge of the hole
 
 
 const SEEN := 0.36                   # so far of the way round him is behind him

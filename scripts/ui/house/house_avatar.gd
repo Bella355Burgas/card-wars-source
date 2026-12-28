@@ -160,7 +160,8 @@ func hands() -> Vector2:
 	return position + limbs.hands()
 
 
-func start(w: Walk, now: float) -> void:
+## `seen`: the time now, when the way has begun long ago (we have just come and see it in the middle).
+func start(w: Walk, now: float, seen := -INF) -> void:
 	walk = w
 	walk_at = now
 	off_head = on_head != null and now - head_at > Limbs.UP
@@ -179,7 +180,7 @@ func start(w: Walk, now: float) -> void:
 	_bored_at = INF
 	_mat.set_shader_parameter("dark", 0.0)
 	_frosted()
-	tick(now)
+	tick(maxf(now, seen))
 
 
 ## What it does with another one is over, for that one too.
@@ -441,6 +442,25 @@ func middle() -> Vector2:
 	return position + _body.position
 
 
+# What it does of boredom goes by its number and by the time since it has come there, not by luck: every game shows the same.
+const BORED := 9.5                   # seconds from one time to the next
+var seed := randi() % 1000           # of its last way; the server tells it to all ("c")
+
+func _luck(k: int, what: int) -> int:
+	return absi(hash([nick.to_lower(), seed, k, what]))
+
+
+func _next_bored(now: float) -> float:
+	var from := walk_at + walk.length
+	var k := maxi(0, floori((now - from) / BORED))
+	while true:
+		var at := from + k * BORED + 4.0 + _luck(k, 0) % 1000 * 0.0015
+		if at > now - 0.3:
+			return at
+		k += 1
+	return INF
+
+
 ## The transforms for this moment; nothing when it stands still.
 func tick(now: float) -> void:
 	_clock = now
@@ -453,8 +473,9 @@ func tick(now: float) -> void:
 		_said = ""
 		_tag.queue_redraw()
 	if _still and now > _bored_at:
-		limbs.idle = (["head", "head", "stretch", "legs"] if walk.end["seat"] not in ["", "die", "fridge"] else ["head", "hips", "arms", "jump", "squat"]).pick_random()
-		limbs.idle_at = now
+		var ways: Array = ["head", "head", "stretch", "legs"] if walk.end["seat"] not in ["", "die", "fridge"] else ["head", "hips", "arms", "jump", "squat"]
+		limbs.idle = ways[_luck(floori((_bored_at - walk_at - walk.length) / BORED), 1) % ways.size()]
+		limbs.idle_at = maxf(_bored_at, now - 0.5)
 		_still = false
 	if on_head != null and not is_instance_valid(on_head):
 		on_head = null
@@ -565,7 +586,7 @@ func tick(now: float) -> void:
 			landed.emit(walk.legs[_leg])
 	if not going and after >= 0.6 and now - _landed_at >= 0.6 and not limbs.busy(now) and deed.is_empty() and (on_head == null or on_head._still and now - head_at > Limbs.UP + 1.6) and (hand_to == null or not hand_to.moving(now)):
 		_still = true
-		_bored_at = now + randf_range(5.0, 11.0) if limbs.bores(walk) and carries == null and on_head == null else INF
+		_bored_at = _next_bored(now) if limbs.bores(walk) and carries == null and on_head == null else INF
 	if not going and walk.end["zone"] == "bed" and walk.length > 0.0 and t - walk.length < Limbs.LAIN and on_head == null:
 		_still = false
 		if t - walk.length > Limbs.FELL and not _thud:

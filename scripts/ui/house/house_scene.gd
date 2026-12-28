@@ -10,6 +10,7 @@ const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 const S_PART := preload("res://shaders/house_part.gdshader")
 const Masks = preload("res://scripts/ui/house/house_masks.gd")
 const Jake = preload("res://scripts/ui/house/house_jake.gd")
+const Clock = preload("res://scripts/ui/house/house_clock.gd")
 const Snail = preload("res://scripts/ui/house/house_snail.gd")
 const Shelby = preload("res://scripts/ui/house/house_shelby.gd")
 const Swing = preload("res://scripts/ui/house/house_swing.gd")
@@ -657,10 +658,10 @@ func tick(now: float, delta := 0.0) -> void:
 		if shelby.visible:
 			shelby.z_index = z_for({"p": shelby._now["p"], "g": shelby._now["p"].y, "z": ""}) if shelby.hop_from == Vector2.INF else TOP
 	if marcy != null:
-		marcy.tick(-1.0 if night.amount < 0.6 else now - marcy.from if marcy.from >= 0.0 else Marcy.visit(Time.get_unix_time_from_system(), place))
+		marcy.tick(-1.0 if night.amount < 0.6 else now - marcy.from if marcy.from >= 0.0 else Marcy.visit(Clock.unix(), place))
 		night.set_fear(marcy.fear)
 	if james != null:
-		james.tick(now - james_at if james_at >= 0.0 else James.visit(Time.get_unix_time_from_system()), now)
+		james.tick(now - james_at if james_at >= 0.0 else James.visit(Clock.unix()), now)
 		if james.visible:
 			james.z_index = z_for({"p": james.position, "g": james.position.y, "z": ""})
 	if not arrows.is_empty():

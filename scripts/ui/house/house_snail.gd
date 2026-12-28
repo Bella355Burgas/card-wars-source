@@ -124,6 +124,17 @@ static func where(p_place: String, t: float) -> Dictionary:
 	return {"p": last[0].lerp(last[1], u), "seen": 1.0 - smoothstep(0.5, 1.0, u), "g": last[0].y, "climb": true}
 
 
+## Somebody has come into the empty place: it comes out where it has come from the other floor, and so to where it is by its clock.
+static func coming(p_place: String, t: float, s: float, long: float) -> Dictionary:
+	var gate: Array = _gate(number(t), number(t) - 1)
+	s -= 1.0
+	if s <= 0.0:
+		return {}
+	if s < 4.0:
+		return {"p": gate[1].lerp(gate[0], s / 4.0), "seen": smoothstep(0.0, 0.5, s / 4.0), "g": gate[0].y, "climb": true}
+	return _on_floor(_along(_road(p_place, gate[0], where(p_place, t)["p"]), clampf((s - 4.0) / (long - 5.0), 0.0, 1.0)))
+
+
 static func _on_floor(p: Vector2) -> Dictionary:
 	return {"p": p, "seen": 1.0, "g": p.y, "climb": false}
 
@@ -249,7 +260,7 @@ func tick(now: float, delta: float) -> void:
 	var clock_: Dictionary = _pet().now_()
 	var hides := now - _hidden_at < 4.2
 	_now = where(place, clock_["t"])
-	visible = not off and not _now.is_empty() and _pet().state["who"] == "" and not laying
+	visible = not off and not _now.is_empty() and _pet().state["who"] == "" and not laying and not _pet().waits(now)
 	if not visible:
 		_late = 0.0
 		hop_from = Vector2.INF
@@ -259,9 +270,17 @@ func tick(now: float, delta: float) -> void:
 		# back to where somebody has taken it
 		_late = 0.0
 		var walk: float = _pet().state["walk"]
+		if _pet().state["out"]:
+			_now = coming(place, clock_["t"], clock_["back"] * walk, walk)
+			visible = not _now.is_empty()
+			if not visible:
+				hop_from = Vector2.INF
+				return
+			at = _now["p"]
 		var k: float = clampf((clock_["back"] * walk - 2.0) / maxf(walk - 2.0, 0.1), 0.0, 1.0)
-		at = _along(_road(place, _pet().state["from"], _now["p"]), k)
-		_now = _on_floor(at)
+		if not _pet().state["out"]:
+			at = _along(_road(place, _pet().state["from"], _now["p"]), k)
+			_now = _on_floor(at)
 	else:
 		# while it is in its shell it stays, then it makes up for it
 		_late = _late + delta if hides else maxf(0.0, _late - delta * 0.7)

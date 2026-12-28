@@ -73,8 +73,41 @@ func _water(a: HouseAvatar) -> Vector2:
 	return p if p.distance_to(a.base) < a.d * 1.35 else Vector2.INF
 
 
+## Does it lie (on Finn's bed, on the rug by the New Year tree)? It sleeps, nobody touches it.
+func lies(a: HouseAvatar) -> bool:
+	return a.walk != null and a.walk.end["zone"] == "bed" and a.walk.end["seat"] == "" and a.on_head == null
+
+
+const FAR := 1.75                    # sizes: farther no arm reaches
+
+## Can one come so near to it that this is possible? It stays where it is, whoever wants something of it.
+func reach(what: String, a: HouseAvatar) -> bool:
+	if a.walk == null or lies(a):
+		return false
+	var e: Dictionary = a.walk.end
+	if what == "game" and not _plays(a):
+		return false
+	if e["seat"] == "" or a.on_head != null or what in ["push", "snow", "loose"]:
+		return true
+	var s := Places.seat_of(h.place, e["seat"])
+	var d := Places.diameter(h.place, s["at"].y + s["lift"])
+	var far := func(p: Vector2) -> float: return Vector2(p.x - s["at"].x, (p.y - s["at"].y) * 1.3).length() / d
+	if h.me.walk != null and h.me.on_head == null and not h.me.moving(h.clock) and not lies(h.me) and far.call(h.me.position) < FAR and (what != "game" or _plays(h.me)):
+		return true                      # we are beside it already
+	var to: Dictionary = h._beside({"k": "seat", "id": e["seat"]}, a, h.me)
+	if to.is_empty():
+		return false
+	if to["k"] == "seat":
+		return far.call(Places.seat_of(h.place, to["id"])["at"]) < FAR
+	return what != "game" and far.call(to["p"]) < FAR
+
+
 ## The squares for this player.
 func can(a: HouseAvatar) -> Array:
+	return _all(a).filter(func(what): return what == "loose" or reach(what, a))
+
+
+func _all(a: HouseAvatar) -> Array:
 	var me: HouseAvatar = h.me
 	if a.on_head == me or me.on_head == a:
 		return ["loose"]
@@ -136,11 +169,6 @@ func goal(what: String, a: HouseAvatar) -> Dictionary:
 			if best == Vector2.INF or p.distance_to(to) + a.d * 0.3 < best.distance_to(a.base + Vector2(side_ * 0.82, 0.08) * a.d):
 				best = p
 		return {"k": "go", "zone": "floor", "p": best}
-	if what == "game" and not _plays(a):
-		# they come down to us
-		var from: Vector2 = Places.seat_of(h.place, e["seat"])["from"] if e["seat"] != "" else e["p"]
-		var lift := Places.lift(h.place, Places.seat_of(h.place, e["seat"])["zone"] if e["seat"] != "" else e["zone"])
-		return {"k": "go", "zone": "floor", "p": Walk.nearest(h.place, "floor", from + Vector2(a.d * 0.8, lift)).round()}
 	return h._beside({"k": "seat", "id": e["seat"]} if e["seat"] != "" else {"k": "go", "zone": e["zone"], "p": e["p"]}, a, me)
 
 
@@ -194,7 +222,7 @@ func act(what: String, a: HouseAvatar, b: HouseAvatar, tries := 0) -> void:
 				if is_instance_valid(a) and is_instance_valid(b):
 					act(what, a, b, tries + 1))
 		return                           # one of them has gone away: the other one does not do it alone
-	if what != "game" and (h._gap(a, b) > 2.6 or a.on_head != null or b.on_head != null):
+	if what != "game" and (lies(a) or lies(b) or h._gap(a, b) > 2.6 or a.on_head != null or b.on_head != null):
 		return
 	if what == "game":
 		_begin(a, b)
@@ -287,15 +315,18 @@ func _of(a: HouseAvatar) -> Dictionary:
 func _begin(a: HouseAvatar, b: HouseAvatar) -> void:
 	quit(a)
 	quit(b)
+	if not _plays(b):
+		if h.me in [a, b]:
+			h._send({"op": "h_act", "k": "stop"})      # it lies, swims or sits up there: it does not come to us
+		return
 	games.append({"a": a, "b": b, "at": h.clock, "ready": false, "since": INF, "go": -1.0, "v": [0, 0], "bot": INF, "drew": false, "mine": false})
 	UI.sfx("chip", 0.05, 0.0 if h.me in [a, b] else -10.0)
-	for x: HouseAvatar in [b, a]:
-		if not _plays(x) and (x == h.me or not h._joined):
-			# down to the other one
-			var o: HouseAvatar = a if x == b else b
-			var to := _over_to(o, x)
+	if not _plays(a) and (a == h.me or not h._joined):
+		# who has asked goes to the other one, never the other way round
+		var to := _over_to(b, a)
+		if not to.is_empty():
 			to["w"] = true
-			h._led_goes(x, to)
+			h._led_goes(a, to)
 
 
 ## This one does not play any more (it goes somewhere); `tell`: it is our own wish; `must`: it is thrown out of it.

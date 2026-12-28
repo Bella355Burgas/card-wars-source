@@ -3,6 +3,7 @@ extends RefCounted
 ## head; there it rides, also to another floor. It gets off by itself after half a minute, or at once when they climb on
 ## something, jump, swim or are knocked over, crawls away from them and hides. The same one cannot take it again at once.
 
+const Clock = preload("res://scripts/ui/house/house_clock.gd")
 const Shelby = preload("res://scripts/ui/house/house_shelby.gd")
 const Places = preload("res://scripts/ui/house/house_places.gd")
 const Walk = preload("res://scripts/ui/house/house_walk.gd")
@@ -13,7 +14,24 @@ const SET := Limbs.WEAR - 0.5         # ... till the hands have put it down
 const AGAIN := 30.0                  # ... till the same one can have it again
 
 ## "who": on whose head (a nick in small letters, "me"), "since"; or, off it: from "from" in "p" behind the thing "hide", at "at".
-static var state := {"who": "", "since": 0.0, "p": "", "from": Vector2.ZERO, "hide": 0, "at": -1.0, "end": -1.0, "mine": -99.0}
+static var state := {"who": "", "since": 0.0, "p": "", "from": Vector2.ZERO, "hide": 0, "at": -1.0, "end": -1.0, "mine": -99.0, "out": false}
+static var _silent_till := -1.0
+
+
+static func waits(now: float) -> bool:
+	return now < _silent_till
+
+
+## We are in another place now: who comes into an empty one sees it come out from behind its thing (house_pet.gd: the same).
+func comes() -> void:
+	_silent_till = h.clock + 4.0 if h._joined else -1.0
+	if not h._joined and state["who"] == "" and not now_(h.place).is_empty() and (unix() > state["end"] or state["out"]):
+		_out(h.place, 0.0)
+
+
+func _out(place: String, ago: float) -> void:
+	_let()
+	state.merge({"who": "", "out": true, "p": place, "at": unix() - ago, "end": unix() - ago + Shelby.SLOT}, true)
 
 var h                                # house.gd
 var _holder = null
@@ -30,7 +48,7 @@ func _init(house) -> void:
 
 
 static func unix() -> float:
-	return Time.get_unix_time_from_system() + Shelby.Snail.shift
+	return Clock.unix() + Shelby.Snail.shift
 
 
 ## Where it is in this place now, {}: it is not to be seen.
@@ -38,6 +56,10 @@ static func now_(place: String) -> Dictionary:
 	if state["who"] != "":
 		return {}
 	var u := unix()
+	if u < state["end"] and state["out"]:
+		if state["p"] == place:
+			return Shelby.visit(place, floori(state["at"] / Shelby.SLOT), u - state["at"] + 1.5)
+		return Shelby.where(place, u) if Shelby.everywhere else {}
 	if u < state["end"]:
 		return Shelby.fleeing(place, state["from"], state["hide"], u - state["at"]) if state["p"] == place else {}
 	if not Shelby.everywhere and floorf(u / Shelby.SLOT) * Shelby.SLOT < state["end"]:
@@ -251,6 +273,7 @@ func _off(place: String, p: Vector2, hide: int, ago: float, how := 1) -> void:
 	if not laid:
 		_let()
 	state["who"] = ""
+	state["out"] = false
 	state["p"] = place
 	state["from"] = p
 	state["hide"] = hide
@@ -267,14 +290,29 @@ func _off(place: String, p: Vector2, hide: int, ago: float, how := 1) -> void:
 		UI.sfx("floop", 0.05, -4.0)
 
 
+var _word := 0
+
 ## "h_shelby" of the server.
-func on_server(d: Dictionary) -> void:
+func on_server(d: Dictionary, tries := 0) -> void:
+	if not d.has("k"):
+		if tries == 0:
+			_word += 1
+		if h.pet.not_yet(h, d, _holder, tries):
+			var word := _word
+			h.play._later(0.05, func():
+				if word == _word:
+					on_server(d, tries + 1))
+			return
 	var nick := str(d.get("nick", "")).to_lower()
 	if str(d.get("k", "")) == "dance":
 		if _holder != null and is_instance_valid(_holder) and _holder != h.me and h._key(_holder) == nick:
 			dance(_holder)
 		return
-	var ago := int(d.get("ms", 0)) * 0.001
+	var ago := int(d.get("ms", 0)) * 0.001 if tries == 0 else 0.0
+	_silent_till = -1.0
+	if nick == "" and d.get("out") == true:
+		_out(str(d.get("p", "")), ago)
+		return
 	if nick != "":
 		var a = h.me if nick == h.me.nick.to_lower() else h.others.get(nick)
 		if a != null and (a != _holder or state["who"] == ""):

@@ -173,7 +173,9 @@ func _play() -> void:
 		# a takes the snail, strokes it and puts it down; b tries to take it too; all see the same one
 		var a = h.me if _arg("role") == "a" else h.others["аня"]
 		var S_ = h.scene.snail
-		S_.shift = float(_arg("snail"))
+		# the clock of the server is set to a time when it is in the yard (h_neptr has told us); nobody was here: it comes out now
+		while S_.position.x < 895.0:
+			await process_frame
 		var t0 := Time.get_ticks_msec()
 		var before := func(sec: float) -> bool: return Time.get_ticks_msec() - t0 < sec * 1000.0
 		var says := func(what: String, good: bool, more := "") -> void:

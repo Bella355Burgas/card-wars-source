@@ -14,6 +14,7 @@ extends RefCounted
 
 const Main = preload("res://scripts/ui/main.gd")
 const Places = preload("res://scripts/ui/house/house_places.gd")
+const Clock = preload("res://scripts/ui/house/house_clock.gd")
 const Walk = preload("res://scripts/ui/house/house_walk.gd")
 const Scene = preload("res://scripts/ui/house/house_scene.gd")
 const Jake = preload("res://scripts/ui/house/house_jake.gd")
@@ -94,6 +95,11 @@ var play = Play.new(self)            # what two do together (house_play.gd)
 var _take := {}                      # we are on our way to somebody for this: {"what", "who", "at", "asked"}
 var _asked := {}                     # ... the last thing we have asked the server for, the same way
 var _aside_at := 0.0
+var _right_at := 0.0
+var _listen_at := 0.0
+var _heard_at := INF                 # the last h_who; INF: this link has not brought one yet
+const SILENT := 11.0                 # seconds
+var _amiss := 0                       # so many times one after another we saw others than the server
 var _led_out := {}                   # who leads us has gone out here: {"place", "id"}
 var _led_at := 0.0                   # then the one who is led looks again whether they are near
 var _alone := 0.0                    # ... and so long they have not been in the same place
@@ -410,16 +416,15 @@ func _hunt() -> void:
 
 ## James Baxter comes into the yard: his shout is heard on every floor but by the New Year tree, and written by the window it comes in at.
 func _guest() -> void:
-	var t: float = clock - scene.james_at if scene.james_at >= 0.0 else Scene.James.visit(Time.get_unix_time_from_system())
+	var t: float = clock - scene.james_at if scene.james_at >= 0.0 else Scene.James.visit(Clock.unix())
 	if t < 0.0:
 		_called = -1.0
 		return
 	for s: float in Scene.James.SHOUTS:
-		if t >= s and t < s + 1.5 and _called < s:
+		# who was at the New Year tree or not in the house when he came hears it as soon as they can; that he goes only who is outside
+		var outside_ := scene.place == "street"
+		if t >= s and t < (Scene.James.LEAVES - 40.0 if s < 1.0 else s + 1.5) and _called < s and scene.tree == null and not busy and (s < 1.0 or outside_):
 			_called = s
-			if scene.tree != null:
-				return                   # those who are at the New Year tree are left in peace
-			var outside_ := scene.place == "street"
 			# his two shouts out of the series, one after the other (the user's recording)
 			_sound("res://assets/house/james_shout_%d.ogg" % (1 + Scene.James.SHOUTS.find(s) % 2), -7.0 if outside_ else -12.0, true)
 			_shout("ДЖЕЙМС БАКСТЕР!")
@@ -483,7 +488,7 @@ func _enter(a: HouseAvatar, p: String) -> void:
 
 ## What one wears in the New Year room: a hat, a scarf or a sweater, by the nick and the day, so all the games agree.
 static func _worn_by(nick: String) -> int:
-	var h := absi((nick.to_lower() + str(int(Time.get_unix_time_from_system() / 86400.0))).hash())
+	var h := absi((nick.to_lower() + str(int(Clock.unix() / 86400.0))).hash())
 	return h % 12
 
 
@@ -566,7 +571,8 @@ func _change(to: String, exit_id: String, floor_ := 1) -> void:
 	_came_by = exit_id
 	_led_out = {}
 	_alone = 0.0
-	var hello := {"op": "h_in", "p": to, "e": exit_id}
+	me.seed = (me.seed + 1) % 1000
+	var hello := {"op": "h_in", "p": to, "e": exit_id, "c": me.seed}
 	if exit_id == "jake":
 		hello["f"] = floor_
 	var step := ""
@@ -574,6 +580,8 @@ func _change(to: String, exit_id: String, floor_ := 1) -> void:
 		hello["i"] = STEPS
 		step = _free_step(me)
 	_send(hello)
+	pet.comes()
+	worm.comes()
 	var e := Places.exit_of(to, exit_id)
 	me.visible = true
 	if e.get("door", false):
@@ -1384,6 +1392,10 @@ func _pull(leader: HouseAvatar, goal: Dictionary) -> void:
 		if leader == me or not _joined:
 			_let_go(leader, true)        # who sits at the table stays there: the other one goes alone
 		return
+	if goal.get("zone", "") == "bed" and _led(leader) != "":
+		if leader == me or not _joined:
+			_let_go(leader, true)        # who lies down lets go: the other one is not laid down with them
+		return
 	var led := _who(_led(leader)) if _led(leader) != "" and not _heads.has(_led(leader)) else null
 	if led == null or led != me and not fakes or led.place != place or led.walk == null:
 		return
@@ -1487,7 +1499,7 @@ func _hold_hands() -> void:
 		return
 	# what one can only do alone
 	for a: HouseAvatar in [me] + (others.values() if fakes else []):
-		if a.place == place and a.walk != null and not _heads.has(_key(a)) and (_leader(a) != "" or _led(a) != "") and (a.walk.end["seat"] in ["cold", "fridge"] or a.walk.exit in ["jake", "swing", "bmo", "away"] or a.walk.end["zone"] == "bed" and _heads.has(_led(a))):
+		if a.place == place and a.walk != null and not _heads.has(_key(a)) and (_leader(a) != "" or _led(a) != "") and (a.walk.end["seat"] in ["cold", "fridge"] or a.walk.exit in ["jake", "swing", "bmo", "away"] or a.walk.end["zone"] == "bed"):
 			_let_go(a, true)
 	if clock < _led_at:
 		return
@@ -1555,6 +1567,10 @@ func _to_hand() -> void:
 	if _watching() or not _next.is_empty() or clock < _take["asked"] or not pet.hands_free():
 		return
 	var what: String = _take.get("what", "hold")
+	if not play.reach(what, a):
+		# they lie, or sit where nobody gets to them: we do not even try, and they do not come to us
+		_take = {}
+		return
 	if what == "push" and play._water(a) == Vector2.INF or me.on_head != null or play.locked(me) or play.locked(a):
 		_take = {}
 		return
@@ -2181,6 +2197,12 @@ func _my_face() -> void:
 
 ## Another player went out of this place.
 func _gone(a: HouseAvatar) -> void:
+	if a.has_meta("late") and not a.has_meta("gone") and a.carries == null:
+		var goal: Dictionary = a.get_meta("late")
+		a.remove_meta("late")
+		a.start(Walk.arrive(place, a.walk.exit), clock)
+		_send_to(a, goal)
+		return
 	var e := Places.exit_of(a.place, a.walk.exit)
 	if a.carries != null:
 		# with the one on its head
@@ -2244,6 +2266,9 @@ func _gone(a: HouseAvatar) -> void:
 ##        <- to all in the house then, and to each one after their h_room: {"op": "h_shelby", "nick": who or "", "ms": since then, "p", "x", "y", "h", "j", "by"}
 ##        <- to all in that place: {"op": "h_shelby", "k": "dance", "nick"}. Snail and Shelby: 30 seconds with one, then 30 without.
 ##        <- to all in that place: {"op": "h_snail", "k": "stroke", "nick"}. Who changes the place or is gone has put it down.
+##        When the first one comes into an empty place where the snail or Shelby is by its clock, it does not stand in the middle
+##        of the floor: both messages then have "out": true, it comes out of its hiding place "ms" ago (the snail: in "w" ms to
+##        where its clock stands; Shelby: its visit there begins anew). The snail does so too when who had it is gone.
 ##   -> {"op": "h_pie"}   we have pushed him   <- to all there, us too: {"op": "h_pie", "nick"}: he bakes one for us,
 ##        not more often than once in PIE there.
 ##   The die ("i": "die") is thrown by the server at every h_go to it: the others get "n" (1..100) in that h_go, we get
@@ -2311,8 +2336,28 @@ func _gone(a: HouseAvatar) -> void:
 ##           For the hall of a tournament the same list is enough: all its matches, each with its code.
 ##   The swing of the street ("exit", "swing") is a way that ends in the same place, at the well.
 ##   "exit", "away" in the street: out of the game, h_leave comes when the way is over.
+##   Everybody sees the same:
+##        "c" (0..999) in our h_in and h_go is a number that changes with every way. The others get it, h_room has it in the
+##           rows: what somebody does when they stand about (house_avatar.gd, _luck) comes from the nick, "c" and the time
+##           since they stopped, so all the games show the same for them, and each player has their own order.
+##        The rows of h_room have what is still under way: "in": [exit, floor, seat, ms ago] how they came in, "did":
+##           [[ms ago, h_go], ...] what they did since. We show it from the middle on (_since): one on the ladder is seen on it.
+##        The time of the snail, of Shelby, of Marceline and of Baxter is that of the server (house_clock.gd, from h_neptr).
+##        "h_king" and the h_room of the tree have "v": which line the Ice King says, a number of the server.
+##        h_snail and h_shelby have "new": true when it was just taken or put down: we wait till they stand there in our picture.
+##        Who lies ("z": "bed") is left alone: h_act and h_hand to them or from them are answered with "busy".
+##   Nobody is lost:
+##        An h_in that comes less than ENTER after the last one is done a little later, never dropped.
+##        <- to all in a place, every 4 s: {"op": "h_who", "p", "n": how many are there, we too, "x": the first 8 signs of the
+##           md5 of their nicks (small letters, sorted, with "\n" between them)}. When that is not what we show, two times:
+##           -> {"op": "h_look"}   <- h_room once more, with "look": true: we put right only what is wrong.
+##           No h_who for SILENT seconds: the link is dead, whatever it says, we make a new one.
+##        <- {"op": "h_lost"}: the server does not know us (it was started again): we say h_in.
+##        After a lost link h_in has "at": the last h_go of ours, and "ms": so long we stand there: we are where we were and
+##           have not come in by a door. The others get both. The server keeps us for LOST ms after the link is gone, so
+##           a short break is not seen at all: they get no h_out.
 ##   -> {"op": "h_say", "text": up to 60 characters}   <- to the others there: {"op": "h_say", "nick", "text"}
-##   -> {"op": "h_leave"}  (the menu; a lost link too)  <- to the others there: {"op": "h_out", "nick"}
+##   -> {"op": "h_leave"}  (the menu; a lost link after LOST ms too)  <- to the others there: {"op": "h_out", "nick"}
 ## A message is 40-90 bytes. The client sends h_go not more often than once in SEND_EVERY (the last click wins),
 ## h_say once in SAY_EVERY; the server sends on 4 h_go a second (the last one waits,
 ## it is never lost) and a phrase a second. A server that has the
@@ -2335,6 +2380,8 @@ func _tell(goal: Dictionary) -> void:
 		op["i"] = goal["id"]
 		if goal.has("f"):
 			op["f"] = goal["f"]
+	me.seed = (me.seed + 1) % 1000
+	op["c"] = me.seed
 	if _leader(me) != "" or goal.has("w"):
 		op["w"] = true                   # not by a click of ours: they take us along
 	_to_send = op
@@ -2356,10 +2403,17 @@ func _join() -> void:
 		_joined = false
 	elif not _joined:
 		_joined = true
-		_send({"op": "h_in", "p": place, "e": ""})
-		if me.walk != null and me.walk.exit == "":
-			var e: Dictionary = me.walk.end
-			_tell({"k": "seat", "id": e["seat"]} if e["seat"] != "" else {"k": "go", "zone": e["zone"], "p": e["p"]})
+		_say_here()
+
+
+## Where we are, in one message: nobody sees us come in once more or walk there again.
+func _say_here() -> void:
+	var hello := {"op": "h_in", "p": place, "e": "", "c": me.seed}
+	if me.walk != null and me.walk.exit == "":
+		var e: Dictionary = me.walk.end
+		hello["at"] = {"k": "seat", "i": e["seat"]} if e["seat"] not in ["", "head"] else {"k": "go", "z": e["zone"], "x": int(e["p"].x), "y": int(e["p"].y)}
+		hello["ms"] = clampi(int((clock - me.walk_at - me.walk.length) * 1000.0), 0, 600000)      # so long we stand there
+	_send(hello)
 
 
 func on_server(d: Dictionary) -> void:
@@ -2370,17 +2424,24 @@ func on_server(d: Dictionary) -> void:
 		"h_room":
 			if str(d.get("p", "")) != place:
 				return
-			for a: HouseAvatar in others.values():
-				a.queue_free()
-			others.clear()
+			_amiss = 0
+			var had := {}
+			if d.get("look") == true:
+				had = _those_here(d.get("all", []))
+			else:
+				for a: HouseAvatar in others.values():
+					a.queue_free()
+				others.clear()
 			for e in d.get("all", []):
 				var to_ := int(e.get("f", 0)) if e is Dictionary else 0
+				if e is Dictionary and had.has(str(e.get("nick", "")).to_lower()):
+					continue
 				if e is Dictionary and (to_ == 0 or to_ <= Places.ORDER.find(place) - 1):      # else Jake carries them through
 					var a := _other(str(e.get("nick", "")), str(e.get("av", "")))
 					if a != null:
 						_dress(a, e)
 						_enter(a, place)
-						a.start(_where(e), clock)
+						_since(a, e)
 						if str(e.get("k", "")) == "exit" and str(e.get("i", "")) == "jake" and scene.jake != null:
 							# sits on Jake's head and thinks
 							a.start(Walk.still(place, "floor", Places.exit_of(place, "jake")["foot"]), clock)
@@ -2421,8 +2482,14 @@ func on_server(d: Dictionary) -> void:
 				_dress(a, d)
 				_part_hands(_key(a))
 				_enter(a, place)
+				a.seed = int(d.get("c", 0))
+				a.remove_meta("truth")
+				a.remove_meta("late")
 				var id := str(d.get("e", ""))
-				if Places.exit_of(place, id).is_empty():
+				if d.get("at") is Dictionary:
+					d["at"]["nick"] = nick
+					a.start(_where(d["at"]), clock - clampf(float(d.get("ms", 0)) * 0.001, 0.0, 600.0), clock)      # its link has come back, it has not moved
+				elif Places.exit_of(place, id).is_empty():
 					a.start(Walk.still(place, "floor", scene.data["start"]), clock)
 				else:
 					a.floor_no = floor_
@@ -2470,14 +2537,28 @@ func on_server(d: Dictionary) -> void:
 				return
 			var a: HouseAvatar = others.get(nick.to_lower())
 			var goal := _goal(d)
+			if a != null and a.place == place and not goal.is_empty():
+				a.seed = int(d.get("c", a.seed))
+				_true(a, goal)
+				if a.get_parent() == null and a.walk != null and goal["k"] != "exit":
+					# in our picture it had gone out already
+					_enter(a, place)
+					a.start(Walk.still(place, "floor", Walk.nearest(place, "floor", a.base)) if a.walk.exit == "" else Walk.arrive(place, a.walk.exit), clock)
 			if a != null and a.scared and goal.get("k", "") in ["go", "seat"]:
 				a.set_meta("home", goal)     # it goes there when the king is gone
 			elif a != null and a.place == place and a.walk != null and not goal.is_empty():
+				a.remove_meta("late")
 				if goal.get("id", "") == "jake" and a.walk.exit == "jake":
 					a.floor_no = goal["f"]
 				else:
 					_send_to(a, goal)
 					_pull(a, goal)
+		"h_who":
+			_who_is_here(d)
+		"h_lost":
+			# the server does not know us (any more)
+			if _joined and not busy:
+				_say_here()
 		"h_snow", "h_king":
 			if scene.tree != null:
 				scene.tree.on_server(d)
@@ -2531,6 +2612,7 @@ func on_server(d: Dictionary) -> void:
 			var all: Array = d["p"] if d.get("p") is Array else []
 			if all.size() == 3 and d.get("n") is int and d.get("ms") is int:
 				Scene.Neptr.shift = d["n"] * Scene.Neptr.slot + d["ms"] * 0.001 - Time.get_unix_time_from_system()
+				Clock.sync = Scene.Neptr.shift
 				for i in 3:
 					if Places.ORDER.has(all[i]):
 						Scene.Neptr.route[d["n"] - 1 + i] = all[i]
@@ -2586,6 +2668,152 @@ func _where(d: Dictionary) -> Walk:
 	return Walk.still(place, "", Vector2.ZERO, g["id"]) if g["k"] == "seat" else Walk.still(place, g["zone"], g["p"])
 
 
+## All a player has done here in the last seconds, with how long ago (the server keeps it): we see them in the middle of it,
+## on the ladder, in the jump, on their way; not there already.
+func _since(a: HouseAvatar, d: Dictionary) -> void:
+	a.seed = int(d.get("c", 0))
+	var w: Walk = null
+	var at := clock
+	var came = d.get("in")
+	if came is Array and came.size() == 4 and not Places.exit_of(place, str(came[0])).is_empty():
+		a.floor_no = clampi(int(came[1]), 0, 4)
+		w = Walk.arrive(place, str(came[0]), clampi(int(came[1]), 1, 4), _step(str(came[2])))
+		at = clock - maxf(0.0, float(came[3]) * 0.001)
+	var did: Array = d["did"] if d.get("did") is Array else []
+	for one in did:
+		if not one is Array or one.size() != 2 or not one[1] is Dictionary:
+			continue
+		var goal := _goal(one[1])
+		if goal.is_empty():
+			continue
+		_true(a, goal)
+		var then := clock - maxf(0.0, float(one[0]) * 0.001)
+		if goal["k"] == "exit" and goal["id"] in ["jake", "swing"]:
+			if w == null:
+				w = _where(one[1])
+			if goal["id"] == "swing" and clock - then < 4.0:
+				a.start(w, at, clock)
+				_send_to(a, goal)
+				return
+			continue
+		if w == null:
+			if goal["k"] in ["burn", "fire", "hit"] or did.size() > 1 or goal["k"] == "exit":
+				w = _where(one[1])
+				at = then
+				if goal["k"] == "exit":
+					w = Walk.plan(place, w.end, goal)
+			else:
+				w = _where(one[1])
+				at = then
+			continue
+		var turn: Dictionary = w.turn_off(then - at)
+		if turn.is_empty():
+			continue
+		if then + turn["wait"] > clock:
+			a.start(w, at, clock)
+			a.set_meta("next", {"at": then + turn["wait"], "goal": goal, "from": turn["from"]})
+			return
+		w = Walk.plan(place, turn["from"], goal)
+		at = then + turn["wait"]
+	a.start(w if w != null else _where(d), at, clock)
+
+
+## Where the server knows a player to be going. Our picture of them must end there too (_put_right).
+func _true(a: HouseAvatar, goal: Dictionary) -> void:
+	if goal["k"] in ["go", "seat", "hit"]:
+		a.set_meta("truth", {"goal": {"k": "go", "zone": goal["zone"], "p": goal["p"]} if goal["k"] == "hit" else goal, "at": clock, "tries": 0})
+	else:
+		a.remove_meta("truth")
+
+
+## Now and then: somebody who has stopped somewhere else than in their own game goes there.
+func _put_right() -> void:
+	if not _joined or busy or clock < _right_at:
+		return
+	_right_at = clock + 1.0
+	for a: HouseAvatar in others.values():
+		if a.place != place or not a.has_meta("truth") or a.get_parent() == null or a.walk == null or a.walk.exit != "" or a.moving(clock) or a.has_meta("next") or a.scared or a.on_head != null or not a.deed.is_empty() or _heads.has(_key(a)) or play.busy(a) or a.sits:
+			continue
+		var t: Dictionary = a.get_meta("truth")
+		if clock - t["at"] < 2.5 or t["tries"] > 2:
+			continue
+		var g: Dictionary = t["goal"]
+		var e: Dictionary = a.walk.end
+		if (g["k"] == "seat" and e["seat"] == g["id"]) or (g["k"] == "go" and e["seat"] == "" and e["zone"] == g["zone"] and e["p"].distance_to(g["p"]) < a.d * 0.4):
+			continue
+		t["tries"] += 1
+		t["at"] = clock
+		_send_to(a, g)
+
+
+## The server says something every few seconds (h_who). When it is silent the link is dead, though nothing says so: a new
+## one at once, not after the minute the menu waits; till then nobody would see the others.
+func _listen() -> void:
+	if fakes or clock < _listen_at:
+		return
+	_listen_at = clock + 1.0
+	if not m.social.link_up:
+		_heard_at = INF
+		_joined = false
+		if m.account.logged_in():
+			m.social.hurry()
+	elif _heard_at < clock - SILENT:
+		_heard_at = INF
+		m.social.reconnect()
+
+
+## The server counts those in this place every few seconds: when we see others than it does, two times one after another,
+## we ask it for all of them once more.
+func _who_is_here(d: Dictionary) -> void:
+	_heard_at = clock
+	if busy or not _joined:
+		_amiss = 0
+		return
+	if str(d.get("p", "")) != place:
+		_amiss += 1
+		if _amiss >= 2:
+			_amiss = 0
+			_say_here()                  # it thinks we are somewhere else
+		return
+	var all := [_key(me)]
+	for a: HouseAvatar in others.values():
+		if _seen(a):
+			all.append(_key(a))
+	all.sort()
+	if all.size() == int(d.get("n", 0)) and crowd_mark(all) == str(d.get("x", "")):
+		_amiss = 0
+		return
+	_amiss += 1
+	if _amiss >= 2:
+		_amiss = 0
+		_send({"op": "h_look"})
+
+
+static func crowd_mark(nicks: Array) -> String:
+	return "\n".join(PackedStringArray(nicks)).md5_text().left(8)
+
+
+func _seen(a: HouseAvatar) -> bool:
+	return a.place == place and a.get_parent() != null and a.visible and a.modulate.a > 0.05
+
+
+## Of those the server names (h_room): who is here in our picture too stays as they are, the others go. Their nicks.
+func _those_here(rows) -> Dictionary:
+	var had := {}
+	var named := {}
+	for e in rows if rows is Array else []:
+		if e is Dictionary:
+			named[str(e.get("nick", "")).to_lower()] = true
+	for k: String in others.keys():
+		var a: HouseAvatar = others[k]
+		if named.has(k) and _seen(a) and a.walk != null:
+			had[k] = true
+		else:
+			others.erase(k)
+			a.queue_free()
+	return had
+
+
 ## Another player goes: from where we show them; in a jump, when it is over.
 func _send_to(a: HouseAvatar, goal: Dictionary) -> void:
 	a.visible = true                     # it was on the head of one who has gone out, and has jumped off in time
@@ -2596,7 +2824,10 @@ func _send_to(a: HouseAvatar, goal: Dictionary) -> void:
 	if turn.is_empty():
 		if a.walk.exit == "jake" and a.floor_no == 0:
 			a.set_meta("off", goal)      # on the way to his head here: it jumps off when it is there
+		elif a.walk.exit != "" and _joined and not a.has_meta("gone"):
+			a.set_meta("late", goal)     # in its own game it has turned round just in time: back in, and there (_gone)
 		return
+	a.remove_meta("late")
 	if a.walk.end["seat"] == "cold" and goal.get("id", "") != "cold" and _edge() != null:
 		goal = goal.duplicate()
 		goal["free"] = true
@@ -2820,6 +3051,9 @@ func _bot_hands(a: HouseAvatar) -> bool:
 				what = "five"
 			if what == "hug" and (play.at_table(me) or play.at_table(a)):
 				what = "game"
+			if not play.reach(what, me):
+				_bots[a.nick] = clock + 2.0
+				return true
 			if what == "hold" or a.has_meta("holds"):
 				_join_hands(_key(a), _key(me))
 				a.remove_meta("holds")
@@ -2896,6 +3130,8 @@ class Ticker extends Node:
 		for a in up:
 			a.tick(h.clock)
 		h._too_hot(delta)
+		h._put_right()
+		h._listen()
 		var moved := 0
 		for a in h.others.values():
 			if a._moves == Engine.get_process_frames():

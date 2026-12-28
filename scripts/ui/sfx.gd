@@ -365,8 +365,8 @@ func set_music_volume(v: float) -> void:
 ## A hero (a key of SoundIndex.LINES) says a line for a moment of a fight (an event of
 ## tools/cw_sounds.py EVENTS: opening, creature, building, spell, floop, kill, lost,
 ## hurt, win, lose). Only one line at a time and a pause after it; `chance` keeps the
-## heroes from talking on every card. `force` (the end of a game) speaks over the last one.
-func hero_voice(hero: String, event: String, chance := 1.0, force := false) -> bool:
+## heroes from talking on every card. `force` (the end of a game) speaks over the last one. `which`: this line, not any.
+func hero_voice(hero: String, event: String, chance := 1.0, force := false, which := -1) -> bool:
 	if not voices_on or volume <= 0.0:
 		return false
 	var lines: Array = SoundIndex.LINES.get(hero, {}).get(event, [])
@@ -376,7 +376,9 @@ func hero_voice(hero: String, event: String, chance := 1.0, force := false) -> b
 	if not force and (now < _voice_until or _voice.playing or _rng.randf() > chance):
 		return false
 	var pick: Array = lines[_rng.randi() % lines.size()]
-	if lines.size() > 1 and pick[0] == _last_line:
+	if which >= 0:
+		pick = lines[which % lines.size()]
+	elif lines.size() > 1 and pick[0] == _last_line:
 		pick = lines[(lines.find(pick) + 1) % lines.size()]
 	if not ResourceLoader.exists(VOICE_DIR + String(pick[0]) + ".ogg"):
 		return false                 # a pack without voices

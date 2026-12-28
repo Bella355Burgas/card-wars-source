@@ -29,6 +29,9 @@ var _looks := 0
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--hits="):      # tests: the window of the New Year room breaks sooner
+			room.fixed = true
+			room.hits_to_break = int(a.get_slice("=", 1))
 		if a.begins_with("--port="):
 			port = int(a.get_slice("=", 1))
 	# started anew after an update: the one from before still goes
@@ -91,7 +94,7 @@ func _process(_delta: float) -> bool:
 		if ws.get_ready_state() == WebSocketPeer.STATE_CLOSED or now - l["at"] > 45000:
 			links.erase(l)
 			if l["nick"] != "" and not links.any(func(o): return o["nick"] == l["nick"]):
-				room.leave(l["nick"])
+				room.lost(l["nick"], now)
 				print("DUO %s is gone" % l["nick"])
 			continue
 		while ws.get_ready_state() == WebSocketPeer.STATE_OPEN and ws.get_available_packet_count() > 0:
@@ -135,7 +138,7 @@ func _hears(l: Dictionary, d: Dictionary, now: int) -> void:
 				if o != l and o["nick"] == nick:
 					o["nick"] = ""       # the same one once more: the link from before is over
 					o["ws"].close()
-					room.leave(nick)
+					room.lost(nick, now)
 			l["nick"] = nick
 			say.call({"op": "s_ok", "n": links.filter(func(o): return o["nick"] != "").size(), "house": true})
 			print("DUO %s is here" % nick)

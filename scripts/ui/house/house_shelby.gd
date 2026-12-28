@@ -114,7 +114,10 @@ static func where(p_place: String, t: float) -> Dictionary:
 	var n := floori(t / SLOT)
 	if place_at(n) != p_place and not everywhere:
 		return {}
-	var s := t - n * SLOT
+	return visit(p_place, n, t - n * SLOT)
+
+
+static func visit(p_place: String, n: int, s: float) -> Dictionary:
 	for l: Dictionary in _plan(p_place, n):
 		if s >= l["t"] and s < l["t"] + l["s"]:
 			return _on(l["line"], (s - l["t"]) / l["s"], l["d"], l, s - l["t"])
@@ -251,7 +254,7 @@ static func _worm():
 ## `near`: somebody runs by, it makes itself small.
 func tick(now: float, delta: float) -> void:
 	_now = _worm().now_(place)
-	visible = not off and not _now.is_empty() and not laying
+	visible = not off and not _now.is_empty() and not laying and not _worm().waits(now)
 	if not visible:
 		hop_from = Vector2.INF
 		return

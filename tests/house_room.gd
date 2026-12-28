@@ -6,7 +6,9 @@ extends RefCounted
 ##   house.avatar = func(nick: String) -> String: ...         # the mark of its avatar, "" = none
 ##   in the answer s_ok:  "house": true                       # without it the games do not send h_*
 ##   an op that begins with "h_" from a logged in link:       house.handle(nick, d, Time.get_ticks_msec())
-##   the link is lost or closed:                              house.leave(nick)
+##   the link is lost or closed:                              house.lost(nick, Time.get_ticks_msec())
+##     (it stays where it is for LOST ms: a short break of the link nobody sees; the menu sends h_leave by itself.
+##     Not when this nick has a newer link already: then only the old one is closed)
 ##   10 times a second:                                       house.tick(Time.get_ticks_msec())
 ## It knows nothing of the floors: only the names of the places. What a player sends is checked for its type and size
 ## and told to those in the same place; a game drops what does not fit its own map.
@@ -16,6 +18,12 @@ const GO := 250                      # ms between two ways of a player that are 
 const SAY := 1000                    # ms between two phrases
 const ENTER := 400                   # ms between two places
 const SAY_MAX := 60
+const UNDER_WAY := 14000             # ms: the longest way in a place is over by then
+const COUNT := 4000                  # ms between two h_who
+const LOST := 8000                   # ms one stays whose link is gone
+const LOOK := 3000                   # ms between two h_look of a player
+var _counted := 0
+var king_says := 0                   # the line of the Ice King, for all the same
 const ICE := 800                     # ms between two pieces of ice
 const ICE_ALL := 8                   # pieces in the fridge, and so many one may throw in a row
 const ICE_REST := 30000              # ms: the empty box is full again; who has thrown all of theirs waits as long
@@ -55,7 +63,7 @@ const ACT := 600                     # ms between two things one does with other
 const ACTS := ["five", "hug", "push", "game"]
 const DEED := {"five": 1200, "hug": 3200, "push": 1600}      # ms both are busy with it: nobody else begins anything with them
 const GAME := 60000                  # ms a game may stand still
-var snail := {"nick": "", "tt": 0, "pause": 0, "x": 0, "y": 0, "w": 0, "at": 0, "by": "", "since": 0, "j": 0}      # house_pet.gd; "at": when it was put down, by unix
+var snail := {"nick": "", "tt": 0, "pause": 0, "x": 0, "y": 0, "w": 0, "at": 0, "by": "", "since": 0, "j": 0, "out": false}      # house_pet.gd; "at": when it was put down, by unix
 var games: Array = []                # stone, scissors, paper: {"who": [nick, nick], "v": [0, 0]}
 var players := {}                    # nick -> {"p": place, "at": the last h_go, "go", "say", "in": ms of the last ones, "wait": h_go that came too early}
 
@@ -67,12 +75,25 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 		if not PLACES.has(place):
 			return
 		if players.has(nick) and now - int(players[nick]["in"]) < ENTER:
+			players[nick]["come"] = d.duplicate()      # a little later (tick): it is not lost
 			return
+		var back: bool = players.has(nick) and players[nick]["p"] == place and d.get("at") is Dictionary      # its link is back, it has not moved
 		_stop(nick)
 		_free(nick)
 		_drops(nick)
-		_out(nick)
-		players[nick] = {"p": place, "at": {}, "go": -GO, "say": -SAY, "in": now, "ice": -ICE, "wait": {}, "f": clampi(int(d["f"]), 0, 4) if d.get("f") is int else 0, "l": clampi(d["l"], 0, 999) if d.get("l") is int else -1}
+		if not back:
+			_out(nick)
+		players[nick] = {"p": place, "at": {}, "go": -GO, "say": -SAY, "in": now, "ice": -ICE, "wait": {}, "f": clampi(int(d["f"]), 0, 4) if d.get("f") is int else 0, "l": clampi(d["l"], 0, 999) if d.get("l") is int else -1,
+			"c": _number(d), "did": [], "came": [str(d.get("e", "")).left(16), clampi(int(d["f"]), 0, 4) if d.get("f") is int else 0, "", now]}
+		var stood := clampi(d["ms"], 0, 600000) if d.get("ms") is int else 0
+		var here_ := _clean(d["at"]) if d.get("at") is Dictionary else {}
+		if here_.get("k", "") not in ["go", "seat"] or here_["k"] == "seat" and here_["i"] != COLD and players.keys().any(func(o): return o != nick and players[o]["p"] == place and players[o]["at"].get("k", "") == "seat" and players[o]["at"]["i"] == here_["i"]):
+			here_ = {}
+		if not here_.is_empty():
+			# its link was away: it is where it was
+			players[nick]["at"] = here_
+			players[nick]["came"] = []
+			players[nick]["did"] = [[now - stood, here_]]
 		# a board of the trunk, the first one that is free
 		var seat := ""
 		if d.get("i") is Array:
@@ -81,55 +102,45 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 					seat = s.left(16)
 			if seat != "":
 				players[nick]["at"] = {"op": "h_go", "k": "seat", "i": seat}
-		var all := []
-		for other: String in players:
-			if other != nick and players[other]["p"] == place:
-				var row: Dictionary = players[other]["at"].duplicate()
-				row.erase("op")
-				row["nick"] = other
-				row["av"] = avatar.call(other)
-				if players[other]["l"] >= 0:
-					row["l"] = players[other]["l"]
-				if players[other]["at"].is_empty() and players[other]["f"] > 0:
-					row["f"] = players[other]["f"]
-				all.append(row)
-		var room := {"op": "h_room", "p": place, "all": all}
-		var hello := {"op": "h_in", "nick": nick, "av": avatar.call(nick), "p": place, "e": str(d.get("e", "")).left(16), "f": players[nick]["f"]}
+				players[nick]["came"][2] = seat
+		var room := _room(nick, now)
+		var hello := {"op": "h_in", "nick": nick, "av": avatar.call(nick), "p": place, "e": str(d.get("e", "")).left(16), "f": players[nick]["f"], "c": players[nick]["c"]}
+		if not here_.is_empty():
+			hello["at"] = here_
+			hello["ms"] = stood
 		if players[nick]["l"] >= 0:
 			hello["l"] = players[nick]["l"]
-		if place == "tree":
-			room["wear"] = _wear()
-			room["king"] = now - broke if now - broke < SCENE else -1
-		if place == "kitchen":
-			room["ice"] = [store["n"], now - int(store["at"])]
-		var pairs := []
-		for led: String in hands:
-			if [led, hands[led]].any(func(o): return players.has(o) and players[o]["p"] == place):
-				pairs.append([hands[led], led, true] if heads.has(led) else [hands[led], led])
-		if not pairs.is_empty():
-			room["hands"] = pairs
 		if d.get("i") is Array:
 			room["i"] = seat
 			hello["i"] = seat
-		if _away(now):
-			room["jake"] = [jake["f"], now - int(jake["at"])]
+		if not back and not players.keys().any(func(o): return o != nick and players[o]["p"] == place):
+			_comes_out(nick, place)
 		send.call(nick, room)
 		send.call(nick, _neptr())
 		send.call(nick, _snail())
 		send.call(nick, _shelby())
 		_tell(nick, hello)
-		for pair: Array in pairs:
+		for pair: Array in room.get("hands", []):
 			if nick in pair:
 				_tell(nick, _pair(pair[1]))
 		if place == "store":
 			send.call(nick, {"op": "h_tv", "all": matches})
 		return
 	if not players.has(nick):
+		if op != "h_leave":
+			send.call(nick, {"op": "h_lost"})      # we do not know them: they say once more where they are
 		return
 	var p: Dictionary = players[nick]
+	p.erase("lost")
 	match op:
 		"h_leave":
 			leave(nick)
+		"h_look":
+			if now - int(p.get("look", -LOOK)) >= LOOK:
+				p["look"] = now
+				var room := _room(nick, now)
+				room["look"] = true
+				send.call(nick, room)
 		"h_go":
 			_free(nick)
 			var go := _clean(d)
@@ -156,7 +167,7 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			_snow(nick, d, now)
 		"h_hand":
 			var to := str(d.get("to", ""))
-			if to != "" and (_busy(nick, now) or _busy(to, now) or _taken(to, nick) or d.get("h") == true and players.has(to) and players[to]["at"].get("z", "") == "pond"):
+			if to != "" and (_busy(nick, now) or _busy(to, now) or _taken(to, nick) or _lies(to) or _lies(nick) or d.get("h") == true and players.has(to) and players[to]["at"].get("z", "") == "pond"):
 				send.call(nick, {"op": "h_act", "r": "busy", "k": "head" if d.get("h") == true else "hold", "to": to})
 				return
 			_part(nick)
@@ -180,6 +191,79 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			if text != "" and now - int(p["say"]) >= SAY:
 				p["say"] = now
 				_tell(nick, {"op": "h_say", "nick": nick, "text": text})
+
+
+## Everything a game needs to show the place of this player, as it is now: also what the others are just doing.
+func _room(nick: String, now: int) -> Dictionary:
+	var place: String = players[nick]["p"]
+	var all := []
+	for other: String in players:
+		if other != nick and players[other]["p"] == place:
+			var o: Dictionary = players[other]
+			var row: Dictionary = o["at"].duplicate()
+			row.erase("op")
+			row["nick"] = other
+			row["av"] = avatar.call(other)
+			row["c"] = o["c"]
+			if o["l"] >= 0:
+				row["l"] = o["l"]
+			if o["at"].is_empty() and o["f"] > 0:
+				row["f"] = o["f"]
+			if not o["came"].is_empty():
+				row["in"] = [o["came"][0], o["came"][1], o["came"][2], now - int(o["came"][3])]
+			if not o["did"].is_empty():
+				row["did"] = o["did"].map(func(one): return [now - int(one[0]), one[1]])
+			all.append(row)
+	var room := {"op": "h_room", "p": place, "all": all}
+	if place == "tree":
+		room["wear"] = _wear()
+		room["king"] = now - broke if now - broke < SCENE else -1
+		room["v"] = king_says
+	if place == "kitchen":
+		room["ice"] = [store["n"], now - int(store["at"])]
+	var pairs := []
+	for led: String in hands:
+		if [led, hands[led]].any(func(o): return players.has(o) and players[o]["p"] == place):
+			pairs.append([hands[led], led, true] if heads.has(led) else [hands[led], led])
+	if not pairs.is_empty():
+		room["hands"] = pairs
+	if _away(now):
+		room["jake"] = [jake["f"], now - int(jake["at"])]
+	return room
+
+
+## What a player does is kept with its time as long as it may still be under way: who comes in sees them in the middle of it.
+func _did(p: Dictionary, go: Dictionary, now: int) -> void:
+	var did: Array = p["did"]
+	if not did.is_empty() and now - int(did[-1][0]) > UNDER_WAY or did.size() > 11:
+		did = [did[-1]]
+		p["came"] = []
+	elif did.is_empty() and not p["came"].is_empty() and str(p["came"][0]) == "":
+		p["came"] = []
+	did.append([now, go])
+	p["did"] = did
+
+
+func _number(d: Dictionary) -> int:
+	return clampi(d["c"], 0, 999) if d.get("c") is int else 0
+
+
+## On a bed or on the rug by the tree: nobody touches them there.
+func _lies(nick: String) -> bool:
+	return players.has(nick) and players[nick]["at"].get("k", "") == "go" and players[nick]["at"].get("z", "") == "bed"
+
+
+## How many are in each place, and a mark of who they are, to all there: a game that shows others asks for them (h_look).
+func _counts() -> void:
+	for place: String in PLACES:
+		var all := players.keys().filter(func(o): return players[o]["p"] == place)
+		if all.is_empty():
+			continue
+		var names := all.map(func(o): return o.to_lower())
+		names.sort()
+		var d := {"op": "h_who", "p": place, "n": all.size(), "x": "\n".join(PackedStringArray(names)).md5_text().left(8)}
+		for nick: String in all:
+			send.call(nick, d)
 
 
 func _pair(led: String) -> Dictionary:
@@ -216,7 +300,7 @@ func _act(nick: String, d: Dictionary, now: int) -> void:
 		var to := str(d.get("to", ""))
 		if to == nick or not players.has(to) or players[to]["p"] != p["p"] or now - int(p.get("act", -ACT)) < ACT:
 			return
-		if k == "hug" and (_at_table(nick) or _at_table(to)) or _busy(nick, now) or _busy(to, now) or heads.has(nick) or heads.has(to):
+		if k == "hug" and (_at_table(nick) or _at_table(to)) or _busy(nick, now) or _busy(to, now) or _lies(nick) or _lies(to) or heads.has(nick) or heads.has(to):
 			# somebody was the first
 			send.call(nick, {"op": "h_act", "r": "busy", "k": k, "to": to})
 			return
@@ -263,14 +347,20 @@ func _free(nick: String) -> void:
 
 
 ## Shelby on somebody's head (house_worm.gd), or since then off it.
-var shelby := {"nick": "", "p": "", "x": 0, "y": 0, "h": 0, "j": 1, "at": 0, "by": ""}
+var shelby := {"nick": "", "p": "", "x": 0, "y": 0, "h": 0, "j": 1, "at": 0, "by": "", "out": false}
 var tired := {}                      # "snail nick", "shelby nick" -> till then it does not go to them again
+const SNAIL_SLOT := 420000           # house_snail.gd: SLOT, CLIMB; house_pet.gd: OUT
+const SNAIL_CLIMB := 6000
+const SNAIL_OUT := 40000
+const WORM_SLOT := 170000            # house_shelby.gd: SLOT, CHAIN
+const WORM_WAY := ["bedroom", "living", "kitchen", "store", "street", "store", "kitchen", "living"]
+const FLEES := 45000                 # ms: off a head it is hidden again by then
 const RIDE := 30000                  # ... ms with one of them
 const LATE := 10000                  # ... and when their game says nothing any more another one gets it
 
 
 func _shelby() -> Dictionary:
-	return {"op": "h_shelby", "nick": shelby["nick"], "p": shelby["p"], "x": shelby["x"], "y": shelby["y"], "h": shelby["h"], "j": shelby["j"], "by": shelby["by"], "ms": mini(int(unix.call()) - int(shelby["at"]), 1000000000)}
+	return {"op": "h_shelby", "nick": shelby["nick"], "p": shelby["p"], "x": shelby["x"], "y": shelby["y"], "h": shelby["h"], "j": shelby["j"], "by": shelby["by"], "out": shelby["out"], "ms": mini(int(unix.call()) - int(shelby["at"]), 1000000000)}
 
 
 func _shelbys(nick: String, d: Dictionary) -> void:
@@ -291,21 +381,25 @@ func _shelbys(nick: String, d: Dictionary) -> void:
 			_off(nick, str(d.get("p", "")) if str(d.get("p", "")) == p["p"] else "", clampi(d["x"], 0, 4000), clampi(d["y"], 0, 4000), clampi(d["h"], 0, 1), clampi(d["j"], 0, 2) if d.get("j") is int else 1)
 		_:
 			return
+	var say := _shelby()
+	say["new"] = true
 	for other: String in players:
-		send.call(other, _shelby())
+		send.call(other, say)
 
 
 func _off(nick: String, place: String, x: int, y: int, h: int, j := 1) -> void:
 	var u := int(unix.call())
 	if u - int(shelby["at"]) > 5000:
 		tired["shelby " + nick] = u + RIDE - 1500
-	shelby.merge({"nick": "", "p": place, "x": x, "y": y, "h": h, "j": j, "at": u, "by": nick}, true)
+	shelby.merge({"nick": "", "p": place, "x": x, "y": y, "h": h, "j": j, "at": u, "by": nick, "out": false}, true)
 
 
 func _snail() -> Dictionary:
 	var d := {"op": "h_snail", "nick": snail["nick"], "tt": snail["tt"], "pause": snail["pause"]}
 	if snail["nick"] == "":
 		d.merge({"x": snail["x"], "y": snail["y"], "w": snail["w"], "ms": mini(int(unix.call()) - int(snail["at"]), 1000000000), "by": snail["by"], "j": snail["j"]})
+		if snail["out"]:
+			d["out"] = true
 	return d
 
 
@@ -336,19 +430,49 @@ func _snails(nick: String, d: Dictionary) -> void:
 			_put(nick, clampi(d["x"], 0, 4000), clampi(d["y"], 0, 4000), clampi(d["w"], 0, 70000))
 		_:
 			return
+	var say := _snail()
+	say["new"] = true
 	for other: String in players:
-		send.call(other, _snail())
+		send.call(other, say)
+
+
+## The first one comes into an empty place: the snail and Shelby, if they are there, come out of their hiding place now,
+## nobody finds them in the middle of the floor. The others hear of it too: the clocks of both have changed.
+func _comes_out(nick: String, place: String) -> void:
+	var u := int(unix.call())
+	var t: int = snail["tt"] if u < int(snail["at"]) + int(snail["w"]) else u - int(snail["pause"])
+	var s := posmod(t, SNAIL_SLOT)
+	if snail["nick"] == "" and PLACES_UP[posmod(floori(t / float(SNAIL_SLOT)), PLACES_UP.size())] == place and s > SNAIL_CLIMB and s < SNAIL_SLOT - SNAIL_CLIMB:
+		snail["tt"] = t
+		_snail_out()
+		for other: String in players:
+			if other != nick:
+				send.call(other, _snail())
+	if shelby["nick"] == "":
+		var over: int = int(shelby["at"]) + (WORM_SLOT if shelby["out"] else FLEES)
+		var from := floori(u / float(WORM_SLOT)) * WORM_SLOT
+		var here_: bool = shelby["p"] == place and shelby["out"] if u < over else from >= over and WORM_WAY[posmod(floori(u / float(WORM_SLOT)), WORM_WAY.size())] == place and u - from > 3000
+		if here_:
+			shelby.merge({"p": place, "x": 0, "y": 0, "h": 0, "j": 0, "at": u, "by": "", "out": true}, true)
+			for other: String in players:
+				if other != nick:
+					send.call(other, _shelby())
+
+
+func _snail_out() -> void:
+	var u := int(unix.call())
+	snail.merge({"nick": "", "x": 0, "y": 0, "w": SNAIL_OUT, "at": u, "by": "", "j": 0, "pause": u + SNAIL_OUT - int(snail["tt"]), "out": true}, true)
 
 
 func _put(nick: String, x: int, y: int, w: int) -> void:
 	var u := int(unix.call())
-	snail.merge({"nick": "", "x": x, "y": y, "w": w, "at": u, "by": nick, "pause": u + w - int(snail["tt"])}, true)
+	snail.merge({"out": false, "nick": "", "x": x, "y": y, "w": w, "at": u, "by": nick, "pause": u + w - int(snail["tt"])}, true)
 
 
 ## Who goes away has put it down.
 func _drops(nick: String) -> void:
 	if snail["nick"] == nick:
-		_put(nick, 0, 0, 0)
+		_snail_out()
 		for other: String in players:
 			if other != nick:
 				send.call(other, _snail())
@@ -439,6 +563,12 @@ func _away(now: int) -> bool:
 	return now - int(jake["at"]) < AWAY[jake["f"]]
 
 
+## The link of this one is gone: perhaps it comes back at once.
+func lost(nick: String, now: int) -> void:
+	if players.has(nick):
+		players[nick]["lost"] = now
+
+
 func leave(nick: String) -> void:
 	_drops(nick)
 	_part(nick)
@@ -449,6 +579,14 @@ func leave(nick: String) -> void:
 
 
 func tick(now: int) -> void:
+	if now - _counted >= COUNT:
+		_counted = now
+		_counts()
+	for nick: String in players.keys():
+		if players[nick].has("lost") and now - int(players[nick]["lost"]) > LOST:
+			leave(nick)
+		elif players[nick].has("come") and now - int(players[nick]["in"]) >= ENTER:
+			handle(nick, players[nick]["come"], now)
 	if _breaks_at >= 0 and now >= _breaks_at:
 		_breaks(now)
 	if not players.is_empty() and _neptr_goes():
@@ -491,6 +629,8 @@ func _go(nick: String, now: int) -> void:
 	if go["k"] == "exit" and go["i"] == "jake" and go.get("f", 0) > 0:
 		jake = {"f": go["f"], "at": now}
 	p["at"] = go
+	p["c"] = go.get("c", 0)
+	_did(p, go, now)
 	var d := go.duplicate()
 	d["nick"] = nick
 	_tell(nick, d)
@@ -535,6 +675,8 @@ func _ice(nick: String, d: Dictionary, now: int) -> void:
 		say["leg"] = _away(now)
 		p["wait"] = {}
 		p["at"] = {"op": "h_go", "k": "seat", "i": "cold"}
+		p["came"] = []
+		p["did"] = [[now, p["at"]]]
 		# those down in the store see his arm go up
 		for other: String in players:
 			if players[other]["p"] == "store":
@@ -579,22 +721,23 @@ func _breaks(now: int) -> void:
 	if not fixed:
 		hits_to_break = randi_range(HITS[0], HITS[1])
 	broke = now
+	king_says = randi() % 1000
 	for nick: String in players:
 		if players[nick]["p"] == "tree":
 			_part(nick)
 			_stop(nick)
 	for nick: String in players:
 		if players[nick]["p"] == "tree":
-			send.call(nick, {"op": "h_king"})
+			send.call(nick, {"op": "h_king", "v": king_says})
 
 
 func _clean(d: Dictionary) -> Dictionary:
 	match str(d.get("k", "")):
 		"go", "hit", "burn", "fire":
 			if d.get("x") is int and d.get("y") is int:
-				return {"op": "h_go", "k": str(d["k"]), "z": str(d.get("z", "")).left(16), "x": clampi(d["x"], 0, 4000), "y": clampi(d["y"], 0, 4000)}
+				return {"op": "h_go", "k": str(d["k"]), "z": str(d.get("z", "")).left(16), "x": clampi(d["x"], 0, 4000), "y": clampi(d["y"], 0, 4000), "c": _number(d)}
 		"seat", "exit":
-			var go := {"op": "h_go", "k": str(d["k"]), "i": str(d.get("i", "")).left(16)}
+			var go := {"op": "h_go", "k": str(d["k"]), "i": str(d.get("i", "")).left(16), "c": _number(d)}
 			if d.get("f") is int:
 				go["f"] = clampi(d["f"], 0, 4)      # the floor Jake takes them to
 			return go

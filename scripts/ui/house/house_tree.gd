@@ -290,7 +290,8 @@ func _wear(d: float) -> void:
 
 
 ## The window breaks; `age`: so many seconds ago.
-func breaks(age := 0.0) -> void:
+func breaks(age := 0.0, voice := -1) -> void:
+	art.window.line = voice              # what the Ice King says, the same for all
 	h.tree_hits = 0
 	h.tree_need = Ny.hits_to_break()
 	_then = {}
@@ -398,9 +399,9 @@ func on_server(d: Dictionary) -> void:
 				h.tree_wear = clampf(float(d["wear"]), 0.0, 1.0)
 				art.window.set_damage(h.tree_wear)
 			if d.get("king") is int and d["king"] >= 0 and absf(h.clock - h.king_at - d["king"] * 0.001) > 1.0:
-				breaks(d["king"] * 0.001)
+				breaks(d["king"] * 0.001, int(d.get("v", -1)))
 		"h_king":
-			breaks()
+			breaks(0.0, int(d.get("v", -1)))
 		"h_snow":
 			var by = h._who(str(d.get("nick", "")).to_lower())
 			if by == null or by.place != "tree":

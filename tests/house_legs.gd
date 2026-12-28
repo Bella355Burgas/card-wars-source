@@ -200,6 +200,7 @@ func _do_bored() -> void:
 			h.me.start(Walk.still("living", "floor", Vector2.ZERO, "sofa2"), h.clock)
 			_close(h.me.middle())
 		await _until(func(): return h.me._still)
+		h.me.walk_at = h.clock - h.me.walk.length      # its own next time is not now
 		h.me._bored_at = INF
 		h.me.limbs.idle = what_.trim_prefix("sit_")
 		h.me.limbs.idle_at = h.clock
@@ -423,11 +424,7 @@ func _do_five() -> void:
 	a.start(Walk.still("bedroom", "bed", Vector2(1100, 690)), h.clock)
 	h.me.start(Walk.still("bedroom", "bed", Walk.nearest("bedroom", "bed", Vector2(1215, 715))), h.clock)
 	await _wait(0.6)
-	for k: String in ["hold", "five", "hug"]:
-		_ok("in the bed: " + k, await _square(a, k))
-		await _until(func(): return a.deed.get("k", "") == k or k == "hold" and h._led(h.me) == "марси", 8.0)
-		await _moments("bed_" + k, func(): return _mid(a), 8, 0.14, 400, 8)
-		await _until(func(): return a.deed.is_empty(), 3.0)
+	_ok("in the bed: nobody touches who lies there", h.play.can(a).is_empty(), str(h.play.can(a)))
 
 
 func _do_head() -> void:
@@ -633,12 +630,13 @@ func _do_game() -> void:
 	await _tap(Vector2(500, 720))
 	_ok("we go away: no game", h.play.games.is_empty() and h.play._row.is_empty() and a.deed.is_empty())
 	await _rest()
-	# one who sits comes down
+	# one who sits is not made to come down
 	a.start(Walk.still("living", "floor", Vector2.ZERO, "sofa2"), h.clock)
 	await _wait(0.5)
-	await _square(a, "game")
-	await _until(func(): return not h.play._row.is_empty(), 10.0)
-	_ok("from the sofa down to us", not h.play._row.is_empty() and a.walk.end["seat"] == "", str(a.walk.end))
+	_ok("on the sofa: no game", not h.play.can(a).has("game"), str(h.play.can(a)))
+	h.play.ask("game", a)
+	await _wait(1.5)
+	_ok("... and they stay there", h.play._row.is_empty() and a.walk.end["seat"] == "sofa2", str(a.walk.end))
 	await _wait(0.4)
 	await _shot("from_sofa")
 

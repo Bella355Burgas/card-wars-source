@@ -110,6 +110,12 @@ func reconnect() -> void:
 	_retry_at = 0
 
 
+## Somebody waits for the link (the house): the next try is not half a minute away.
+func hurry() -> void:
+	if _ws == null:
+		_retry_at = mini(_retry_at, Time.get_ticks_msec() + 2000)
+
+
 func _close() -> void:
 	if _ws != null:
 		_ws.close()

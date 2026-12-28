@@ -541,7 +541,7 @@ func tick(now: float) -> void:
 	_shade.position = Vector2(0, h) + pose.get("edge", Vector2.ZERO)
 	var air := 1.0 / (1.0 + h / d * 0.9)
 	_shade.scale = Vector2(k, k) * (0.55 + 0.45 * air)
-	_shade.modulate.a = 0.0 if sink > 0.0 or _hidden or s.has("bare") or s.get("cut", INF) < INF else air * s.get("thin", 1.0) * (0.0 if s["z"] == "top" and walk.exit != "" else 1.0)
+	_shade.modulate.a = 0.0 if sink > 0.0 or _hidden or s["z"] == "face" or s.has("bare") or s.get("cut", INF) < INF else air * s.get("thin", 1.0) * (0.0 if s["z"] == "top" and walk.exit != "" else 1.0)
 	_tag.position = Vector2(0, -d * (1.0 if worm == null else 1.5) - 6.0 * unit)
 	if worm != null:
 		_worm_tick(now, s, pose.get("edge", Vector2.ZERO))

@@ -332,6 +332,17 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 	for i in 2:
 		p["hand"][i] = p["mid"] + (p["hand"][i] - p["mid"]).limit_length(0.8 if not p.has("wide") else 0.95)
 		p["foot"][i] = p["mid"] + (p["foot"][i] - p["mid"]).limit_length(STAND + 0.29)
+	if kind in ["knock", "shut"] or kind == "hop" and (l.has("frost") or l.get("z2", "") == "face"):
+		# in the freezer the arms and the legs are drawn in, else they look out under it; they come out over its edge
+		var u: float = (t - l["t"]) / l["s"]
+		var inside := 1.0 if kind != "hop" else 1.0 - smoothstep(l["zk"], l["zk"] + 0.14, u) if l.has("frost") else smoothstep(l["zk"] - 0.12, l["zk"], u)
+		for i in 2:
+			if p.has("kneeat"):
+				p["kneeat"][i] = p["mid"] + (p["kneeat"][i] - p["mid"]).limit_length(lerpf(1.0, HALF * 0.8, inside))
+			p["knee"][i] *= 1.0 - inside
+			p["elbow"][i] *= 1.0 - inside
+			for what: String in ["hand", "foot"]:
+				p[what][i] = p["mid"] + (p[what][i] - p["mid"]).limit_length(lerpf(1.0, HALF * 0.95, inside))
 	_shape(p)
 	# where the knees and the elbows are, and where the feet point
 	p["kj"] = []

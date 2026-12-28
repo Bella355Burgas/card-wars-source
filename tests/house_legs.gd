@@ -21,7 +21,7 @@ func _run() -> void:
 	await h.entered
 	h.me.set_player("Финн", _face(0), true)
 
-	var floor_ := {"walk": "living", "ladder": "living", "trunk": "living", "yard": "street", "swing": "street", "seats": "street", "bored": "living", "ice": "kitchen", "store": "kitchen", "hands": "living", "colors": "living", "settings": "living", "bed": "bedroom", "gait": "living", "stove": "living", "fall": "bedroom", "root": "bedroom", "over": "bedroom", "dive": "street", "many": "living", "five": "living", "head": "living", "game": "living", "push": "street", "off": "kitchen", "pond": "street", "nysign": "kitchen", "board": "kitchen", "squares": "living", "tree": "tree", "rug": "tree", "snow": "tree", "fire": "tree", "king": "tree", "crowd": "tree", "throws": "tree", "opens": "tree", "guest": "tree", "switch": "kitchen", "snail": "kitchen", "bather": "street", "grab": "kitchen", "passage": "kitchen", "wet": "street", "chairs": "kitchen"}
+	var floor_ := {"walk": "living", "ladder": "living", "trunk": "living", "yard": "street", "swing": "street", "seats": "street", "bored": "living", "ice": "kitchen", "store": "kitchen", "hands": "living", "colors": "living", "settings": "living", "bed": "bedroom", "gait": "living", "stove": "living", "fall": "bedroom", "root": "bedroom", "over": "bedroom", "dive": "street", "many": "living", "five": "living", "head": "living", "game": "living", "push": "street", "off": "kitchen", "pond": "street", "nysign": "kitchen", "board": "kitchen", "squares": "living", "tree": "tree", "rug": "tree", "snow": "tree", "fire": "tree", "king": "tree", "crowd": "tree", "throws": "tree", "opens": "tree", "guest": "tree", "switch": "kitchen", "snail": "kitchen", "bather": "street", "grab": "kitchen", "passage": "kitchen", "wet": "street", "chairs": "kitchen", "out": "kitchen"}
 	h._change(floor_[part], {"living": "boards", "street": "door", "kitchen": "trunk", "bedroom": "boards", "tree": "back"}[floor_[part]])
 	await _wait(0.6)
 	await _rest()
@@ -465,6 +465,51 @@ func _do_head() -> void:
 	await _rest()
 	await _until(func(): return not a.moving(h.clock))
 	_ok("they stand beside", a.walk.end["zone"] != "bed" and a.visible, str(a.walk.end))
+
+
+## Every frame of the ways into the freezer and out of it.
+func _do_out() -> void:
+	h._bots = {"": INF}
+	h.fakes = true
+	var at := func(): return Vector2(270, 545)
+	h.me.start(Walk.still("kitchen", "floor", Vector2.ZERO, "cold"), h.clock)
+	await _wait(0.6)
+	h.me.start(Walk.plan("kitchen", h.me.walk.end, {"k": "seat", "id": "cold"}), h.clock)
+	await _moments("knock", at, 14, 0.033, 330, 7)
+	await _rest()
+	h.me.start(Walk.plan("kitchen", h.me.walk.end, {"k": "go", "zone": "floor", "p": Vector2(420, 690)}), h.clock)
+	await _moments("out", at, 42, 0.033, 330, 7)
+	await _rest()
+	# to every side, every frame while it is behind the front: nothing of it under the box
+	var worst := 0.0
+	for i in 12:
+		h.me.start(Walk.still("kitchen", "floor", Vector2.ZERO, "cold"), h.clock)
+		await _wait(0.1)
+		var to := Walk.nearest("kitchen", "floor", Vector2(330 + 60 * (i % 6), 640 + 60 * (i / 6))).round()
+		h.me.start(Walk.plan("kitchen", h.me.walk.end, {"k": "go", "zone": "floor", "p": to, "free": i % 2 == 1}), h.clock)
+		while h.me.walk.end["seat"] == "" and h.clock - h.me.walk_at < 1.2:
+			await process_frame
+			var s: Dictionary = h.me.walk.at(h.clock - h.me.walk_at)
+			if s["z"] == "face" and not s.get("hide", false):
+				for n in 2:
+					for what: String in ["hand", "foot", "kj", "ej"]:
+						var on: Vector2 = h.me.limbs._pose[what][n]
+						worst = maxf(worst, (h.me.position + on * h.me.limbs._d).y - (h.me.position + h.me.limbs._pose["mid"] * h.me.limbs._d).y)
+	_ok("nothing looks out under the freezer", worst < 46.0, "%.1f" % worst)
+	await _rest()
+	h.me.start(Walk.plan("kitchen", h.me.walk.end, {"k": "seat", "id": "fridge"}), h.clock)
+	await _until(func(): return h.me.walk.end["seat"] == "fridge" and not h.me.moving(h.clock), 6.0)
+	h.me.start(Walk.plan("kitchen", h.me.walk.end, {"k": "seat", "id": "cold"}), h.clock)
+	await _moments("in", at, 28, 0.033, 330, 7)
+	await _rest()
+	var a = _bot("Марси", 1, Walk.still("kitchen", "floor", Vector2.ZERO, "fridge"))
+	await _wait(0.6)
+	await _moments("peek", at, 7, 0.1, 330, 7)
+	h.me.start(Walk.plan("kitchen", h.me.walk.end, {"k": "go", "zone": "floor", "p": Vector2(420, 690), "free": true}), h.clock)
+	await _moments("free", at, 28, 0.033, 330, 7)
+	await _rest()
+	a.start(Walk.plan("kitchen", a.walk.end, {"k": "go", "zone": "floor", "p": Vector2(520, 720)}), h.clock)
+	await _moments("leave", at, 21, 0.033, 330, 7)
 
 
 ## Stone, scissors, paper on every seat round the table: one tips over backwards, the other one waves, both stay there.

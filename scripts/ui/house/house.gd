@@ -457,8 +457,8 @@ func _shout(text: String) -> void:
 	l.reset_size()
 	l.pivot_offset = l.size * 0.5
 	var from := func() -> Vector2:
-		if scene.tree != null:
-			l.visible = false            # we have gone in to the New Year tree meanwhile
+		if scene == null or scene.tree != null:
+			l.visible = false            # we have gone out or in to the New Year tree meanwhile
 			return l.position
 		var p: Vector2 = scene.james.position + Vector2(-60, -330) if scene.place == "street" else WINDOWS[scene.place]
 		return (world.transform * p - l.size * 0.5).clamp(Vector2(24, 24), root.size - l.size - Vector2(24, 24))

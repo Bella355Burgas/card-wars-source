@@ -398,6 +398,24 @@ func tick() -> void:
 				_end(g)
 	if not _row.is_empty():
 		_row_at()
+	_clear()
+
+
+## The squares cover nobody's words: the bubbles of the others go up over them.
+func _clear() -> void:
+	var boxes := []
+	for box in _row + [h._menu]:
+		if box != null and is_instance_valid(box) and not box.is_queued_for_deletion():
+			boxes.append(Rect2(box.position, box.size).grow(6.0))
+	for a: HouseAvatar in h._here():
+		a.raise = 0.0
+		if a == h.me or boxes.is_empty() or a.bubble().size.x <= 0.0:
+			continue
+		var on: Transform2D = h.world.transform
+		var words: Rect2 = on * a.bubble()
+		for box: Rect2 in boxes:
+			if words.intersects(box):
+				a.raise = maxf(a.raise, (words.end.y - box.position.y) / on.get_scale().y)
 
 
 ## They stand face to face with a hand up; who of them we are chooses.

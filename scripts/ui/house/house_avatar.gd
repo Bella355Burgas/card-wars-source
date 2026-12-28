@@ -94,6 +94,9 @@ var _bored_at := INF                 # then it does something of boredom
 var _leg := -1
 var _said := ""
 var _said_until := 0.0
+var _bubble := Rect2()               # of the phrase, in units, from _tag
+var raise := 0.0                     # pixels of the picture its bubble goes up: squares are in its place (house_play.gd)
+var _raised := 0.0
 var _hover := false
 var _landed_at := -9.0
 var _clock := 0.0
@@ -563,7 +566,8 @@ func tick(now: float) -> void:
 	var air := 1.0 / (1.0 + h / d * 0.9)
 	_shade.scale = Vector2(k, k) * (0.55 + 0.45 * air)
 	_shade.modulate.a = 0.0 if sink > 0.0 or _hidden or s["z"] == "face" or s.has("bare") or s.get("cut", INF) < INF else air * s.get("thin", 1.0) * (0.0 if s["z"] == "top" and walk.exit != "" else 1.0)
-	_tag.position = Vector2(0, -d * (1.0 if worm == null else 1.5) - 6.0 * unit)
+	_raised = lerpf(_raised, raise, 0.3) if absf(raise - _raised) > 0.5 else raise
+	_tag.position = Vector2(0, -d * (1.0 if worm == null else 1.5) - 6.0 * unit - _raised)
 	if worm != null:
 		_worm_tick(now, s, pose.get("edge", Vector2.ZERO))
 	_mat.set_shader_parameter("calm", 0.0 if going else 1.0)
@@ -917,7 +921,12 @@ var _top := 0.0                      # how high the nick and the bubble are, in 
 
 ## So high over its foot point the nick and the bubble end; 0: there are none.
 func over() -> float:
-	return -_tag.position.y - (_top - 5.0) * unit if _top < 0.0 else 0.0
+	return -_tag.position.y - _raised - (_top - 5.0) * unit if _top < 0.0 else 0.0
+
+
+## Where its bubble is in the picture when nothing lifts it, with the point under it; no size: it says nothing.
+func bubble() -> Rect2:
+	return Rect2(position + _tag.position + Vector2(0, _raised) + _bubble.position * unit, _bubble.size * unit) if _said != "" else Rect2()
 
 
 ## The nick under the pointer, and the bubble.
@@ -939,13 +948,15 @@ func _draw_tag(on: Node2D) -> void:
 		var size := font.get_multiline_string_size(_said, HORIZONTAL_ALIGNMENT_CENTER, wide + 2, fs)
 		var box := Rect2(-size.x * 0.5 - 16, y - size.y - 28, size.x + 32, size.y + 16)
 		_top = box.position.y
+		_bubble = box.grow_individual(0, 0, 0, 13)
 		on.draw_colored_polygon(PackedVector2Array([Vector2(-11, box.end.y - 3), Vector2(11, box.end.y - 3), Vector2(0, box.end.y + 13)]), Color(0.23, 0.16, 0.13))
 		var b := _box(Color(0.99, 0.97, 0.9), 16)
 		b.border_color = Color(0.23, 0.16, 0.13)
 		b.set_border_width_all(3)
 		on.draw_style_box(b, box)
 		on.draw_colored_polygon(PackedVector2Array([Vector2(-6, box.end.y - 4), Vector2(6, box.end.y - 4), Vector2(0, box.end.y + 6)]), Color(0.99, 0.97, 0.9))
-		on.draw_multiline_string(font, Vector2(-size.x * 0.5, box.position.y + 8 + font.get_ascent(fs)), _said, HORIZONTAL_ALIGNMENT_CENTER, wide + 2, fs, -1, Color(0.23, 0.16, 0.13))
+		# (the lines are in the middle of the whole width, the box is as wide as the longest of them)
+		on.draw_multiline_string(font, Vector2(-wide * 0.5 - 1.0, box.position.y + 8 + font.get_ascent(fs)), _said, HORIZONTAL_ALIGNMENT_CENTER, wide + 2, fs, -1, Color(0.23, 0.16, 0.13))
 
 
 func _box(c: Color, r: int) -> StyleBoxFlat:

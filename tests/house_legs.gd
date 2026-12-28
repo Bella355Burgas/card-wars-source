@@ -407,8 +407,9 @@ func _do_five() -> void:
 		await _until(func(): return a.deed.get("k", "") == k, 6.0)
 		_ok(k + ": both do it", a.deed.get("k", "") == k and h.me.deed.get("k", "") == k)
 		await _moments(k, func(): return _mid(a), 16, h.me.DEEDS[k] / 15.0, 230, 8)
-		await _wait(0.8)
-		_ok(k + ": still again", h.me._still and a._still and h.me.deed.is_empty())
+		# (one of them may just have begun to do something of boredom: that ends, too)
+		var calm: bool = await _until(func(): return h.me._still and a._still and h.me.deed.is_empty(), 5.0)
+		_ok(k + ": still again", calm, "me %s %s, the other %s %s" % [h.me._still, h.me.limbs.idle, a._still, a.limbs.idle])
 	# with one who sits, and in the bed
 	h.me.start(Walk.still("living", "floor", Vector2(620, 715)), h.clock)
 	a.start(Walk.still("living", "floor", Vector2.ZERO, "sofa2"), h.clock)
@@ -578,6 +579,19 @@ func _do_game() -> void:
 	await _wait(0.4)
 	await _shot("choose")
 	var g: Dictionary = h.play.games[0]
+	g["bot"] = INF
+	# what the other one says is not under the squares
+	var says := ["Искатель, сыграем в камень, ножницы, бумага? Я выиграю!", "Привет!", "Проверяю большой текст: видно ли его весь у вас на экране?", "Да"]
+	for i in says.size():
+		a.say(says[i], h.clock)
+		await _wait(0.6)
+		var three := Rect2(h.play._row[0].position, h.play._row[0].size)
+		var words: Rect2 = h.world.transform * Rect2(a.bubble().position - Vector2(0, a._raised), a.bubble().size)
+		_ok("the squares are not over the words: %d" % i, not words.intersects(three) and words.size.x > 20.0 and words.position.y > 0.0, "%s %s" % [words, three])
+		await _shot("words_%d" % i)
+	a._said_until = 0.0
+	await _wait(0.6)
+	_ok("nothing is lifted any more", a.raise == 0.0 and a._raised == 0.0, str(a._raised))
 	for v: Array in [[1, 1], [1, 2], [2, 3], [3, 1], [1, 3]]:
 		if v != [1, 1] and v != [1, 2]:
 			await _until(func(): return h.play.games.is_empty(), 4.0)

@@ -123,9 +123,9 @@ func _through(id: String, at: Vector2, to: String) -> void:
 	await _rest()
 	what = to
 	var s: Dictionary = h.me.walk.end
-	if from == "bedroom" and to == "living":
+	if from in ["bedroom", "kitchen"] and to == "living" and id in ["boards", "trunk"]:
 		await _wait(0.2)
-		_ok("living: down from the bedroom it stops on the second board and thinks", s["seat"] == "step1" and h.scene.arrows.size() == 2, str(s))
+		_ok("living: from the " + from + " it stops on the second board and thinks", s["seat"] == "step1" and h.scene.arrows.size() == 2, str(s))
 		return
 	_ok("%s: stands on the floor" % to, Walk.is_free(to, s["zone"], s["p"]) or h.me.walk.end["p"].distance_to(Walk.nearest(to, s["zone"], s["p"])) < 14.0, str(s))
 
@@ -267,13 +267,17 @@ func _seats() -> void:
 			await _tap(at)
 			await _wait(0.1)
 			await _rest()
+			if s.has("stand"):
+				_ok("%s: first it stands in %s" % [place, s["id"]], h.me.walk.end["seat"] == "" and h.me.walk.end["zone"] == s["stand"], str(h.me.walk.end))
+				h._to_bed("sit")
+				await _rest()
 			_ok("%s: sits on %s" % [place, s["id"]], h.me.walk.end["seat"] == s["id"] and h.me.position.distance_to(s["at"]) < 1.0, str(h.me.walk.end))
 		for zone: String in Places.ALL[place]["zones"]:
-			if zone == "floor":
+			if zone == "floor" or Places.ALL[place]["zones"][zone].has("hidden"):
 				continue
 			if zone == "pond":
 				continue                         # --part=water
-			var to: Vector2 = {"table": Vector2(800, 360), "loft": Vector2(262, 268), "root": Vector2(1660, 800), "bed": Vector2(1000, 690)}[zone]
+			var to: Vector2 = {"table": Vector2(800, 360), "loft": Vector2(262, 268), "root": Vector2(1660, 800), "mat": Vector2(1000, 690)}[zone]
 			await _see(to)
 			await _tap(to)
 			await _wait(0.1)
@@ -467,6 +471,14 @@ func _ice() -> void:
 		await _wait(1.0)
 	_ok("the one on the table is down on the floor", all[0].walk.end["zone"] == "floor", str(all[0].walk.end))
 	_ok("the one on the floor is thrown back", all[1].walk.end["p"].x > 760.0, str(all[1].walk.end))
+	await _tap(all[2].middle())
+	await _wait(0.45)
+	await _until(func(): return not h.scene.fridge.busy())
+	await _wait(1.4)
+	_ok("the one at the table is hit just as those who stand", all[2].walk.end["seat"] == "" and all[2].walk.end["zone"] == "floor", str(all[2].walk.end))
+	all[2].start(Walk.still("kitchen", "", Vector2.ZERO, "sofa6"), h.clock)
+	await _wait(0.3)
+	h.bats = 1.0
 	await _tap(all[2].middle())
 	await _tap(Vector2(500, 640))
 	_ok("we wait for our ice", h.me.walk.end["seat"] == "fridge")
@@ -682,6 +694,7 @@ func _bots() -> void:
 			await _wait(0.1)
 			await _rest()
 		var was: Vector2 = h.me.position
+		h.bats = 1.0 if seat != "" else 0.0
 		h._bots[a.nick] = 0.0
 		await _until(func():
 			if not h.scene.fridge.busy() and a.walk.end["seat"] != "fridge":
@@ -695,6 +708,7 @@ func _bots() -> void:
 		await _until(func(): return not h.scene.fridge.busy())
 		await _wait(0.2)
 		await _rest()
+		h.bats = 0.0
 		if seat == "":
 			_ok("ice of another player throws us back", h.me.position.distance_to(was) > 60.0, str(h.me.position))
 		else:

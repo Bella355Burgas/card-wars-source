@@ -307,7 +307,7 @@ func _play() -> void:
 				print("ICE a: out at %s" % h.me.walk.end["p"])
 			"b":
 				h.go({"k": "go", "zone": "table", "p": Vector2(800, 365)})
-				await _wait(10.6)
+				await _wait(9.6)
 				print("ICE b: we are on the %s at %s" % [h.me.walk.end["zone"], h.me.walk.end["p"]])
 			"c":
 				h.go({"k": "seat", "id": "sofa6"})
@@ -327,7 +327,7 @@ func _play() -> void:
 	match _arg("role"):
 		"a":
 			h.go({"k": "seat", "id": seat})
-			await _wait(10.6)
+			await _wait(9.6)
 			h.go({"k": "exit", "id": "door"})
 			await _wait(8.0)
 			h.go({"k": "exit", "id": "door"})

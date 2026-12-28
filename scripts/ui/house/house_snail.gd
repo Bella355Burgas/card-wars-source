@@ -23,11 +23,11 @@ const SPOTS := {
 
 ## Where it goes out of the place: down (to the one before in Places.ORDER) and up, a line from the floor to where nobody
 ## sees it any more: past the edge of the picture, behind a trunk, in the hole of the trunk ("hole"), under Finn's bed ("bed"):
-## there the parts of COVERS are over it. It never fades but in the door. (From the bedroom both ways go down: in by the first one,
+## there the parts of COVERS are over it. Never through the door: in the yard behind the bush, in the store past the edge, as Shelby. (From the bedroom both ways go down: in by the first one,
 ## out by the other.)
 const GATES := {
-	"street": [[], [Vector2(863, 882), Vector2(857, 857)]],
-	"store": [[Vector2(113, 784), Vector2(97, 712)], [Vector2(1600, 905), Vector2(1745, 915)]],
+	"street": [[], [Vector2(850, 962), Vector2(775, 958)]],
+	"store": [[Vector2(75, 905), Vector2(-85, 915)], [Vector2(1600, 905), Vector2(1745, 915)]],
 	"kitchen": [[Vector2(1250, 702), Vector2(1400, 706)], HOLE],
 	"living": [[Vector2(925, 702), Vector2(1100, 712)], [Vector2(420, 736), Vector2(205, 742)]],
 	"bedroom": [[Vector2(600, 1010), Vector2(330, 1000)], BED]}
@@ -119,15 +119,10 @@ static func _wander(p_place: String, t: float) -> Vector2:
 ## On its way in or out, `u` 0..1 from the floor on. "hides": what is over it there; "free": it can be reached.
 static func _in_gate(p_place: String, gate: Array, u: float) -> Dictionary:
 	var p := _along(PackedVector2Array(gate), u)
-	var door := by_door(p_place, gate)
-	return {"p": p, "seen": 1.0 - smoothstep(0.7, 1.0, u) if door else 1.0, "g": p.y, "climb": true, "hides": gate == HOLE or gate == BED, "free": u < 0.4, "door": door}
+	return {"p": p, "g": p.y, "climb": true, "hides": gate == HOLE or gate == BED, "free": u < 0.4}
 
 
-static func by_door(p_place: String, gate: Array) -> bool:
-	return p_place == "street" or p_place == "store" and gate[0].x < 200.0
-
-
-## Where it is at this second of its clock, if it is in this place: {"p", "seen": 0..1, "g": the ground under it, "climb"}; {} if not.
+## Where it is at this second of its clock, if it is in this place: {"p", "g": the ground under it, "climb"}; {} if not.
 static func where(p_place: String, t: float) -> Dictionary:
 	var n := number(t)
 	if place_at(n) != p_place:
@@ -143,7 +138,7 @@ static func where(p_place: String, t: float) -> Dictionary:
 	if s < there:
 		return _on_floor(_wander(p_place, s - CLIMB - ROAD))
 	if s < SLOT - CLIMB:
-		return _on_floor(_along(_road(p_place, _wander(p_place, there - CLIMB - ROAD), last[0]), (s - there) / ROAD)).merged({"door": s > SLOT - CLIMB - 0.6 and by_door(p_place, last)}, true)
+		return _on_floor(_along(_road(p_place, _wander(p_place, there - CLIMB - ROAD), last[0]), (s - there) / ROAD))
 	return _in_gate(p_place, last, (s - SLOT + CLIMB) / CLIMB)
 
 
@@ -159,7 +154,7 @@ static func coming(p_place: String, t: float, s: float, long: float) -> Dictiona
 
 
 static func _on_floor(p: Vector2) -> Dictionary:
-	return {"p": p, "seen": 1.0, "g": p.y, "climb": false, "hides": false, "free": true, "door": false}
+	return {"p": p, "g": p.y, "climb": false, "hides": false, "free": true}
 
 
 # ---------------------------------------------------------------- made once
@@ -318,7 +313,6 @@ func tick(now: float, delta: float) -> void:
 		_way = signf(at.x - position.x)
 	position = at
 	_size = tall() / TALL
-	modulate.a = _now["seen"]
 	_shade.modulate.a = 1.0
 	if hops(now):
 		var u := (now - hop_at) / 0.55

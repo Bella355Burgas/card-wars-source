@@ -35,7 +35,7 @@ func _init(house) -> void:
 
 ## Does it stand on a floor (it does not sit, lie or swim)?
 func stands(a: HouseAvatar) -> bool:
-	return a.walk != null and a.walk.end["seat"] == "" and a.walk.end["zone"] not in ["bed", "pond"] and a.on_head == null
+	return a.walk != null and a.walk.end["seat"] == "" and a.walk.end["zone"] != "pond" and not Places.lies(a.walk.end["zone"]) and a.on_head == null
 
 
 ## Does it sit at the table of the kitchen? Nobody is taken away from there by the hand or hugged there; stone, scissors,
@@ -48,6 +48,18 @@ func at_table(a: HouseAvatar) -> bool:
 func _plays(a: HouseAvatar) -> bool:
 	return stands(a) or at_table(a)
 
+
+## Do two who stand face each other: side by side on one line, not one nearer to us than the other? At the table they sit as
+## they sit.
+func _faces(a: HouseAvatar, b: HouseAvatar) -> bool:
+	if not stands(a) or not stands(b):
+		return true
+	var d := maxf(a.d, b.d)
+	var by := b.base - a.base
+	return absf(by.y) < d * 0.17 and absf(by.x) > d * 0.75 and absf(by.x) < d * 1.5
+
+
+const FACES := 3.2                   # seconds they look for such a spot, then it is good as it is (a corner)
 
 ## Where `x` goes to play with `o`.
 func _over_to(o: HouseAvatar, x: HouseAvatar) -> Dictionary:
@@ -75,7 +87,7 @@ func _water(a: HouseAvatar) -> Vector2:
 
 ## Does it lie (on Finn's bed, on the rug by the New Year tree)? It sleeps, nobody touches it.
 func lies(a: HouseAvatar) -> bool:
-	return a.walk != null and a.walk.end["zone"] == "bed" and a.walk.end["seat"] == "" and a.on_head == null
+	return a.walk != null and Places.lies(a.walk.end["zone"]) and a.walk.end["seat"] == "" and a.on_head == null
 
 
 const FAR := 1.75                    # sizes: farther no arm reaches
@@ -87,6 +99,8 @@ func reach(what: String, a: HouseAvatar) -> bool:
 	var e: Dictionary = a.walk.end
 	if what == "game" and not _plays(a):
 		return false
+	if e["zone"] == "sheet" and e["seat"] == "" and (h.me.walk == null or h.me.walk.end["zone"] != "sheet") and what != "loose":
+		return false                     # up in Jake's bed only who stands there, too
 	if e["seat"] == "" or a.on_head != null or what in ["push", "snow", "loose"]:
 		return true
 	var s := Places.seat_of(h.place, e["seat"])
@@ -109,6 +123,8 @@ func can(a: HouseAvatar) -> Array:
 
 func _all(a: HouseAvatar) -> Array:
 	var me: HouseAvatar = h.me
+	if h.fate.apart(a) or h.fate.apart(me):
+		return []                        # the cloud, or the wings
 	if a.on_head == me or me.on_head == a:
 		return ["loose"]
 	if locked(a):
@@ -123,7 +139,7 @@ func _all(a: HouseAvatar) -> Array:
 	if a.on_head != null:
 		return []                        # up there nobody reaches them
 	all.append("five")
-	if a.carries == null and not taken(a) and a.walk.end["zone"] not in ["bed", "pond"]:
+	if a.carries == null and not taken(a) and a.walk.end["zone"] != "pond" and not Places.lies(a.walk.end["zone"]):
 		all.append("head")
 	all.append_array(["game"] if at_table(a) or at_table(me) else ["hug", "game"])
 	if h.scene.tree != null:
@@ -183,7 +199,7 @@ func near(what: String, a: HouseAvatar, tries: int) -> bool:
 		var w := _water(a)
 		return w != Vector2.INF and h._gap(me, a) < (1.0 if tries < 2 else 1.7) and absf(me.base.x - a.base.x) > a.d * (0.5 if tries < 3 else 0.0)
 	if what == "game":
-		return _plays(me) and (tries > 0 if not _plays(a) else h._gap(me, a) < (1.8 if tries < 1 or stands(me) and stands(a) else 2.2))
+		return _plays(me) and (tries > 3 or not _plays(a) or _faces(me, a)) and (tries > 0 if not _plays(a) else h._gap(me, a) < (1.8 if tries < 1 or stands(me) and stands(a) else 2.2))
 	return h._gap(me, a) < (1.45 if tries < 1 else 2.0) and (absf(me.base.x - a.base.x) > a.d * 0.45 or tries > 1)
 
 
@@ -210,7 +226,7 @@ func ask(what: String, a: HouseAvatar) -> void:
 func act(what: String, a: HouseAvatar, b: HouseAvatar, tries := 0) -> void:
 	if not is_instance_valid(a) or not is_instance_valid(b) or a == b or a.walk == null or b.walk == null or a.place != h.place or b.place != h.place or not a.is_inside_tree() or not b.is_inside_tree():
 		return
-	if not h._joined and tries == 0 and (busy(a) or busy(b)):
+	if not h._joined and tries == 0 and (busy(a) or busy(b) or h.fate.apart(a) or h.fate.apart(b)):
 		return                           # somebody was the first (online the server sees to it)
 	var full: bool = [a, b].any(func(x): return x.held != null)      # the snail is put down first
 	if h.me in [a, b]:
@@ -360,7 +376,7 @@ func tick() -> void:
 		var mine: bool = h.me in [a, b]
 		var still: bool = not a.moving(h.clock) and not b.moving(h.clock) and not a.has_meta("next") and not b.has_meta("next") and (not mine or h._next.is_empty())
 		if not g["ready"]:
-			if still and _plays(a) and _plays(b) and h._gap(a, b) < 2.3:
+			if still and _plays(a) and _plays(b) and h._gap(a, b) < 2.3 and (_faces(a, b) or h.clock - g["at"] > FACES):
 				_ready_(g)
 			elif still and (a == h.me or not h._joined) and h.clock > g.get("comes", 0.0) and h.clock - g["at"] > 0.4:
 				# the other one has gone a little way meanwhile: after them
@@ -552,7 +568,7 @@ func _show(a: HouseAvatar, b: HouseAvatar, v: Array, won: int, loud: float) -> v
 			tw.tween_callback(func():
 				lose.visible = false
 				UI.sfx("place", 0.05, loud))
-			var full: Vector2 = win.scale
+			var full := Vector2.ONE / 3.0       # as _prop makes it: now it is still small, in the hand
 			tw.tween_property(win, "scale", full * Vector2(1.25, 0.95), 0.09)
 			tw.tween_property(win, "scale", full * 1.1, 0.12)
 			tw.tween_property(win, "rotation", 0.12, 0.1)
@@ -576,7 +592,7 @@ func _show(a: HouseAvatar, b: HouseAvatar, v: Array, won: int, loud: float) -> v
 			var turn := -side * PI * 0.5
 			tw.parallel().tween_property(win, "rotation", turn, 0.25)
 			_slide(tw.parallel(), win, mid + Vector2(side * d * 0.72, 0), 0.28)
-			var full: Vector2 = win.scale
+			var full := Vector2.ONE / 3.0       # as _prop makes it: now it is still small, in the hand
 			for i in 3:
 				tw.tween_property(win, "scale", full * Vector2(0.55, 1.0), 0.07)
 				tw.tween_callback(func(): UI.sfx("press", 0.1, loud - 4.0))

@@ -21,6 +21,7 @@ extends RefCounted
 ##             "also": the foot of it for those who are in another zone that touches it
 ##   "under": the avatar on this way is under that front part; "top": over everything
 
+const Flight = preload("res://scripts/ui/house/house_flight.gd")
 const Masks = preload("res://scripts/ui/house/house_masks.gd")
 const FAR := 99999.0
 
@@ -234,14 +235,27 @@ const BEDROOM := {
 		# the root of the tree, a step higher than the floor
 		"root": {"lift": 55.0, "poly": [Vector2(1350, 592), Vector2(1500, 606), Vector2(1640, 600), Vector2(1725, 665), Vector2(1748, 760), Vector2(1740, 870), Vector2(1695, 970), Vector2(1620, 1030), Vector2(1540, 1000), Vector2(1500, 945), Vector2(1560, 860),
 			Vector2(1580, 740), Vector2(1540, 680), Vector2(1430, 628)]},
-		"bed": {"lift": 185.0, "on": "bed", "poly": [Vector2(790, 650), Vector2(880, 610), Vector2(1230, 640), Vector2(1420, 690), Vector2(1440, 740), Vector2(1280, 750), Vector2(1000, 740), Vector2(810, 730)]}},
+		# on Finn's bed and on the sheets of Jake's one stands; by the buttons «lie» and «sit» of the square on oneself one lies
+		# down there ("lie": the zone of those who lie, "lie_at": where) or sits on its edge ("sit"). "hidden": no click leads there
+		"mat": {"lift": 185.0, "lie": "bed", "on": "bed", "poly": [Vector2(790, 650), Vector2(880, 610), Vector2(1230, 640), Vector2(1420, 690), Vector2(1440, 740), Vector2(1280, 750), Vector2(1000, 740), Vector2(810, 730)]},
+		"bed": {"lift": 185.0, "hidden": true, "on": "bed", "poly": [Vector2(790, 650), Vector2(880, 610), Vector2(1230, 640), Vector2(1420, 690), Vector2(1440, 740), Vector2(1280, 750), Vector2(1000, 740), Vector2(810, 730)]},
+		"sheet": {"lift": 230.0, "lie": "bed2", "lie_at": Vector2(1880, 432), "sit": "drawer", "hidden": true, "on": "drawer", "poly": [Vector2(1800, 430), Vector2(1890, 385), Vector2(1970, 425), Vector2(1862, 468)]},
+		"bed2": {"lift": 230.0, "hidden": true, "on": "drawer", "poly": [Vector2(1800, 430), Vector2(1890, 385), Vector2(1970, 425), Vector2(1862, 468)]}},
 	"links": [
 		# only before the bed, beside the boards; from behind the bed one goes over it
-		{"a": "floor", "b": "root", "jump": true, "gate": [Rect2(1280, 920, 180, 170), Rect2(1490, 850, 90, 170)], "via": "bed", "past": Rect2(1300, 560, 330, 190), "side": 1330.0},
-		{"a": "root", "b": "floor", "jump": true, "gate": [Rect2(1490, 850, 90, 170), Rect2(1280, 920, 180, 170)], "via": "bed", "past": Rect2(1300, 560, 330, 190), "side": 1330.0},
-		{"a": "floor", "b": "bed", "jump": true}, {"a": "root", "b": "bed", "jump": true}],
-	"seats": [{"id": "drawer", "at": Vector2(1862, 462), "look": 0.6, "edge": Vector2(24, 18), "lift": 230.0, "zone": "root", "from": Vector2(1700, 690), "on": "drawer", "rungs": [[1738, 605, 700], [1748, 548, 698]],
-		"click": [Vector2(1715, 400), Vector2(1890, 345), Vector2(2025, 435), Vector2(2020, 500), Vector2(1845, 550), Vector2(1770, 660), Vector2(1700, 640)]}],
+		{"a": "floor", "b": "root", "jump": true, "gate": [Rect2(1280, 920, 180, 170), Rect2(1490, 850, 90, 170)], "via": "mat", "past": Rect2(1300, 560, 330, 190), "side": 1330.0},
+		{"a": "root", "b": "floor", "jump": true, "gate": [Rect2(1490, 850, 90, 170), Rect2(1280, 920, 180, 170)], "via": "mat", "past": Rect2(1300, 560, 330, 190), "side": 1330.0},
+		{"a": "floor", "b": "mat", "jump": true}, {"a": "root", "b": "mat", "jump": true}, {"a": "mat", "b": "bed", "flat": true}, {"a": "sheet", "b": "bed2", "flat": true},
+		{"a": "root", "b": "sheet", "foot": Vector2(1700, 690), "rungs": [[1738, 605, 700], [1748, 548, 698]], "land": Vector2(1840, 448), "z": "over:drawer", "quick": 1.2},
+		{"a": "sheet", "b": "root", "foot": Vector2(1815, 440), "rungs": [[1748, 548, 698], [1738, 605, 700]], "land": Vector2(1700, 690), "z": "over:drawer", "quick": 1.2}],
+	"seats": [{"id": "drawer", "at": Vector2(1862, 462), "look": 0.6, "edge": Vector2(24, 18), "lift": 230.0, "zone": "root", "from": Vector2(1700, 690), "on": "drawer", "stand": "sheet", "rungs": [[1738, 605, 700], [1748, 548, 698]],
+		"click": [Vector2(1715, 400), Vector2(1890, 345), Vector2(2025, 435), Vector2(2020, 500), Vector2(1845, 550), Vector2(1770, 660), Vector2(1700, 640)]},
+		# Finn's desk: up by the handles of its three drawers; where the arrow lies, and the corner that looks at Jake's bed (the
+		# drawer with the sheets). "top": from there one can run over it and leap right into that bed (house_walk.gd _over_desk)
+		{"id": "desk1", "at": Vector2(1408, 322), "look": 0.12, "edge": Vector2(0, 6), "lift": 328.0, "zone": "root", "from": Vector2(1480, 612), "top": true, "else": "desk2", "rungs": [[1466, 542, 655], [1470, 485, 655], [1459, 421, 655]],
+			"click": [Vector2(1182, 258), Vector2(1335, 225), Vector2(1500, 262), Vector2(1500, 350), Vector2(1580, 372), Vector2(1536, 590), Vector2(1370, 555), Vector2(1395, 325)]},
+		{"id": "desk2", "at": Vector2(1636, 326), "look": 0.95, "edge": Vector2(10, 2), "lift": 324.0, "zone": "root", "from": Vector2(1480, 612), "top": true, "else": "desk1", "rungs": [[1466, 542, 655], [1470, 485, 655], [1459, 421, 655], [1500, 338, 652]],
+			"click": [Vector2(1505, 262), Vector2(1665, 310), Vector2(1650, 345), Vector2(1580, 370), Vector2(1505, 350)]}],
 	"exits": [
 		{"id": "boards", "to": "living", "at": "up", "kind": "down", "zone": "floor", "foot": Vector2(1255, 1080), "also": {"root": Vector2(1560, 1000)}, "under": "top", "quick": 1.3,
 			"rungs": [[1440, 1062, 1120], [1360, 1138, 1200], [1262, 1246, 1310], [1198, 1378, 1440]], "out": [1150, 1640, 1560],
@@ -348,7 +362,7 @@ static func exit_of(place: String, id: String) -> Dictionary:
 	for e: Dictionary in ALL[place]["exits"]:
 		if e["id"] == id:
 			return e
-	return {}
+	return Flight.exit_of(place, id)
 
 
 static func seat_of(place: String, id: String) -> Dictionary:
@@ -369,6 +383,11 @@ static func diameter(place: String, floor_y: float) -> float:
 
 static func lift(place: String, zone: String) -> float:
 	return ALL[place]["zones"][zone].get("lift", 0.0)
+
+
+## Do those in this zone lie: on Finn's bed, on Jake's ("bed2"), on the rug of the New Year room?
+static func lies(zone: String) -> bool:
+	return zone.begins_with("bed")
 
 
 static func inside(poly: Array, p: Vector2) -> bool:

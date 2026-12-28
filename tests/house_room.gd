@@ -27,7 +27,7 @@ var king_says := 0                   # the line of the Ice King, for all the sam
 const ICE := 800                     # ms between two pieces of ice
 const ICE_ALL := 8                   # pieces in the fridge, and so many one may throw in a row
 const ICE_REST := 30000              # ms: the empty box is full again; who has thrown all of theirs waits as long
-var bats := 0.3                    # so many of those at players who do not sit at the table Jake bats back too
+var bats := 0.3                    # so many of those at a player Jake bats back, sitting or standing
 const COLD := "cold"                 # in the fridge: there is room for all
 const LINES := ["jake", "swing"]     # one after another: the server gives the numbers
 const AWAY := [0, 6300, 9750, 13200, 13200]      # ms Jake is upstairs with somebody, by the floor (house_jake.gd: gone)
@@ -35,6 +35,10 @@ const PLACES_UP := ["street", "store", "kitchen", "living", "bedroom", "living",
 const SLOT := 300000                 # ms НЕПТР is in one place (house_neptr.gd)
 const PIE := 5000                    # ms between two pies that somebody has asked him for
 const DIE := "die"                   # the D100 of the living room
+const RAIN := 18000                  # ms: 1 on it, the cloud (house_fate.gd); it comes RAINS after the h_go
+const RAINS := 2700
+const FLIES := 26000                 # ms: 100 on it, the wings, the longest
+var next_roll := 0                   # tests: the next number
 
 var send := Callable()
 var avatar := Callable()
@@ -78,6 +82,14 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			players[nick]["come"] = d.duplicate()      # a little later (tick): it is not lost
 			return
 		var back: bool = players.has(nick) and players[nick]["p"] == place and d.get("at") is Dictionary      # its link is back, it has not moved
+		var rain := -RAIN
+		var apart := 0
+		if players.has(nick):
+			rain = players[nick].get("rain", rain)
+			apart = players[nick].get("apart", 0)
+		if d.get("rain") is int:
+			rain = now - clampi(d["rain"], 0, RAIN)
+			apart = rain + RAIN
 		_stop(nick)
 		_free(nick)
 		_drops(nick)
@@ -85,6 +97,15 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			_out(nick)
 		players[nick] = {"p": place, "at": {}, "go": -GO, "say": -SAY, "in": now, "ice": -ICE, "wait": {}, "f": clampi(int(d["f"]), 0, 4) if d.get("f") is int else 0, "l": clampi(d["l"], 0, 999) if d.get("l") is int else -1,
 			"c": _number(d), "did": [], "came": [str(d.get("e", "")).left(16), clampi(int(d["f"]), 0, 4) if d.get("f") is int else 0, "", now]}
+		players[nick]["rain"] = rain
+		players[nick]["apart"] = apart
+		if str(d.get("e", "")) == "fly6" and place == "living":
+			# it comes down on the die and stays there; who sat there makes room
+			for other: String in players:
+				if other != nick and players[other]["p"] == place and players[other]["at"].get("k", "") == "seat" and players[other]["at"]["i"] == DIE:
+					send.call(other, {"op": "h_go", "r": "taken", "i": DIE})
+			players[nick]["at"] = {"op": "h_go", "k": "seat", "i": DIE}
+			players[nick]["apart"] = now + 3200
 		var stood := clampi(d["ms"], 0, 600000) if d.get("ms") is int else 0
 		var here_ := _clean(d["at"]) if d.get("at") is Dictionary else {}
 		if here_.get("k", "") not in ["go", "seat"] or here_["k"] == "seat" and here_["i"] != COLD and players.keys().any(func(o): return o != nick and players[o]["p"] == place and players[o]["at"].get("k", "") == "seat" and players[o]["at"]["i"] == here_["i"]):
@@ -110,6 +131,8 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			hello["ms"] = stood
 		if players[nick]["l"] >= 0:
 			hello["l"] = players[nick]["l"]
+		if _rains(nick, now):
+			hello["rain"] = now - rain
 		if d.get("i") is Array:
 			room["i"] = seat
 			hello["i"] = seat
@@ -207,6 +230,8 @@ func _room(nick: String, now: int) -> Dictionary:
 			row["c"] = o["c"]
 			if o["l"] >= 0:
 				row["l"] = o["l"]
+			if _rains(other, now):
+				row["rain"] = now - int(o["rain"])
 			if o["at"].is_empty() and o["f"] > 0:
 				row["f"] = o["f"]
 			if not o["came"].is_empty():
@@ -250,7 +275,7 @@ func _number(d: Dictionary) -> int:
 
 ## On a bed or on the rug by the tree: nobody touches them there.
 func _lies(nick: String) -> bool:
-	return players.has(nick) and players[nick]["at"].get("k", "") == "go" and players[nick]["at"].get("z", "") == "bed"
+	return players.has(nick) and players[nick]["at"].get("k", "") == "go" and players[nick]["at"].get("z", "") in ["bed", "bed2"]
 
 
 ## How many are in each place, and a mark of who they are, to all there: a game that shows others asks for them (h_look).
@@ -327,8 +352,19 @@ func _at_table(nick: String) -> bool:
 
 
 ## Does it do something with another one now?
+## The cloud is over them.
+func _rains(nick: String, now: int) -> bool:
+	var u := now - int(players[nick].get("rain", -RAIN))
+	return u >= 0 and u < RAIN
+
+
+## The cloud or the wings: nobody does anything with them.
+func _apart(nick: String, now: int) -> bool:
+	return players.has(nick) and now < int(players[nick].get("apart", 0))
+
+
 func _busy(nick: String, now: int) -> bool:
-	return _playing(nick, now, true) or players.has(nick) and now < int(players[nick].get("deed", [0])[0])
+	return _apart(nick, now) or _playing(nick, now, true) or players.has(nick) and now < int(players[nick].get("deed", [0])[0])
 
 
 ## Its hand or its head belongs to somebody else than `by`.
@@ -368,6 +404,8 @@ func _shelbys(nick: String, d: Dictionary) -> void:
 	var u := int(unix.call())
 	match str(d.get("k", "")):
 		"take":
+			if _apart(nick, Time.get_ticks_msec()):
+				return
 			if shelby["nick"] != "" and u - int(shelby["at"]) < RIDE + LATE or str(d.get("p", "")) != p["p"] or p["p"] in ["tree", "menu"] or u < int(tired.get("shelby " + nick, 0)):
 				return
 			shelby.merge({"nick": nick, "at": u}, true)
@@ -409,6 +447,8 @@ func _snails(nick: String, d: Dictionary) -> void:
 	match str(d.get("k", "")):
 		"take":
 			var u := int(unix.call())
+			if _apart(nick, Time.get_ticks_msec()):
+				return
 			if snail["nick"] != "" and u - int(snail["since"]) < RIDE + LATE or str(d.get("p", "")) != p["p"] or u < int(tired.get("snail " + nick, 0)):
 				return
 			if snail["nick"] == "" and u >= int(snail["at"]) + int(snail["w"]):      # else it is still crawling back: its clock stands already
@@ -617,7 +657,14 @@ func _go(nick: String, now: int) -> void:
 				return
 		if go["i"] == DIE:
 			# the server throws it: the same number for all
-			go["n"] = randi_range(1, 100)
+			go["n"] = randi_range(1, 100) if next_roll == 0 else next_roll
+			next_roll = 0
+			if go["n"] == 1:
+				p["rain"] = now + RAINS
+				p["apart"] = now + RAINS + RAIN
+			elif go["n"] == 100:
+				p["rain"] = -RAIN
+				p["apart"] = now + FLIES
 			send.call(nick, {"op": "h_go", "r": "roll", "i": DIE, "n": go["n"]})
 	if go["k"] == "exit" and LINES.has(go["i"]):
 		if p["at"].get("k", "") == "exit" and p["at"]["i"] == go["i"]:
@@ -639,13 +686,15 @@ func _go(nick: String, now: int) -> void:
 ## From the edge of the fridge: at a player, or at a place at the table: that one comes back, the thrower is in the fridge.
 func _ice(nick: String, d: Dictionary, now: int) -> void:
 	var p: Dictionary = players[nick]
-	if p["at"].get("k", "") != "seat" or p["at"]["i"] != "fridge" or now - int(p["ice"]) < ICE:
+	if _apart(nick, now) or _apart(str(d.get("to", "")), now) or p["at"].get("k", "") != "seat" or p["at"]["i"] != "fridge" or now - int(p["ice"]) < ICE:
 		return
 	var seat := str(d.get("i", "")).left(16)
 	var to := str(d.get("to", ""))
 	if players.has(to) and to != nick and players[to]["p"] == p["p"]:
 		var at: Dictionary = players[to]["at"]
-		seat = at["i"] if at.get("k", "") == "seat" else ""
+		if at.get("k", "") == "seat" and at["i"] in ["fridge", COLD]:
+			return
+		seat = ""                        # sitting or standing: the same luck
 	elif seat == "":
 		return
 	if seat != "" and not seat.begins_with("sofa"):
@@ -689,7 +738,7 @@ func _ice(nick: String, d: Dictionary, now: int) -> void:
 
 ## A snowball in the New Year room, at a player or at the window.
 func _snow(nick: String, d: Dictionary, now: int) -> void:
-	if players[nick]["p"] != "tree" or now - int(snowed.get(nick, -SNOW)) < SNOW:
+	if _apart(nick, now) or _apart(str(d.get("to", "")), now) or players[nick]["p"] != "tree" or now - int(snowed.get(nick, -SNOW)) < SNOW:
 		return
 	var say := {"op": "h_snow", "nick": nick}
 	if str(d.get("i", "")) == "window":

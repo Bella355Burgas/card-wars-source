@@ -428,3 +428,12 @@ func _lie() -> void:
 		var at := Vector2(64 + i * 16, 34 - i * 12)
 		var r := 5.0 + i * 2.0
 		draw_polyline(_pts([at + Vector2(-r, -r), at + Vector2(r, -r), at + Vector2(-r, r), at + Vector2(r, r)]), INK, 3.6 * _k, true)
+
+
+## To sit down on the edge of a bed.
+func _sit() -> void:
+	_shape([Vector2(10, 56), Vector2(90, 56), Vector2(90, 84), Vector2(10, 84)], Color8(150, 112, 176), 3.4)
+	_shape([Vector2(16, 48), Vector2(84, 48), Vector2(90, 58), Vector2(10, 58)], Color.WHITE, 3.0)
+	_thin(Vector2(44, 52), Vector2(40, 64), Vector2(41, 76), BLUE)
+	_thin(Vector2(56, 52), Vector2(60, 64), Vector2(59, 76), BLUE)
+	_ball(Vector2(50, 34), 20.0, BLUE)

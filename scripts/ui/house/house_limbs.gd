@@ -175,6 +175,38 @@ func _lie() -> Dictionary:
 	return p
 
 
+## In the air: the arms wide, the legs behind it, it leans into its way.
+func _soar(p: Dictionary, s: Dictionary, now: float) -> void:
+	var w: float = s["wings"]
+	var lean: float = s["lean"]
+	p["mid"] = Vector2(0, -STAND - 0.02 * w * sin(now * 5.0))
+	p["yaw"] = lerpf(p["yaw"], lean * 0.75, w)
+	p["turn"] = lean * 0.3 * w
+	for i in 2:
+		var side := i * 2.0 - 1.0
+		p["hand"][i] = (p["hand"][i] as Vector2).lerp(p["mid"] + Vector2(side * 0.62, -0.16 + 0.05 * sin(now * 5.0 + i)), w)
+		p["elbow"][i] = lerpf(p["elbow"][i], side * 0.05, w)
+		p["foot"][i] = (p["foot"][i] as Vector2).lerp(Vector2(side * 0.1 - lean * 0.22, -0.02 + 0.045 * sin(now * 4.0 + i * 2.0) - 0.1 * s["rises"]), w)
+		p["knee"][i] = lerpf(p["knee"][i], 0.03 * side, w)
+
+
+## Under the cloud: bent, the arms hang; the lightning (`zap` seconds ago) makes it start and throws its hands up.
+func _sad(p: Dictionary, zap: float, now: float) -> void:
+	var way := signf(p["yaw"]) if absf(p["yaw"]) > 0.05 else 1.0
+	var up := smoothstep(0.0, 0.07, zap) * (1.0 - smoothstep(0.42, 0.8, zap)) if zap >= 0.0 else 0.0
+	p["turn"] += (0.2 * (1.0 - up) - 0.08 * up) * way
+	if not p.has("sits"):
+		p["mid"].y += 0.05 * (1.0 - up) - 0.09 * up
+	p["mid"].x += up * 0.025 * sin(now * 70.0)
+	for i in 2:
+		var side := i * 2.0 - 1.0
+		var hangs: Vector2 = p["mid"] + Vector2(side * 0.33 + 0.14 * way, HALF * 0.95)
+		if not p.has("sits"):
+			p["hand"][i] = (p["hand"][i] as Vector2).lerp(hangs, 0.75)
+		p["hand"][i] = (p["hand"][i] as Vector2).lerp(p["mid"] + Vector2(side * 0.52, -0.6 + 0.03 * sin(now * 60.0 + i)), up)
+		p["elbow"][i] = lerpf(p["elbow"][i], side * 0.07, up)
+
+
 ## The pose for this moment. `s`: what the way says (house_walk.gd at()); `squash`: how much it gives now.
 func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 	var w = a.walk
@@ -270,6 +302,8 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 				p["hand"][i] = (p["hand"][i] as Vector2).lerp((_spot(l, 0.0) - (s["p"] as Vector2)) / d + Vector2((i * 2.0 - 1.0) * 0.24, 0.03), lean)
 		if l.has("seat"):
 			edge = a.Places.seat_of(w.place, l["seat"]).get("edge", edge) * smoothstep(0.3, 1.0, (t - l["t"]) / l["s"])
+	elif kind == "fly":
+		_soar(p, s, now)
 	elif kind == "swing":
 		p.merge({"mid": Vector2(0, -0.5), "legs": false}, true)
 		for i in 2:
@@ -298,7 +332,7 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 			if a.heat > WARM:
 				may = []
 				_warm(p, a.heat - WARM, now)
-		elif w.end["zone"] == "bed":
+		elif a.Places.lies(w.end["zone"]):
 			p = _lie()
 			var lies: float = t - w.length if w.length > 0.0 else 99.0
 			if lies < LAIN:
@@ -314,6 +348,8 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 				may = []
 		if idle == "shake" and not p.has("lies"):
 			may = may + ["shake"]
+		if a.rains(now):
+			may = []
 		_bored(p, may, now, a.hand_to != null or now < waves_until or not a.deed.is_empty())
 		key = "end" + seat
 		if not a.deed.is_empty():
@@ -325,6 +361,8 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 	if flings:
 		var w_ := smoothstep(0.0, 0.14, now - throw_at) * (1.0 - smoothstep(0.84, THROWN, now - throw_at))
 		p["turn"] = lerpf(p["turn"], p["turn"] * 0.5 + throw_x * _lean(now - throw_at), w_)
+	if a.rains(now) and key not in ["climb", "swim", "deed", "mount"] and kind != "swing" and not p.has("lies"):
+		_sad(p, a.zap(now), now)
 	var half := HALF
 	# it gives in the knees, the ball itself only a little
 	p["mid"].y += squash * 0.55
@@ -1298,7 +1336,7 @@ func hand_at(right: bool) -> Vector2:
 
 ## Can it be bored there? Not in the water, on the bed, in the fridge.
 static func bores(w) -> bool:
-	return w.end["seat"] != "cold" and w.end["zone"] not in ["bed", "pond"] and w.exit == ""
+	return w.end["seat"] != "cold" and w.end["zone"] != "pond" and not w.Places.lies(w.end["zone"]) and w.exit == ""
 
 
 ## It has nothing to do: it scratches its head, puts its hands on its hips, swings its arms, jumps, squats.

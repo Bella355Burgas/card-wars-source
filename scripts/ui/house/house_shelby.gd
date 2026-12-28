@@ -22,7 +22,7 @@ const HOP := 0.6                     # seconds down from a head
 const CHAIN := ["bedroom", "living", "kitchen", "store", "street", "store", "kitchen", "living"]
 ## place -> its height, the two spots, and where it hides: [beside it, ..., where nobody sees it any more], as the snail does.
 const HOME := {
-	"street": {"tall": 36.0, "spots": [Vector2(1010, 1010), Vector2(1290, 1010)], "hides": [[Vector2(850, 962), Vector2(775, 958)], [Vector2(1060, 890), Vector2(1180, 868)]]},
+	"street": {"tall": 36.0, "spots": [Vector2(1010, 1010), Vector2(1290, 1010)], "hides": [[Vector2(850, 962), Vector2(775, 958)], [Vector2(1060, 866), Vector2(1180, 868)]]},
 	"store": {"tall": 54.0, "spots": [Vector2(560, 740), Vector2(1000, 770)], "hides": [[Vector2(75, 905), Vector2(-85, 915)], [Vector2(1597, 905), Vector2(1757, 915)]]},
 	"kitchen": {"tall": 50.0, "spots": [Vector2(620, 690), Vector2(860, 640)], "hides": [[Vector2(1250, 702), Vector2(1420, 706)], Snail.HOLE]},
 	"living": {"tall": 48.0, "spots": [Vector2(620, 706), Vector2(860, 690)], "hides": [[Vector2(920, 702), Vector2(1115, 712)], [Vector2(420, 736), Vector2(190, 742)]]},

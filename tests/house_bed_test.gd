@@ -12,7 +12,7 @@ func _init() -> void:
 		foot.append(p + Vector2(0, 185))
 	foot = Geometry2D.offset_polygon(foot, -6.0)[0]
 	var spots := []
-	for zone: String in ["floor", "root", "bed"]:
+	for zone: String in ["floor", "root", "mat", "bed", "sheet", "bed2"]:
 		var free: PackedVector2Array = Walk._net("bedroom", zone)["free"]
 		for i in 14:
 			spots.append([zone, free[int((i + 0.5) / 14.0 * free.size())]])

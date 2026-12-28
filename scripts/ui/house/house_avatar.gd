@@ -13,6 +13,10 @@ const SPRITES := preload("res://assets/ny/sprites.png")
 const Art = preload("res://scripts/ui/main/ny_room_art.gd")
 const Hearth = preload("res://scripts/ui/main/ny_hearth.gd")
 const S_IDLE := preload("res://shaders/house_idle.gdshader")
+const Wings = preload("res://scripts/ui/house/house_wings.gd")
+const Cloud = preload("res://scripts/ui/house/house_cloud.gd")
+const RAIN := 18.0                   # seconds the cloud stays over it
+const ZAPS := [2.6, 6.4, 9.1, 13.0, 16.0]      # ... and then the lightning strikes
 const R := 50.0                      # it is drawn 100 wide and scaled to its size
 const SAY_SECONDS := 6.0
 const DEEDS := {"five": 1.2, "hug": 3.2, "push": 1.15}      # seconds; a game ends otherwise
@@ -47,6 +51,9 @@ var _rear := Vector2.INF              # ... its behind: to the side in the pictu
 var _cools := -99.0                  # ... it has stopped running then
 var held = null                      # the snail (house_pet.gd)
 var worm = null                      # Shelby on its head (house_worm.gd)
+var rain_at := -99.0                 # the die has brought it a cloud then (house_fate.gd)
+var _cloud: Node2D = null
+var _wings: Node2D = null
 var _worm_x := 0.0
 var _worm_v := 0.0
 var _shade: Node2D = null
@@ -396,6 +403,44 @@ func _flames(hot: float, pose: Dictionary) -> void:
 	_fire.get_child(1).scale = Vector2.ONE * size * 1.1 * smoothstep(0.12, 0.8, hot) * lerpf(0.5, 1.0, seen)
 
 
+func rains(now: float) -> bool:
+	return now >= rain_at and now - rain_at < RAIN
+
+
+## Seconds since the last lightning, -1: there was none.
+func zap(now: float) -> float:
+	var u := now - rain_at
+	var last := -1.0
+	for z: float in ZAPS:
+		if u >= z:
+			last = u - z
+	return last
+
+
+func _weather(now: float, s: Dictionary, pose: Dictionary) -> void:
+	if rains(now):
+		if _cloud == null:
+			_cloud = Cloud.new()
+			add_child(_cloud)
+			move_child(_cloud, _tag.get_index())
+		_cloud.visible = not _hidden
+		_cloud.tick(now, d, now - rain_at, rain_at + RAIN - now, zap(now), pose)
+	elif _cloud != null:
+		_cloud.queue_free()
+		_cloud = null
+	if s.has("wings"):
+		if _wings == null:
+			_wings = Wings.new()
+			add_child(_wings)
+			move_child(_wings, limbs.back.get_index())
+			add_child(_wings.ring())
+			move_child(_wings.ring(), _tag.get_index())
+		_wings.tick(now, d, s, pose)
+	elif _wings != null:
+		_wings.gone()
+		_wings = null
+
+
 ## Smoke comes from under it.
 func _smokes(on: bool, pose: Dictionary) -> void:
 	if _smoke == null:
@@ -467,7 +512,7 @@ func _next_bored(now: float) -> float:
 ## The transforms for this moment; nothing when it stands still.
 func tick(now: float) -> void:
 	_clock = now
-	if _still and burnt_at > -90.0 and not _shook and now - burnt_at > SHAKES - 0.7 and now - burnt_at < SHAKES + 4.0 and walk.end["zone"] not in ["bed", "pond"]:
+	if _still and burnt_at > -90.0 and not _shook and now - burnt_at > SHAKES - 0.7 and now - burnt_at < SHAKES + 4.0 and walk.end["zone"] != "pond" and not Places.lies(walk.end["zone"]):
 		_shook = true
 		limbs.idle = "shake"
 		limbs.idle_at = now
@@ -486,7 +531,7 @@ func tick(now: float) -> void:
 		_still = false
 	if DEEDS.has(deed.get("k")) and now - deed["at"] > DEEDS[deed["k"]]:
 		deed = {}
-	if heat > Limbs.WARM or scared:
+	if heat > Limbs.WARM or scared or rains(now) or _cloud != null:
 		_still = false
 	if walk == null or _still:
 		return
@@ -567,9 +612,11 @@ func tick(now: float) -> void:
 	_shade.scale = Vector2(k, k) * (0.55 + 0.45 * air)
 	_shade.modulate.a = 0.0 if sink > 0.0 or _hidden or s["z"] == "face" or s.has("bare") or s.get("cut", INF) < INF else air * s.get("thin", 1.0) * (0.0 if s["z"] == "top" and walk.exit != "" else 1.0)
 	_raised = lerpf(_raised, raise, 0.3) if absf(raise - _raised) > 0.5 else raise
-	_tag.position = Vector2(0, -d * (1.0 if worm == null else 1.5) - 6.0 * unit - _raised)
+	_tag.position = Vector2(0, -d * (1.95 if rains(now) else 1.0 if worm == null else 1.5) - 6.0 * unit - _raised)
 	if worm != null:
 		_worm_tick(now, s, pose.get("edge", Vector2.ZERO))
+	if _cloud != null or _wings != null or s.has("wings") or rains(now):
+		_weather(now, s, pose)
 	_mat.set_shader_parameter("calm", 0.0 if going else 1.0)
 	if scene != null:
 		z_index = scene.z_for(s) if on_head == null else on_head.z_index + 1
@@ -591,7 +638,7 @@ func tick(now: float) -> void:
 	if not going and after >= 0.6 and now - _landed_at >= 0.6 and not limbs.busy(now) and deed.is_empty() and (on_head == null or on_head._still and now - head_at > Limbs.UP + 1.6) and (hand_to == null or not hand_to.moving(now)):
 		_still = true
 		_bored_at = _next_bored(now) if limbs.bores(walk) and carries == null and on_head == null else INF
-	if not going and walk.end["zone"] == "bed" and walk.length > 0.0 and t - walk.length < Limbs.LAIN and on_head == null:
+	if not going and Places.lies(walk.end["zone"]) and walk.length > 0.0 and t - walk.length < Limbs.LAIN and on_head == null:
 		_still = false
 		if t - walk.length > Limbs.FELL and not _thud:
 			_thud = true

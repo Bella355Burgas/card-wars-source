@@ -175,7 +175,7 @@ func throw_at(who) -> void:
 
 
 func _throw(who, at: Vector2) -> void:
-	if h.me.scared or who != null and who._hidden or h.me.walk == null:
+	if h.me.scared or who != null and (who._hidden or h.fate.apart(who) or h.fate.apart(h.me)) or h.me.walk == null:
 		return
 	if cooling() > 0.0:
 		_cool.shake()

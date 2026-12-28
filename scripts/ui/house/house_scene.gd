@@ -237,6 +237,8 @@ func z_for(s: Dictionary) -> int:
 	var z: String = s["z"]
 	if z == "top":
 		return TOP
+	if z == "light":
+		return TOP + 13                  # over the night, too: it shines
 	if z == "swing":
 		return james.z_index - 1 if james != null and james.visible else TOP
 	if z == "ride":

@@ -55,7 +55,7 @@ const ACT := 600                     # ms between two things one does with other
 const ACTS := ["five", "hug", "push", "game"]
 const DEED := {"five": 1200, "hug": 3200, "push": 1600}      # ms both are busy with it: nobody else begins anything with them
 const GAME := 60000                  # ms a game may stand still
-var snail := {"nick": "", "tt": 0, "pause": 0, "x": 0, "y": 0, "w": 0, "at": 0, "by": ""}      # house_pet.gd; "at": when it was put down, by unix
+var snail := {"nick": "", "tt": 0, "pause": 0, "x": 0, "y": 0, "w": 0, "at": 0, "by": "", "since": 0, "j": 0}      # house_pet.gd; "at": when it was put down, by unix
 var games: Array = []                # stone, scissors, paper: {"who": [nick, nick], "v": [0, 0]}
 var players := {}                    # nick -> {"p": place, "at": the last h_go, "go", "say", "in": ms of the last ones, "wait": h_go that came too early}
 
@@ -116,6 +116,7 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 		send.call(nick, room)
 		send.call(nick, _neptr())
 		send.call(nick, _snail())
+		send.call(nick, _shelby())
 		_tell(nick, hello)
 		for pair: Array in pairs:
 			if nick in pair:
@@ -147,6 +148,8 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 				_go(nick, now)
 		"h_snail":
 			_snails(nick, d)
+		"h_shelby":
+			_shelbys(nick, d)
 		"h_ice":
 			_ice(nick, d, now)
 		"h_snow":
@@ -254,10 +257,50 @@ func _free(nick: String) -> void:
 		players[deed[1]].erase("deed")
 
 
+## Shelby on somebody's head (house_worm.gd), or since then off it.
+var shelby := {"nick": "", "p": "", "x": 0, "y": 0, "h": 0, "j": 1, "at": 0, "by": ""}
+var tired := {}                      # "snail nick", "shelby nick" -> till then it does not go to them again
+const RIDE := 30000                  # ... ms with one of them
+const LATE := 10000                  # ... and when their game says nothing any more another one gets it
+
+
+func _shelby() -> Dictionary:
+	return {"op": "h_shelby", "nick": shelby["nick"], "p": shelby["p"], "x": shelby["x"], "y": shelby["y"], "h": shelby["h"], "j": shelby["j"], "by": shelby["by"], "ms": mini(int(unix.call()) - int(shelby["at"]), 1000000000)}
+
+
+func _shelbys(nick: String, d: Dictionary) -> void:
+	var p: Dictionary = players[nick]
+	var u := int(unix.call())
+	match str(d.get("k", "")):
+		"take":
+			if shelby["nick"] != "" and u - int(shelby["at"]) < RIDE + LATE or str(d.get("p", "")) != p["p"] or p["p"] in ["tree", "menu"] or u < int(tired.get("shelby " + nick, 0)):
+				return
+			shelby.merge({"nick": nick, "at": u}, true)
+		"dance":
+			if shelby["nick"] == nick:
+				_tell(nick, {"op": "h_shelby", "k": "dance", "nick": nick})
+			return
+		"off":
+			if shelby["nick"] != nick or not d.get("x") is int or not d.get("y") is int or not d.get("h") is int:
+				return
+			_off(nick, str(d.get("p", "")) if str(d.get("p", "")) == p["p"] else "", clampi(d["x"], 0, 4000), clampi(d["y"], 0, 4000), clampi(d["h"], 0, 1), clampi(d["j"], 0, 2) if d.get("j") is int else 1)
+		_:
+			return
+	for other: String in players:
+		send.call(other, _shelby())
+
+
+func _off(nick: String, place: String, x: int, y: int, h: int, j := 1) -> void:
+	var u := int(unix.call())
+	if u - int(shelby["at"]) > 5000:
+		tired["shelby " + nick] = u + RIDE - 1500
+	shelby.merge({"nick": "", "p": place, "x": x, "y": y, "h": h, "j": j, "at": u, "by": nick}, true)
+
+
 func _snail() -> Dictionary:
 	var d := {"op": "h_snail", "nick": snail["nick"], "tt": snail["tt"], "pause": snail["pause"]}
 	if snail["nick"] == "":
-		d.merge({"x": snail["x"], "y": snail["y"], "w": snail["w"], "ms": mini(int(unix.call()) - int(snail["at"]), 1000000000), "by": snail["by"]})
+		d.merge({"x": snail["x"], "y": snail["y"], "w": snail["w"], "ms": mini(int(unix.call()) - int(snail["at"]), 1000000000), "by": snail["by"], "j": snail["j"]})
 	return d
 
 
@@ -266,12 +309,13 @@ func _snails(nick: String, d: Dictionary) -> void:
 	var p: Dictionary = players[nick]
 	match str(d.get("k", "")):
 		"take":
-			if snail["nick"] != "" or str(d.get("p", "")) != p["p"]:
-				return
 			var u := int(unix.call())
-			if u >= int(snail["at"]) + int(snail["w"]):      # else it is still crawling back: its clock stands already
+			if snail["nick"] != "" and u - int(snail["since"]) < RIDE + LATE or str(d.get("p", "")) != p["p"] or u < int(tired.get("snail " + nick, 0)):
+				return
+			if snail["nick"] == "" and u >= int(snail["at"]) + int(snail["w"]):      # else it is still crawling back: its clock stands already
 				snail["tt"] = u - int(snail["pause"])
 			snail["nick"] = nick
+			snail["since"] = u
 		"stroke":
 			if snail["nick"] == nick:
 				_tell(nick, {"op": "h_snail", "k": "stroke", "nick": nick})
@@ -279,6 +323,11 @@ func _snails(nick: String, d: Dictionary) -> void:
 		"put":
 			if snail["nick"] != nick or not d.get("x") is int or not d.get("y") is int or not d.get("w") is int:
 				return
+			if d.get("tt") is int and absi(int(d["tt"]) - int(snail["tt"])) < 420000:
+				snail["tt"] = int(d["tt"])      # it crawls away from them
+			snail["j"] = clampi(d["j"], 0, 2) if d.get("j") is int else 0
+			if int(unix.call()) - int(snail["since"]) > 10000:
+				tired["snail " + nick] = int(unix.call()) + RIDE - 1500
 			_put(nick, clampi(d["x"], 0, 4000), clampi(d["y"], 0, 4000), clampi(d["w"], 0, 70000))
 		_:
 			return
@@ -298,6 +347,11 @@ func _drops(nick: String) -> void:
 		for other: String in players:
 			if other != nick:
 				send.call(other, _snail())
+	if shelby["nick"] == nick:
+		_off(nick, "", 0, 0, 0)
+		for other: String in players:
+			if other != nick:
+				send.call(other, _shelby())
 
 
 ## This one plays no longer.

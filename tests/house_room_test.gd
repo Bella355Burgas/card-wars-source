@@ -98,5 +98,23 @@ func _initialize() -> void:
 	got.clear()
 	room.handle("Е", {"op": "h_in", "p": "kitchen", "e": "trunk"}, now + 60000)
 	_ok("who goes away has put it down", said.call("Д", "h_snail")[0]["nick"] == "" and said.call("Е", "h_snail")[0]["nick"] == "", str(got))
+	# ---- Shelby
+	got.clear()
+	room.handle("Д", {"op": "h_shelby", "k": "take", "p": "kitchen"}, now)
+	_ok("Shelby: not out of another place", got.is_empty(), str(got))
+	room.handle("Д", {"op": "h_shelby", "k": "take", "p": "living"}, now)
+	room.handle("Е", {"op": "h_shelby", "k": "take", "p": "kitchen"}, now)
+	_ok("... only one has it, all in the house know it", said.call("А", "h_shelby").size() == 1 and said.call("Е", "h_shelby")[0]["nick"] == "Д", str(got))
+	ms[0] += 20000
+	got.clear()
+	room.handle("Д", {"op": "h_shelby", "k": "off", "p": "living", "x": 700, "y": 690, "h": 1}, now)
+	_ok("... down again", said.call("А", "h_shelby")[0]["nick"] == "" and said.call("А", "h_shelby")[0]["p"] == "living" and said.call("А", "h_shelby")[0]["h"] == 1, str(got))
+	room.handle("Д", {"op": "h_shelby", "k": "take", "p": "living"}, now)
+	_ok("... not the same one at once", room.shelby["nick"] == "")
+	room.handle("Е", {"op": "h_shelby", "k": "take", "p": "kitchen"}, now)
+	_ok("... but another one", room.shelby["nick"] == "Е")
+	ms[0] += 41000
+	room.handle("Д", {"op": "h_shelby", "k": "take", "p": "living"}, now)
+	_ok("... and not for ever", room.shelby["nick"] == "Д")
 	print("HOUSE ROOM fails=%d" % fails)
 	quit()

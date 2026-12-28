@@ -9,11 +9,13 @@ const Places = preload("res://scripts/ui/house/house_places.gd")
 const Walk = preload("res://scripts/ui/house/house_walk.gd")
 const TouchInput = preload("res://scripts/ui/touch_input.gd")
 const UI = preload("res://scripts/ui/ui_kit.gd")
+const RIDE := 30.0                   # so many seconds somebody has it, then it jumps out of their hands
+const AGAIN := 30.0                  # ... till the same one can take it again
 const STROKE := 1.7                  # seconds of one stroking
 
 ## Its clock: "pause": so many seconds it is behind the world; "tt": where it stood still, "who": in whose hands (a nick in
 ## small letters), "from", "at", "walk": put down there, then, so long it crawls back.
-static var state := {"pause": 0.0, "tt": 0.0, "who": "", "from": Vector2.ZERO, "at": -1.0, "walk": 0.0}
+static var state := {"pause": 0.0, "tt": 0.0, "who": "", "from": Vector2.ZERO, "at": -1.0, "walk": 0.0, "since": 0.0, "mine": -99.0}
 
 var h                                # house.gd
 var _holder = null                   # the avatar that has it here
@@ -50,6 +52,11 @@ func _key(a) -> String:
 
 func mine() -> bool:
 	return _holder != null and is_instance_valid(_holder) and _holder == h.me
+
+
+## Can we have it (again)?
+func may() -> bool:
+	return unix() - state["mine"] > AGAIN
 
 
 func busy() -> bool:
@@ -113,15 +120,47 @@ func _near() -> bool:
 	return me.walk != null and not me.moving(h.clock) and me.walk.end["zone"] == "floor" and me.walk.end["seat"] == "" and me.deed.is_empty() and me.base.distance_to(h.scene.snail.position) < me.d * 2.0
 
 
-## Puts it down beside us, on the floor.
-func put() -> void:
+## Puts it down beside us, on the floor. `jumps`: it has had enough, it jumps down by itself. Then it crawls away from us.
+func put(jumps := false, to := Vector2.INF) -> void:
 	if not mine():
 		return
 	var me = h.me
-	var p := Walk.nearest(h.place, "floor", me.base + Vector2(me.d * 0.7 * _side(me), 6.0)).round()
+	var p := Walk.nearest(h.place, "floor", me.base + Vector2(me.d * (1.0 if jumps else 0.7) * _side(me), 6.0) if to == Vector2.INF else to).round()
+	var how := 2 if to != Vector2.INF else int(jumps)
+	if unix() - state["since"] > 10.0:
+		state["mine"] = unix()
+	state["tt"] = _away(me)
 	var walk := clampf(p.distance_to(Snail.where(h.place, state["tt"]).get("p", p)) / (Snail.speed(h.place) * 2.5), 1.0, 60.0) + 2.0
-	h._send({"op": "h_snail", "k": "put", "x": int(p.x), "y": int(p.y), "w": roundi(walk * 1000.0)})
-	_put(p, walk, 0.0)
+	h._send({"op": "h_snail", "k": "put", "x": int(p.x), "y": int(p.y), "w": roundi(walk * 1000.0), "tt": roundi(state["tt"] * 1000.0), "j": how})
+	_put(p, walk, 0.0, how)
+
+
+## Something has hit us: it flies out of our hands.
+func knocked(to: Vector2) -> void:
+	if mine():
+		put(true, to)
+
+
+## The next moment of its own way at which it is far from us: there it goes now.
+func _away(a) -> float:
+	var t: float = state["tt"]
+	var best := t
+	var far := 0.0
+	var slot := Snail.number(t)
+	for i in 40:
+		var u := t + i * 6.0
+		if Snail.number(u) != slot:
+			break
+		var w := Snail.where(h.place, u)
+		if w.is_empty() or w["climb"]:
+			continue
+		var d: float = (w["p"] as Vector2).distance_to(a.base)
+		if d > far + 4.0:
+			far = d
+			best = u
+		if d > a.d * 3.5:
+			break
+	return best
 
 
 static func _side(a) -> float:
@@ -174,6 +213,7 @@ func _take(a) -> void:
 	var n := now_()
 	state["tt"] = n["t"] - (h.scene.snail.late() if h.scene.snail != null else 0.0)
 	state["who"] = _key(a) if a != h.me else "me"
+	state["since"] = unix()
 	_hold(a)
 
 
@@ -208,8 +248,12 @@ func _lays(p: Vector2) -> bool:
 	return true
 
 
-func _put(p: Vector2, walk: float, ago: float) -> void:
-	if ago > 1.0 or not _lays(p):
+func _put(p: Vector2, walk: float, ago: float, how := 0) -> void:
+	if ago > 1.0 or how > 0 or not _lays(p):
+		if ago < 1.0 and h.scene != null and h.scene.snail != null and _holder != null and is_instance_valid(_holder) and _holder.held != null and _holder.is_inside_tree():
+			h.scene.snail.hop_from = _holder.position + _holder.held.position
+			h.scene.snail.hop_at = h.clock
+			h.scene.snail.spins = how == 2
 		_let()
 	state["who"] = ""
 	state["from"] = p
@@ -232,13 +276,14 @@ func on_server(d: Dictionary) -> void:
 	if nick != "":
 		var a = h.me if nick == h.me.nick.to_lower() else h.others.get(nick)
 		state["who"] = "me" if a == h.me else nick
+		state["since"] = unix()
 		if a != _holder or a == null:
 			_hold(a)
 		return
 	if state["who"] == "" and int(d.get("ms", 0)) < 1500 and str(d.get("by", "")).to_lower() == h.me.nick.to_lower():
 		state["pause"] = float(d.get("pause", 0)) * 0.001
 		return                           # our own word: it is down already
-	_put(Vector2(int(d.get("x", 0)), int(d.get("y", 0))), int(d.get("w", 0)) * 0.001, int(d.get("ms", 0)) * 0.001)
+	_put(Vector2(int(d.get("x", 0)), int(d.get("y", 0))), int(d.get("w", 0)) * 0.001, int(d.get("ms", 0)) * 0.001, clampi(int(d.get("j", 0)), 0, 2))
 	state["pause"] = float(d.get("pause", 0)) * 0.001
 
 
@@ -270,6 +315,8 @@ func tick() -> void:
 		var me = h.me
 		if me.scared or me.on_head != null or me.hand_to != null or me.sits or me.rides != null and me.rides == me.walk or not me.deed.is_empty() or me.walk == null or me.walk.exit != "" or me.walk.end["zone"] != "floor" and me.walk.end["seat"] == "":
 			put()
+		elif unix() - state["since"] > RIDE and me.lifts(h.clock) <= 0.0:
+			put(true)
 	if not _then.is_empty() and (h.clock - _then["at"] > 5.0 or hands_free()):
 		var do: Callable = _then["do"]
 		_then = {}

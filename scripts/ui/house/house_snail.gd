@@ -46,6 +46,9 @@ var _shell: Node2D = null
 var _shade: Node2D = null
 var _hidden_at := -99.0
 var _glad_at := -99.0
+var hop_from := Vector2.INF           # it has jumped out of somebody's hands: from there, then
+var hop_at := -9.0
+var spins := false                   # ... head over heels: it was knocked out of the hands
 var laying := false                  # somebody is just putting it down: only the one in their hands is seen
 var _late := 0.0                     # so many seconds it is behind: it was in its shell
 var _step := 0.0
@@ -189,7 +192,7 @@ func hit(p: Vector2, more := 0.0) -> bool:
 
 ## Can somebody take it? (Also from a wall, as long as it is seen.)
 func ready_() -> bool:
-	return visible and not _now.is_empty() and _now["seen"] > 0.3
+	return visible and hop_from == Vector2.INF and not _now.is_empty() and _now["seen"] > 0.3
 
 
 func poke(now: float) -> void:
@@ -203,6 +206,10 @@ func glad(now: float) -> void:
 ## Somebody comes to take it: it stays in its shell and waits.
 func wait(now: float) -> void:
 	_hidden_at = maxf(_hidden_at, now - 1.5)
+
+
+func hops(now: float) -> bool:
+	return hop_from != Vector2.INF and now - hop_at < 0.55
 
 
 ## So many seconds it is behind its clock.
@@ -245,6 +252,7 @@ func tick(now: float, delta: float) -> void:
 	visible = not off and not _now.is_empty() and _pet().state["who"] == "" and not laying
 	if not visible:
 		_late = 0.0
+		hop_from = Vector2.INF
 		return
 	var at: Vector2
 	if clock_["back"] < 1.0:
@@ -270,6 +278,17 @@ func tick(now: float, delta: float) -> void:
 	_size = tall() / TALL
 	modulate.a = _now["seen"]
 	_shade.modulate.a = 0.0 if _now["climb"] else 1.0
+	if hops(now):
+		var u := (now - hop_at) / 0.55
+		position = hop_from.lerp(at, u) - Vector2(0, sin(u * PI) * tall() * 0.6)
+		_shade.modulate.a = 0.0
+		if spins:
+			rotation = u * TAU * (1.0 if at.x >= hop_from.x else -1.0)
+			var mid := Vector2(0, -tall() * 0.4)
+			position += mid - mid.rotated(rotation) - Vector2(0, sin(u * PI) * tall() * 0.6)
+	else:
+		rotation = 0.0
+		hop_from = Vector2.INF
 	_pose(now)
 
 

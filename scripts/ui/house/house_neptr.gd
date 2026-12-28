@@ -1,6 +1,6 @@
 extends Node2D
 ## НЕПТР (Кэшер, «кексошвырятельная машинка») lives in the house. For five minutes he is in one place: he drives about
-## and looks for somebody, bakes a pie in his oven, puts it on his fork, throws it, laughs and drives off to hide till
+## and looks for somebody, now and then (PIES) bakes a pie in his oven, puts it on his fork, throws it, laughs and drives off to hide till
 ## the next time, quite out of sight. Then Jake's other leg comes out of the hole, winds round him and carries him to a
 ## floor where somebody is ("route"); to the yard and back he goes through the door by himself. He and his pie are out
 ## of his own cards (tests/house_neptr_cut.gd).
@@ -14,7 +14,8 @@ const Walk = preload("res://scripts/ui/house/house_walk.gd")
 const Places = preload("res://scripts/ui/house/house_places.gd")
 const CHAIN := ["street", "store", "kitchen", "living", "bedroom", "living", "kitchen", "store"]
 const LEVEL := {"street": 0, "store": 1, "kitchen": 2, "living": 3, "bedroom": 4}
-const ROUND := 21.0                  # seconds from one pie to the next
+const ROUND := 24.0                  # seconds from one time he drives about to the next
+const PIES := 5                      # ... every so many of them he throws a pie: once in two minutes
 const PIC := Vector2(620, 720)
 const FOOT := Vector2(310, 662)      # he stands on this point of his picture
 const WIDE := 590.0
@@ -63,6 +64,7 @@ var place := ""
 var away := Callable()               # the New Year room: he does not come now
 var _comes := -1                     # ... the number of the visit he has come for
 var asks := Callable()               # who can be hit now: -> [avatars]
+var hits := Callable()               # the pie is in the face of this avatar
 var says := Callable()               # a sound: ("ding" | "pop" | "splat" | "laugh")
 var z_for := Callable()
 var top := 0
@@ -174,10 +176,16 @@ static func plan(p_place: String, n: int) -> Dictionary:
 			drive.call(w["spots"][pick], 2.4)
 			s["t"] += rng.randf_range(0.3, 0.8)
 		s["t"] = maxf(s["t"], from + 5.0 + rng.randf_range(0.0, 3.0))
-		r["bakes"].append(s["t"])
-		s["t"] += FLEES
-		drive.call(w["gate"], 4.6)
-		drive.call(w["hide"], 3.8)
+		if i % PIES == 1:
+			r["bakes"].append(s["t"])
+			s["t"] += FLEES
+			drive.call(w["gate"], 4.6)
+			drive.call(w["hide"], 3.8)
+		else:
+			# he only looks about this time
+			s["t"] += rng.randf_range(1.0, 2.5)
+			drive.call(w["gate"], 2.6)
+			drive.call(w["hide"], 2.6)
 	if leaves:
 		s["t"] = maxf(s["t"], slot - 12.0)
 		drive.call(w["gate"], 2.4)
@@ -737,3 +745,5 @@ func _fly() -> void:
 		says.call("splat")
 		if _who != null:
 			_who.pie(Time.get_ticks_msec() / 1000.0)
+			if hits.is_valid():
+				hits.call(_who)

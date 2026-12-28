@@ -11,6 +11,7 @@ const S_PART := preload("res://shaders/house_part.gdshader")
 const Masks = preload("res://scripts/ui/house/house_masks.gd")
 const Jake = preload("res://scripts/ui/house/house_jake.gd")
 const Snail = preload("res://scripts/ui/house/house_snail.gd")
+const Shelby = preload("res://scripts/ui/house/house_shelby.gd")
 const Swing = preload("res://scripts/ui/house/house_swing.gd")
 const Fridge = preload("res://scripts/ui/house/house_fridge.gd")
 const Lift = preload("res://scripts/ui/house/house_lift.gd")
@@ -44,6 +45,7 @@ var players: Node2D = null
 var bmo: Node2D = null
 var jake: Jake = null
 var snail: Snail = null
+var shelby: Shelby = null
 var swing: Swing = null
 var fridge: Fridge = null
 var lift: Lift = null                # Jake in the rooms over the first floor
@@ -205,6 +207,9 @@ func add_snail() -> void:
 	snail = Snail.new()
 	snail.setup(place)
 	add_child(snail)
+	shelby = Shelby.new()
+	shelby.setup(place)
+	add_child(shelby)
 
 
 func _layer(draws: Callable, z: int) -> Node2D:
@@ -646,7 +651,11 @@ func tick(now: float, delta := 0.0) -> void:
 	if snail != null:
 		snail.tick(now, delta)
 		if snail.visible:
-			snail.z_index = z_for({"p": snail.position, "g": snail._now["g"], "z": ""})
+			snail.z_index = z_for({"p": snail.position, "g": snail._now["g"], "z": ""}) if not snail.hops(now) else TOP
+	if shelby != null:
+		shelby.tick(now, delta)
+		if shelby.visible:
+			shelby.z_index = z_for({"p": shelby._now["p"], "g": shelby._now["p"].y, "z": ""}) if shelby.hop_from == Vector2.INF else TOP
 	if marcy != null:
 		marcy.tick(-1.0 if night.amount < 0.6 else now - marcy.from if marcy.from >= 0.0 else Marcy.visit(Time.get_unix_time_from_system(), place))
 		night.set_fear(marcy.fear)

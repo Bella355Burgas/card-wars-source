@@ -321,7 +321,7 @@ func _snow() -> void:
 
 ## The snail out of the playmat, `tall` of the 100, on this point.
 func _snail_on(at: Vector2, tall: float) -> void:
-	var tex: Texture2D = load("res://assets/house/snail.png")
+	var tex := _pic("snail")
 	var S = load("res://scripts/ui/house/house_snail.gd")
 	var k := tall / 190.0
 	for flat: Array in [S.BODY, S.ARM, S.SHELL]:
@@ -336,23 +336,74 @@ func _snail_on(at: Vector2, tall: float) -> void:
 		draw_polyline(_pts(on), INK, 2.0 * _k, true)
 
 
+static var _pics := {}
+
+
+## Kept: a picture that is let go again before the frame is drawn is a white box.
+static func _pic(name: String) -> Texture2D:
+	if not _pics.has(name):
+		_pics[name] = load("res://assets/house/%s.png" % name)
+	return _pics[name]
+
+
 ## To take the snail: two hands under it.
 func _snail() -> void:
-	_snail_on(Vector2(47, 74), 58.0)
-	_thin(Vector2(2, 66), Vector2(16, 88), Vector2(44, 82), BLUE)
-	_thin(Vector2(98, 66), Vector2(86, 88), Vector2(60, 82), BLUE)
+	_snail_on(Vector2(47, 70), 54.0)
+	_thin(Vector2(14, 60), Vector2(20, 84), Vector2(44, 78), BLUE)
+	_thin(Vector2(86, 60), Vector2(80, 84), Vector2(58, 78), BLUE)
 
 
 ## To stroke it.
 func _stroke_() -> void:
 	_snail_on(Vector2(44, 88), 56.0)
-	_thin(Vector2(4, 12), Vector2(24, 14), Vector2(36, 42), BLUE)
+	_thin(Vector2(14, 14), Vector2(27, 16), Vector2(36, 42), BLUE)
 	_heart(Vector2(72, 24), 13.0)
 
 
 ## To put it down.
 func _put() -> void:
 	_snail_on(Vector2(47, 60), 46.0)
+	_line(Vector2(12, 88), Vector2(88, 88), 5.0, INK)
+	_line(Vector2(50, 64), Vector2(50, 80), 5.0, INK)
+	_line(Vector2(42, 73), Vector2(50, 81), 5.0, INK)
+	_line(Vector2(58, 73), Vector2(50, 81), 5.0, INK)
+
+
+## Shelby, `tall` of the 100, on this point.
+func _shelby_on(at: Vector2, tall: float) -> void:
+	var tex := _pic("shelby")
+	var side := Vector2(tall * 216.0 / 206.0, tall)
+	draw_texture_rect(tex, Rect2((at - Vector2(side.x * 0.55, side.y)) * _k, side * _k), false)
+
+
+## To put it on the head.
+func _shelby() -> void:
+	_ball(Vector2(50, 70), 20.0, BLUE)
+	_shelby_on(Vector2(51, 53), 42.0)
+	_thin(Vector2(29, 72), Vector2(15, 60), Vector2(29, 47), BLUE)
+	_thin(Vector2(71, 72), Vector2(85, 60), Vector2(71, 47), BLUE)
+
+
+## It dances up there.
+func _dance() -> void:
+	_shelby_on(Vector2(39, 86), 54.0)
+	_tone(Vector2(75, 46), 0.9)
+	_tone(Vector2(20, 38), 0.8)
+
+
+func _note() -> void:
+	_tone(Vector2(48, 74), 2.3)
+
+
+func _tone(at: Vector2, k: float) -> void:
+	_line(at + Vector2(5, 0) * k, at + Vector2(5, -24) * k, 3.4 * k, INK)
+	_line(at + Vector2(5, -24) * k, at + Vector2(14, -17) * k, 4.4 * k, INK)
+	draw_circle(at * _k, 6.4 * k * _k, INK, true, -1.0, true)
+
+
+## Down from the head.
+func _down() -> void:
+	_shelby_on(Vector2(47, 58), 46.0)
 	_line(Vector2(12, 88), Vector2(88, 88), 5.0, INK)
 	_line(Vector2(50, 64), Vector2(50, 80), 5.0, INK)
 	_line(Vector2(42, 73), Vector2(50, 81), 5.0, INK)
@@ -368,7 +419,7 @@ func _say() -> void:
 
 ## To lie down on the rug.
 func _lie() -> void:
-	_shape([Vector2(10, 76), Vector2(24, 62), Vector2(92, 62), Vector2(82, 82), Vector2(18, 82)], Color8(226, 96, 80), 3.4)
+	_shape([Vector2(10, 76), Vector2(24, 62), Vector2(88, 62), Vector2(79, 82), Vector2(18, 82)], Color8(226, 96, 80), 3.4)
 	_thin(Vector2(52, 58), Vector2(66, 54), Vector2(80, 60), BLUE)
 	_thin(Vector2(52, 66), Vector2(66, 64), Vector2(80, 69), BLUE)
 	_thin(Vector2(24, 62), Vector2(16, 64), Vector2(14, 72), BLUE)

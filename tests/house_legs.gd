@@ -1137,7 +1137,7 @@ func _do_grab() -> void:
 				h.me.start(Walk.still(x[0], "floor", Walk.nearest(x[0], "floor", s.position + Vector2(0, 8))), h.clock)
 				await _wait(0.4)
 			var name := "%s %.0f" % [x[0], second]
-			await _tap(s.position - Vector2(0, s.SPOTS[x[0]][2] * 0.4))
+			await _press(s.position - Vector2(0, s.SPOTS[x[0]][2] * 0.4))
 			await _wait(0.3)
 			_ok(name + " hides", s.shy(h.clock) or h.pet.mine(), str(s.position))
 			var out := [false]
@@ -1151,7 +1151,8 @@ func _do_grab() -> void:
 			if second == 210.0:
 				_ok(name + " looks out in our hands", await _until(func(): return not h.me.held.shy(h.clock), 5.0))
 			h.pet.put()
-			await _wait(0.1)
+			h.pet.state["mine"] = -99.0
+			await _wait(0.9)
 
 
 ## One takes the snail, walks with it, strokes it, puts it down; it crawls back and on.
@@ -1214,6 +1215,7 @@ func _do_snail() -> void:
 	b = h._menu.get_child(1)
 	await _tap(h.world.transform.affine_inverse() * (b.global_position + b.size * 0.5))
 	await _wait(0.9)
+	there = Sn.where("kitchen", h.pet.state["tt"])["p"]      # away from us
 	_ok("down on the floor", not h.pet.mine() and s.visible and s.position.distance_to(h.me.base) < 130.0, str(s.position))
 	await _shot("down")
 	await _wait(6.0)

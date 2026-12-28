@@ -89,6 +89,10 @@ func _evening(n: int) -> void:
 	lag = {"Я": randf_range(0.02, 0.12)}
 	var place: String = _arg("place", ["street", "store", "kitchen", "living", "bedroom", "tree", "street", "living"][n % 8])
 	h.pet.forget()
+	h.worm.forget()
+	h.worm._let()
+	h.worm.state.merge({"who": "", "p": "", "end": -1.0, "mine": -99.0}, true)
+	h.Scene.Shelby.everywhere = true
 	h._next = {}
 	h._take = {}
 	h._change(place, {"street": "door", "store": "door", "kitchen": "trunk", "living": "boards", "bedroom": "boards", "tree": "back"}[place])
@@ -308,6 +312,9 @@ func _ghost(g: String) -> void:
 		if room.hands.has(g) or room.hands.values().has(g):
 			post(g, {"op": "h_hand"}, true)
 		post(g, {"op": "h_snail", "k": "take", "p": place} if room.snail["nick"] != g else {"op": "h_snail", "k": "put", "x": int(a.base.x) + 40, "y": int(a.base.y), "w": 4000}, true)
+	elif luck < 0.8 and h.scene.shelby != null and (room.shelby["nick"] == g or h.scene.shelby.visible and not room.heads.has(g) and randf() < 0.5):
+		var off: Vector2 = Walk.nearest(place, "floor", a.base + Vector2(50, 6)).round()
+		post(g, {"op": "h_shelby", "k": "take", "p": place} if room.shelby["nick"] != g else {"op": "h_shelby", "k": "off", "p": place, "x": int(off.x), "y": int(off.y), "h": randi() % 2, "j": randi() % 2}, true)
 	elif room.players[g]["at"].get("i", "") == "fridge" and luck < 0.9:
 		post(g, {"op": "h_ice", "to": (NICKS + ["Я"]).pick_random()} if randf() < 0.7 else {"op": "h_ice", "i": "sofa1"}, true)
 		s["at"] = T + 1.0
@@ -351,6 +358,10 @@ func _me() -> void:
 			h._take = {"what": what_, "who": a, "at": h.clock, "asked": 0.0, "tries": 0, "walk": null}
 	elif luck < 0.55 and h.scene.snail != null and h.scene.snail.visible:
 		h.pet.fetch()
+	elif luck < 0.6 and h.scene.shelby != null and h.scene.shelby.visible and h.worm.may():
+		h.worm.fetch()
+	elif luck < 0.62 and h.worm.mine():
+		[h.worm.off, h.worm.down, h.worm.down, h.worm.dance.bind(h.me)].pick_random().call()
 	elif luck < 0.62 and h.pet.mine():
 		[h.pet.put, h.pet.stroke.bind(h.me)].pick_random().call()
 	elif luck < 0.66:
@@ -399,6 +410,7 @@ func _look() -> void:
 		return
 	var all: Array = h._here().filter(func(a): return a.walk != null)
 	var held := 0
+	var worms := 0
 	for a in all:
 		var n: String = a.nick
 		var on = a.on_head
@@ -408,7 +420,7 @@ func _look() -> void:
 		var old = was.get(n)
 		if old != null and old[1] == a.walk.place and T - old[2] < 0.05 and a.visible and not a._hidden and a.rides == null and not a.sits and a.walk.exit != "jake" and h.clock - a.get_meta("came", -9.0) > 0.3:
 			var far: float = a.position.distance_to(old[0]) / a.d
-			_sure("прыжок картинки:" + n, far > (1.3 if on != null or old[3] else 0.9), 0.0, func(): return "тот же путь %s, сдвиг %.2f, шёл %.2f из %.2f, теперь %.2f из %.2f; %.2f размера, был %s (%s), %s, deed %s, шаг %s" % [old[5] == a.walk, a.walk_at - old[6], old[7], old[5].length, h.clock - a.walk_at, a.walk.length, far, old[0].round(), old[4], a.walk.end, a.deed.get("k", ""), a.walk.legs[a.walk._leg(h.clock - a.walk_at)]["kind"] if goes else "стоит"])
+			_sure("прыжок картинки:" + n, far > (1.3 if on != null or old[3] else 0.9), 0.0, func(): return "на голове был %s, спрыгнул %s, начало %s, стал %s; тот же путь %s, сдвиг %.2f, шёл %.2f из %.2f, теперь %.2f из %.2f; %.2f размера, был %s (%s), %s, deed %s, шаг %s" % [old[3], a.off_head, str(a.walk.legs[0]).left(300) if not a.walk.legs.is_empty() else "", a.position.round(), old[5] == a.walk, a.walk_at - old[6], old[7], old[5].length, h.clock - a.walk_at, a.walk.length, far, old[0].round(), old[4], a.walk.end, a.deed.get("k", ""), a.walk.legs[a.walk._leg(h.clock - a.walk_at)]["kind"] if goes else "стоит"])
 		was[n] = [a.position, a.walk.place, T if a.visible else 0.0, on != null, "%s %s %s" % [a.walk.exit, a.walk.end["seat"], a.walk.legs[-1]["kind"] if not a.walk.legs.is_empty() else ""], a.walk, a.walk_at, h.clock - a.walk_at]
 		var k: String = a.deed.get("k", "")
 		if k != "":
@@ -421,14 +433,16 @@ func _look() -> void:
 		_sure("на голове не там:" + n, on != null and (not is_instance_valid(on) or on.carries != a or on.on_head != null or a.position.distance_to(on.crown()) > a.d * 0.9), 2.2, func(): return "%s" % on)
 		_sure("несёт никого:" + n, a.carries != null and (not is_instance_valid(a.carries) or a.carries.on_head != a), 0.3, func(): return "")
 		_sure("рука на расстоянии:" + n, a.hand_to != null and not goes and not a.hand_to.moving(h.clock) and h._gap(a, a.hand_to) > 2.5, 4.0, func(): return "%.1f до %s" % [h._gap(a, a.hand_to), a.hand_to.nick])
-		_sure("улитка и рука:" + n, a.held != null and a.limbs.snail and (a.hand_to != null or k != "" or on != null), 1.6, func(): return "рука %s, делает %s" % [a.hand_to, k])
+		_sure("улитка и рука:" + n, a == h.me and a.held != null and a.limbs.snail and (a.hand_to != null or k != "" or on != null), 1.6, func(): return "рука %s, делает %s" % [a.hand_to, k])
 		held += int(a.held != null)
+		worms += int(a.worm != null)
 		_sure("не виден:" + n, not a.visible, 5.0, func(): return "%s" % [a.walk.end])
 		_sure("не дошёл:" + n, a.has_meta("next") and h.clock - a.get_meta("next")["at"] > 1.0, 0.5, func(): return str(a.get_meta("next")))
 		for b in all:
 			if b.nick > n:
 				_sure("двое на одном месте:%s и %s" % [n, b.nick], a.walk.end["seat"] != "" and a.walk.end["seat"] == b.walk.end["seat"] and a.walk.end["seat"] not in ["cold", "die"], 1.6, func(): return a.walk.end["seat"])
-				_sure("один в другом:%s и %s" % [n, b.nick], on == null and b.on_head == null and not goes and not b.moving(h.clock) and a.walk.end["seat"] == "" and b.walk.end["seat"] == "" and a.base.distance_to(b.base) < a.d * 0.3 and not a.scared, 5.0, func(): return "%s %s, %s" % [a.position, b.position, [a, b].map(func(x): return [x.deed.get("k", ""), x.hand_to != null, x.has_meta("next"), h._inside(x), room.players.get(x.nick, {}).get("at")])])
+				_sure("один в другом:%s и %s" % [n, b.nick], on == null and b.on_head == null and not goes and not b.moving(h.clock) and a.walk.end["seat"] == "" and b.walk.end["seat"] == "" and a.base.distance_to(b.base) < a.d * 0.3 and a.position.distance_to(b.position) < a.d * 0.3 and not a.scared, 5.0, func(): return "%s %s, %s" % [a.position, b.position, [a, b].map(func(x): return [x.deed.get("k", ""), x.hand_to != null, x.has_meta("next"), h._inside(x), room.players.get(x.nick, {}).get("at")])])
+	_sure("два Шелби", worms + int(h.scene.shelby != null and h.scene.shelby.visible) > 1, 0.1, func(): return str(h.worm.state))
 	_sure("две улитки", held + int(h.scene.snail != null and h.scene.snail.visible) > 1, 0.1, func(): return "")
 	_sure("квадратики без игры", not h.play._row.is_empty() and h.play._of(h.me).is_empty(), 0.2, func(): return "")
 	_sure("заперт", h.play.locked(h.me), 80.0, func(): return str(h.play.games))
@@ -466,4 +480,8 @@ func _compare() -> void:
 	if who in there:
 		var a = h.me if who == "Я" else _seen(who)
 		_sure("сервер, улитка", a != null and a.held == null, 0.0, func(): return who)
+	var rider: String = room.shelby["nick"]
+	if rider in there:
+		var a = h.me if rider == "Я" else _seen(rider)
+		_sure("сервер, Шелби", a != null and a.worm == null, 0.0, func(): return "%s %s" % [rider, h.worm.state])
 	_sure("игра не кончилась", h.play.games.size() > room.games.size(), 0.0, func(): return "%s" % [h.play.games.size()])

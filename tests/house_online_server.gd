@@ -28,6 +28,10 @@ func _initialize() -> void:
 		dumps = [10.5, 14.6 if OS.get_cmdline_user_args().has("--bat") else 12.5, 15.6, 20.8, 27.0]      # between the ways: nobody can be stopped on a ladder
 	if OS.get_cmdline_user_args().has("--acts"):
 		dumps = [4.0, 13.5, 26.0, 26.5, 27.0]
+	if Array(OS.get_cmdline_user_args()).any(func(a): return a.begins_with("--snail")):
+		ends = 40000
+		dumps = [4.0, 38.0]
+		least = 6
 	if OS.get_cmdline_user_args().has("--tree"):
 		dumps = [6.5, 39.0]
 		ends = 41000

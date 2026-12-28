@@ -46,6 +46,9 @@ var _fire: Node2D = null             # on its behind
 var _rear := Vector2.INF              # ... its behind: to the side in the picture, and away from us (1) or to us (-1)
 var _cools := -99.0                  # ... it has stopped running then
 var held = null                      # the snail (house_pet.gd)
+var worm = null                      # Shelby on its head (house_worm.gd)
+var _worm_x := 0.0
+var _worm_v := 0.0
 var _shade: Node2D = null
 var _body: Node2D = null
 var _tag: Node2D = null
@@ -259,13 +262,81 @@ func lay(to: Vector2, tall: float, now: float) -> void:
 	wake()
 
 
+## Shelby on its head; `from`: the one on the floor, both hands lift it up there.
+func put_on(s, now: float, from = null) -> void:
+	take_off()
+	worm = s
+	_worm_x = position.x
+	_worm_v = 0.0
+	limbs.worm_at = -9.0
+	limbs.worm_back = false
+	if from != null:
+		limbs.worm_at = now
+		limbs.worm_tall = from.tall() / d
+		limbs.worm_off = (from.position - position) / d
+		limbs.worm_side = 1.0 if from.position.x >= position.x else -1.0
+	s.setup_held(d * 0.56, signf(from.way()) if from != null else 1.0)
+	add_child(s)
+	limbs.idle = ""
+	wake()
+
+
+## Both hands take it from the head and put it down at `to` (a point of the picture), so high it is there.
+func set_down(to: Vector2, tall: float, now: float) -> void:
+	limbs.worm_at = now
+	limbs.worm_back = true
+	limbs.worm_off = (to - position) / d
+	limbs.worm_tall = tall / d
+	limbs.worm_side = 1.0 if to.x >= position.x else -1.0
+	limbs.idle = ""
+	wake()
+
+
+## It stands on the floor; the hands are still on their way back.
+func let_down() -> void:
+	if worm != null and is_instance_valid(worm):
+		worm.queue_free()
+	worm = null
+	wake()
+
+
+func take_off() -> void:
+	if worm != null and is_instance_valid(worm):
+		worm.queue_free()
+	worm = null
+	limbs.worm_at = -9.0
+	limbs.worm_back = false
+	wake()
+
+
+func wears(now: float) -> float:
+	return maxf(0.0, limbs.worm_at + Limbs.WEAR - now) if worm != null else 0.0
+
+
+func _worm_tick(now: float, s: Dictionary, edge: Vector2) -> void:
+	var delta := maxf(get_process_delta_time(), 0.001)
+	_worm_v = lerpf(_worm_v, clampf((position.x - _worm_x) / delta / (d * 3.0), -1.0, 1.0), 1.0 - exp(-delta * 8.0))
+	_worm_x = position.x
+	var up := limbs.worm_u(now)
+	var lifted := up < Limbs.RAISE
+	worm.position = limbs.worm_foot(now) * d + edge if lifted else crown() - position + Vector2(0, d * 0.02)
+	worm.rotation = 0.0 if lifted else _body.rotation * 0.5
+	worm.visible = not _hidden and position.y + worm.position.y < s.get("cut", INF)
+	worm.modulate = limbs.front.modulate
+	worm.tick_held(now, signf(_worm_v) if absf(_worm_v) > 0.15 else signf(worm.way()), d * lerpf(limbs.worm_tall, 0.56, smoothstep(0.5, Limbs.RAISE, up)) if lifted else d * 0.56, d / maxf(0.02, smoothstep(0.5, Limbs.RAISE, up)), _worm_v, lifted)
+
+
 ## So many seconds till it has it in its arms: it does not go before that.
 func lifts(now: float) -> float:
+	if worm != null and wears(now) > 0.0:
+		return wears(now)
 	return maxf(0.0, limbs.lift_at + Limbs.LIFT - now) if held != null and limbs.snail else 0.0
 
 
 ## ... and till it stands with empty hands again.
 func lays(now: float) -> float:
+	if limbs.worm_back and now - limbs.worm_at < Limbs.WEAR:
+		return limbs.worm_at + Limbs.WEAR - now
 	return maxf(0.0, limbs.lay_at + Limbs.LAY - now) if held != null and not limbs.snail else 0.0
 
 
@@ -387,7 +458,7 @@ func tick(now: float) -> void:
 		_still = false
 	if on_head != null and not is_instance_valid(on_head):
 		on_head = null
-	if hand_to != null and hand_to.moving(now) or on_head != null and not on_head._still or not deed.is_empty() or held != null or now - limbs.lay_at < 1.2 or now - _cools < 3.0 or carries != null and is_instance_valid(carries) and now - carries.head_at < Limbs.UP + 0.4:
+	if hand_to != null and hand_to.moving(now) or on_head != null and not on_head._still or not deed.is_empty() or held != null or worm != null or now - limbs.lay_at < 1.2 or lays(now) > 0.0 or now - _cools < 3.0 or carries != null and is_instance_valid(carries) and now - carries.head_at < Limbs.UP + 0.4:
 		_still = false
 	if DEEDS.has(deed.get("k")) and now - deed["at"] > DEEDS[deed["k"]]:
 		deed = {}
@@ -471,7 +542,9 @@ func tick(now: float) -> void:
 	var air := 1.0 / (1.0 + h / d * 0.9)
 	_shade.scale = Vector2(k, k) * (0.55 + 0.45 * air)
 	_shade.modulate.a = 0.0 if sink > 0.0 or _hidden or s.has("bare") or s.get("cut", INF) < INF else air * s.get("thin", 1.0) * (0.0 if s["z"] == "top" and walk.exit != "" else 1.0)
-	_tag.position = Vector2(0, -d - 6.0 * unit)
+	_tag.position = Vector2(0, -d * (1.0 if worm == null else 1.5) - 6.0 * unit)
+	if worm != null:
+		_worm_tick(now, s, pose.get("edge", Vector2.ZERO))
 	_mat.set_shader_parameter("calm", 0.0 if going else 1.0)
 	if scene != null:
 		z_index = scene.z_for(s) if on_head == null else on_head.z_index + 1

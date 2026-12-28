@@ -28,6 +28,15 @@ func _on_frame() -> void:
 
 
 ## A click on a point of the picture, through the window.
+## The right button there, then the first square.
+func _press(p: Vector2, n := 0) -> void:
+	await _tap(p, MOUSE_BUTTON_RIGHT)
+	await _wait(0.12)
+	if h._menu != null and h._menu.get_child_count() > n:
+		var b: Control = h._menu.get_child(n)
+		await _tap(h.world.transform.affine_inverse() * (b.global_position + b.size * 0.5))
+
+
 func _tap(p: Vector2, button := MOUSE_BUTTON_LEFT) -> void:
 	var at: Vector2 = h.world.transform * p
 	_ok_on_screen(p, at)
@@ -1083,7 +1092,7 @@ func _neptr() -> void:
 		h._enter(a, place)
 		a.start(Walk.still(place, "floor", Places.ALL[place]["start"]), h.clock)
 		var plan: Dictionary = N.plan(place, 8000 + i)
-		_ok(place + ": thirteen pies in a stay, the last one long before he leaves", plan["bakes"].size() == 13 and plan["legs"][-1][1] < N.slot - 4.6, str(plan["bakes"]))
+		_ok(place + ": two pies in a stay, two minutes from one to the other", plan["bakes"].size() == 2 and absf(plan["bakes"][1] - plan["bakes"][0] - 120.0) < 5.0 and plan["legs"][-1][1] < N.slot - 4.6, str(plan["bakes"]))
 		var bad := []
 		for g: Array in plan["legs"]:
 			_ok(place + ": one way after the other", g[1] > g[0])
@@ -1149,6 +1158,7 @@ func _neptr() -> void:
 			crowd.append(b)
 		a.start(Walk.still(place, "floor", N.WAYS[place]["spots"][1]), h.clock)
 		await _wait(0.3)
+		ne._order = {}                   # the clock goes back now
 		var on_them := 0
 		var before := 0
 		var steps := 0
@@ -1628,7 +1638,7 @@ func _jake() -> void:
 	await _see(h.scene.snail.position)
 	stood = h.me.position
 	await _shot("snail_0")
-	await _tap(h.scene.snail.position + Vector2(0, -20))
+	await _press(h.scene.snail.position + Vector2(0, -20))
 	await _wait(0.5)
 	_ok("a click: into the shell, and we go for it", not h.scene.snail._body.visible and (h.me.position != stood or h.pet.mine()))
 	await _shot("snail_1")

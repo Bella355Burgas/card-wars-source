@@ -14,6 +14,8 @@ const RUN := 0.74
 const LIFT := 1.15                   # seconds: it bends down to the snail, takes it with both hands and lifts it
 const LAY := 0.85                    # ... puts it down and stands up again
 const LAID := 0.55                   # ... then it is on the floor
+const RAISE := 1.3                   # seconds: Shelby is lifted from the floor on the head
+const WEAR := 1.65                   # ... and the hands are down again
 const CAREFUL := 0.3                 # ... with the snail in its hands
 const FAR := 3.2                     # sizes: a longer way is run
 const INK := Color8(43, 28, 26)
@@ -52,6 +54,11 @@ var shoes := false
 var throw_at := -9.0                 # it throws ice since then
 var throw_x := 1.0                   # ... to the right (1) or to the left (-1)
 var snail := false                   # it carries the snail (house_pet.gd)
+var worm_at := -9.0                  # since then it lifts Shelby on its head (house_worm.gd), from there on the floor
+var worm_back := false               # ... or it takes it down again: the same the other way round
+var worm_tall := 0.5                 # how high it is on the floor
+var worm_off := Vector2.ZERO
+var worm_side := 1.0
 var snail_side := 1.0                # ... on this side
 var _snail_turned := -9.0
 var snail_off := Vector2.ZERO        # where it is on the floor from our foot point, in sizes: it is lifted from there, or put there
@@ -362,6 +369,8 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 	# from one way to move into the next one softly
 	if (snail or now - lay_at < LAY and not going) and key not in ["climb", "swim", "deed", "mount"] and not p.has("lies"):
 		_carry(p, now, s)
+	elif worm_u(now) < WEAR and worm_u(now) > 0.0 and not (worm_back and going) and key not in ["climb", "swim", "deed", "mount"] and not p.has("lies"):
+		_raise(p, now)
 	if flings:
 		_fling(p, a, now - throw_at, d)
 	if key != _key:
@@ -1116,8 +1125,7 @@ func _carry(p: Dictionary, now: float, s: Dictionary) -> void:
 	var on := smoothstep(0.0, 0.38, now - lift_at) if snail else 1.0 - smoothstep(LAID, LAY, now - lay_at)
 	var bend := on * (1.0 - up)
 	p["mid"] += Vector2(snail_side * 0.16, 0.2) * bend
-	p["turn"] += snail_side * 0.28 * bend
-	_shape(p)
+	_bows(p, snail_side, bend, on * (1.0 - smoothstep(0.55, 1.0, up)))
 	for n in 2:
 		p["kj"][n] += Vector2((n * 2.0 - 1.0) * 0.07 + snail_side * 0.05, 0.08) * bend
 	var foot := _snail_foot(p["mid"], up)
@@ -1130,6 +1138,52 @@ func _carry(p: Dictionary, now: float, s: Dictionary) -> void:
 		var free: Vector2 = (arm + hang) * 0.5 + Vector2(out * 0.03, 0.0)
 		p["hand"][n] = hang.lerp(hand.lerp(p["hand"][n] + p["mid"] - (under - Vector2(0.0, 0.31)), smoothstep(0.6, 1.0, up)), on)
 		p["ej"][n] = free.lerp(elbow.lerp(p["ej"][n], smoothstep(0.3, 1.0, up)), on)
+
+
+## It turns its whole body to what it takes, like a coin on its edge, bows down over it and looks at it; then back to us.
+func _bows(p: Dictionary, side: float, bend: float, look: float) -> void:
+	p["yaw"] = lerpf(p["yaw"], side * 1.12, look)
+	p["turn"] *= 1.0 - look                # its feet stay where they are, only the body leans
+	p["tilt"] = side * 0.6 * bend
+	if look > 0.5:
+		_side = side
+	for n in 2:
+		p["foot"][n].x *= 1.0 - 0.3 * look
+		p["toe"][n] = lerpf(p["toe"][n], side, look)
+	_shape(p)
+
+
+## Down to Shelby, both hands take it, bring it up past the side and put it on the head.
+func _raise(p: Dictionary, now: float) -> void:
+	var u := worm_u(now)
+	var on := smoothstep(0.0, 0.38, u) * (1.0 - smoothstep(RAISE, WEAR, u))
+	var bend := on * (1.0 - smoothstep(0.5, 0.95, u))
+	if p.has("sits"):
+		bend = 0.0
+	p["mid"] += Vector2(worm_side * 0.16, 0.2) * bend
+	_bows(p, worm_side, bend, smoothstep(0.0, 0.3, u) * (1.0 - smoothstep(0.9, RAISE + 0.05, u)))
+	var foot := worm_foot(now, p["mid"])
+	var up := smoothstep(0.5, RAISE, u)
+	for n in 2:
+		var out := n * 2.0 - 1.0
+		p["kj"][n] += Vector2(out * 0.07 + worm_side * 0.05, 0.08) * bend
+		var arm := _shoulder(p, n)
+		var hand: Vector2 = arm + (foot + Vector2(out * 0.14, -0.05) - arm).limit_length(0.74)
+		p["hand"][n] = (p["hand"][n] as Vector2).lerp(hand, on)
+		p["ej"][n] = (p["ej"][n] as Vector2).lerp((arm + hand) * 0.5 + Vector2(out * 0.16 * up, 0.05), on)
+	p["fore"] = [0, 1]
+
+
+## How far the lifting has come, in seconds; taking it down runs back from the end.
+func worm_u(now: float) -> float:
+	return WEAR - (now - worm_at) if worm_back else now - worm_at
+
+
+## Where Shelby is while it is lifted, in sizes from the foot point.
+func worm_foot(now: float, mid = null) -> Vector2:
+	var m: Vector2 = mid if mid != null else _pose.get("mid", Vector2(0, -STAND))
+	var up := smoothstep(0.5, RAISE, worm_u(now))
+	return worm_off.lerp(m + Vector2(0, -HALF * 0.95), up) + Vector2(worm_side * 0.42, -0.1) * sin(up * PI)
 
 
 ## How far it is lifted: 0 it is on the floor, 1 in our arms.

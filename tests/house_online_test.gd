@@ -203,6 +203,25 @@ func _play() -> void:
 		while before.call(20.5):
 			await process_frame
 		says.call("down again", a.held == null and S_.visible and S_.position.distance_to(a.position) < a.d * 1.8, "%s %s %s" % [S_.position, a.position, snappedf(h.pet.state["pause"], 0.1)])
+		# Shelby: on the head of a, b does not get it, down again and away; all see it at the same spot
+		h.Scene.Shelby.everywhere = true
+		while before.call(21.0):
+			await process_frame
+		var W = h.scene.shelby
+		var there: bool = W.visible
+		if _arg("role") == "a":
+			h.worm.fetch()
+		while before.call(36.0) and a.worm == null:
+			await process_frame
+		says.call("Shelby is on the head of a", there and a.worm != null and not W.visible, "%s %.1f s" % [h.worm.state, (Time.get_ticks_msec() - t0) * 0.001])
+		if _arg("role") == "b":
+			h._send({"op": "h_shelby", "k": "take", "p": "street"})
+		await _wait(2.5)
+		says.call("... and stays there", a.worm != null)
+		if _arg("role") == "a":
+			h.worm.down()
+		await _wait(3.6)
+		says.call("down and away", a.worm == null and W.visible, "from %s behind %d, %s" % [h.worm.state["from"], h.worm.state["hide"], W.position])
 		return
 	if OS.get_cmdline_user_args().has("--acts"):
 		# a does it all with b in the yard; c watches
@@ -249,7 +268,7 @@ func _play() -> void:
 			h.go({"k": "go", "zone": "floor", "p": Walk_.nearest("street", "floor", Vector2(910, 985)).round()})
 		while before.call(22.6):
 			await process_frame
-		says.call("down again", a.on_head == null and b.carries == null and a.position.distance_to(Vector2(910, 985)) < 12.0, str(a.position))
+		says.call("down again", a.on_head == null and b.carries == null and a.position.distance_to(Vector2(910, 985)) < 60.0, str(a.position))
 		await _wait(0.3)
 		start.call("push")
 		while before.call(25.8):

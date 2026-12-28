@@ -88,6 +88,8 @@ var _store := {"n": ICE_ALL, "at": -99.0}      # the ice in the fridge after the
 var _hands := {}                     # who is led by the hand -> who leads them (nicks, small letters)
 var _heads := {}                     # ... and who of these sits on the head of the one who leads
 var pet = preload("res://scripts/ui/house/house_pet.gd").new(self)      # the snail in somebody's hands (house_pet.gd)
+var worm = preload("res://scripts/ui/house/house_worm.gd").new(self)    # Shelby on somebody's head (house_worm.gd)
+var _menu_on = null                  # the squares are over the snail or Shelby
 var play = Play.new(self)            # what two do together (house_play.gd)
 var _take := {}                      # we are on our way to somebody for this: {"what", "who", "at", "asked"}
 var _asked := {}                     # ... the last thing we have asked the server for, the same way
@@ -145,6 +147,7 @@ func open(from_menu := false) -> void:
 	if is_open():
 		return
 	var args := OS.get_cmdline_user_args()
+	Scene.Shelby.everywhere = args.has("--house-shelby")
 	fakes = args.has("--house-fakes") and m.account.logged_in()
 	if from_menu:
 		_take_menu_shot()
@@ -247,6 +250,7 @@ func close() -> void:
 	if not is_open():
 		return
 	pet.gone()
+	worm.gone()
 	_send({"op": "h_leave"})
 	if m.social.house.is_connected(on_server):
 		m.social.house.disconnect(on_server)
@@ -305,6 +309,7 @@ func _show(p: String) -> void:
 		scene.neptr.away = func(): return clock - king_at < 30.0
 	scene.neptr.asks = func(): return _here().filter(func(a): return a.visible and not a._hidden and a.walk != null and a.rides == null and not a.sits and a.walk.exit == "" and not _rides(a))
 	scene.neptr.says = _neptr_says
+	scene.neptr.hits = func(a): _knocked_off(a, scene.neptr.position, 1.25)
 	if scene.marcy != null:
 		scene.marcy.says.connect(_marcy_says)
 	scene.neptr.on_door = _open_door
@@ -554,6 +559,7 @@ func _go_out(exit_id: String) -> void:
 ## In the dark: the other place, and we come into it.
 func _change(to: String, exit_id: String, floor_ := 1) -> void:
 	pet.gone()
+	worm.moved_to(to)
 	_show(to)
 	_came_by = exit_id
 	_led_out = {}
@@ -705,6 +711,10 @@ func _input(e: InputEvent) -> void:
 		var who := _other_at(at)
 		if me.visible and not busy and (pet.on_held(at) or pet.mine() and me.hit(at, 44.0 * _unit())):
 			_ask_pet()
+		elif me.visible and not busy and (worm.on_head(at) or worm.mine() and me.hit(at, 44.0 * _unit())):
+			_ask_worm()
+		elif scene.shelby != null and scene.shelby.hit(at, 8.0 * _unit()) and not busy and me.visible:
+			_ask_shelby()
 		elif scene.snail != null and scene.snail.hit(at, 8.0 * _unit()) and not busy and me.visible:
 			_ask_snail()
 		elif who != null and not busy and me.visible:
@@ -731,6 +741,12 @@ func _input(e: InputEvent) -> void:
 	if pet.on_held(at) or TouchInput.finger and pet.mine() and me.hit(at):
 		if TouchInput.finger:
 			_ask_pet()
+		return
+	if TouchInput.finger and worm.mine() and (worm.on_head(at) or me.hit(at)):
+		_ask_worm()
+		return
+	if TouchInput.finger and scene.shelby != null and scene.shelby.hit(at, 12.0 * _unit()):
+		_ask_shelby()
 		return
 	if TouchInput.finger and scene.snail != null and scene.snail.hit(at, 12.0 * _unit()):
 		_ask_snail()                     # a finger has no right button: a tap shows the square
@@ -767,6 +783,7 @@ func _input(e: InputEvent) -> void:
 	if play.locked(me):
 		return
 	pet.forget()
+	worm.forget()
 	var goal := goal_at(at)
 	if not goal.is_empty():
 		_let_go(me)                      # who is led by the hand pulls it away and runs off, who sits on a head jumps off
@@ -919,6 +936,10 @@ func go(goal: Dictionary, must := false) -> void:
 				return
 			var from := Places.seat_of(place, "cold")
 			goal = {"k": "go", "zone": "floor", "p": Walk.nearest(place, "floor", from["from"] + Vector2(75, 40)).round()}
+	if me.on_head != null:
+		_let_go(me, true)                # down first, then on from there
+		if me.on_head != null:
+			_drop(me)
 	if goal["k"] == "seat" and me.walk.end["seat"] == goal["id"] and _next.is_empty():
 		if not me.moving(clock):
 			_again(goal["id"])
@@ -929,7 +950,9 @@ func go(goal: Dictionary, must := false) -> void:
 	goal = _own_spot(goal, me)
 	if (goal["k"] != "go" or goal["zone"] != "floor") and pet.first(go.bind(goal, must)):
 		return                           # with both hands full one stays on the floor: it is put down before that
-	_next = {"at": clock + maxf(turn["wait"], maxf(me.lifts(clock), me.lays(clock))), "goal": goal, "from": turn["from"]}
+	if worm.first(goal, go.bind(goal, must)):
+		return                           # it does not like climbing and jumping: it is put down before that
+	_next = {"at": clock + maxf(turn["wait"], maxf(me.lifts(clock), me.lays(clock))), "goal": goal, "from": turn["from"], "walk": me.walk}
 	_do_next()
 
 
@@ -1062,6 +1085,11 @@ func _do_next() -> void:
 		return
 	var n := _next
 	_next = {}
+	if me.on_head != null:
+		return                           # they sit on somebody's head by now
+	if n.has("walk") and n["walk"] != me.walk:
+		go(n["goal"])                    # meanwhile they have been pushed or pulled somewhere else: on from there
+		return
 	me.floor_no = int(n["goal"].get("f", 0))
 	me.turn = 0 if _joined else _next_turn()
 	me.start(Walk.plan(place, n["from"], _by_jake(n["goal"], me)), clock)
@@ -1271,6 +1299,19 @@ func _hop_off(a: HouseAvatar) -> void:
 		_tell({"k": "go", "zone": zone, "p": foot, "w": true})
 
 
+## The head under it has gone: down on the floor where it is.
+func _drop(a: HouseAvatar) -> void:
+	if a.place != place or a.walk == null or a._hidden or not a.is_inside_tree() or a != me and _joined:
+		a.get_off()
+		return
+	var foot := Walk.nearest(place, "floor", a.position + Vector2(0, a.d)).round()
+	a.remove_meta("next")
+	a.start(Walk.plan(place, {"zone": "floor", "p": a.position, "lift": a.d, "seat": "head", "foot": foot}, {"k": "go", "zone": "floor", "p": foot}), clock)
+	if a == me:
+		_next = {}
+		_tell({"k": "go", "zone": "floor", "p": foot, "w": true})
+
+
 ## Somebody is thrown there, out of all that they do: by ice, into the pond.
 func _thrown(a: HouseAvatar, goal: Dictionary) -> void:
 	if a == me:
@@ -1393,10 +1434,15 @@ func _hold_hands() -> void:
 			# not by the hand: the one who is led sits on the head of the other one
 			if _heads.has(_key(a)) and a.on_head != b and a != me and b != null and a.moving(clock) and a.on_head == null:
 				pass                     # in our picture it is still on its way there
+			elif _heads.has(_key(a)) and b == null and a.on_head != null and is_instance_valid(a.on_head) and a.on_head._hidden and a.on_head.place == place and a.on_head.is_inside_tree():
+				pass                     # the two are just going out by a door
 			elif _heads.has(_key(a)) and a.on_head != b:
-				a.get_off()
+				if b == null and a.on_head != null:
+					_drop(a)
+				else:
+					a.get_off()
 				if b != null:
-					a.sit_on(b, clock if clock - a.get_meta("came", -9.0) > 0.8 and a.position.distance_to(b.position) < b.d * 3.0 else -1.0)
+					a.sit_on(b, clock if clock - a.get_meta("came", -9.0) > 0.8 and a.position.distance_to(b.position) < b.d * 7.0 else -1.0)      # they may have gone on meanwhile: a long leap, not a jump of the picture
 			b = null
 		elif a.on_head != null and not (_heads.has(_key(a)) and is_instance_valid(a.on_head) and a.on_head._hidden and a.on_head.place == place and a.on_head.is_inside_tree()):      # else the two are just going out by a door
 			a.get_off()
@@ -1557,12 +1603,54 @@ func _ask_snail() -> void:
 	_close_menu()
 	if me.sits or me.walk == null or me.walk.end["seat"] == "cold" or me.on_head != null or not scene.snail.ready_() or play.locked(me):
 		return
+	if not pet.may():
+		scene.snail.poke(clock)          # not the same one again
+		return
 	_menu = play.row(["snail"], Play.side(), func(_what: String):
 		_close_menu()
 		if is_open() and scene.snail != null and not busy:
+			worm.forget()
 			pet.fetch())
 	root.add_child(_menu)
 	_menu_who = null
+	_menu_on = scene.snail
+	_menu_at()
+
+
+## ... on Shelby: up on our head with it.
+func _ask_shelby() -> void:
+	_close_menu()
+	if me.sits or me.walk == null or me.walk.end["seat"] == "cold" or me.on_head != null or me.carries != null or not scene.shelby.ready_() or play.locked(me):
+		return
+	if not worm.may():
+		scene.shelby.shies(clock)
+		return
+	_menu = play.row(["shelby"], Play.side(), func(_what: String):
+		_close_menu()
+		if is_open() and scene.shelby != null and not busy:
+			pet.forget()
+			worm.fetch())
+	root.add_child(_menu)
+	_menu_who = null
+	_menu_on = scene.shelby
+	_menu_at()
+
+
+## ... on ourselves while it sits on our head.
+func _ask_worm() -> void:
+	_close_menu()
+	_menu = play.row(["dance", "down", "say"], Play.side(), func(what: String):
+		_close_menu()
+		if not is_open():
+			return
+		if what == "say":
+			_open_say()
+		elif what == "down":
+			worm.down()
+		else:
+			worm.dance(me))
+	root.add_child(_menu)
+	_menu_who = me
 	_menu_at()
 
 
@@ -1587,8 +1675,8 @@ func _ask_pet() -> void:
 func _menu_at() -> void:
 	if _menu == null:
 		return
-	if _menu_who == null and scene.snail != null and scene.snail.ready_():
-		var over: Vector2 = world.transform * (scene.snail.position - Vector2(0, scene.snail.SPOTS[place][2] * 1.12))
+	if _menu_who == null and _menu_on != null and is_instance_valid(_menu_on) and _menu_on.ready_():
+		var over: Vector2 = world.transform * (_menu_on.position - Vector2(0, _menu_on.tall() * 1.12))
 		_menu.position = (over - Vector2(_menu.size.x * 0.5, _menu.size.y)).clamp(Vector2(8, 8), root.size - _menu.size - Vector2(8, 8))
 		return
 	if not is_instance_valid(_menu_who) or _menu_who.place != place or _menu_who._hidden:
@@ -1763,8 +1851,20 @@ func _ice_hits(d: Dictionary) -> void:
 	if to == null or to.walk == null or to.place != place or to.walk.end["seat"] != "" or to.walk.exit != "" or _rides(to):
 		return
 	to.bounce(clock)
+	_knocked_off(to, Vector2(300, 575), -0.35)
 	if to == me or not _joined:
 		_thrown(to, _knock(to))
+
+
+## A pie or ice hits one who has Shelby on the head or the snail in the arms: it flies off, head over heels, `far` sizes
+## away from there. Their own game says so to the others.
+func _knocked_off(a: HouseAvatar, from: Vector2, far: float) -> void:
+	if a != me or a.walk == null:
+		return
+	var side := 1.0 if a.position.x >= from.x else -1.0
+	var to := a.base + Vector2(side * far * a.d, 10.0)
+	worm.knocked(to)
+	pet.knocked(to)
 
 
 ## Where ice from the fridge throws the one it hits: away from it, down on the floor.
@@ -2101,6 +2201,11 @@ func _gone(a: HouseAvatar) -> void:
 ##   -> {"op": "h_snail", "k": "take", "p": place} | {"op": "h_snail", "k": "stroke"} | {"op": "h_snail", "k": "put", "x", "y", "w": ms it crawls back}
 ##        <- to all in the house then, and to each one after their h_room: {"op": "h_snail", "nick": who has it or "", "tt": where its
 ##           clock stands, ms; "pause": ms it is behind the clock of the world; "x", "y", "w": put down there "ms" ago, "by"}
+##        ("put" also: "tt": where on its way it goes on, away from them; "j": 1: it has jumped down by itself, after 30 seconds; 2: a pie or ice has knocked it off.)
+##   Shelby (house_worm.gd, house_shelby.gd): one in the house, its ways come from the clock too. On somebody's head it goes with them:
+##   -> {"op": "h_shelby", "k": "take", "p": place} | {"op": "h_shelby", "k": "dance"} | {"op": "h_shelby", "k": "off", "p": place or "", "x", "y", "h": behind which thing it goes, "j": 1: it has jumped down by itself, 2: a pie or ice has knocked it off, 0: their hands put it down, that takes 1.15 s}
+##        <- to all in the house then, and to each one after their h_room: {"op": "h_shelby", "nick": who or "", "ms": since then, "p", "x", "y", "h", "j", "by"}
+##        <- to all in that place: {"op": "h_shelby", "k": "dance", "nick"}. Snail and Shelby: 30 seconds with one, then 30 without.
 ##        <- to all in that place: {"op": "h_snail", "k": "stroke", "nick"}. Who changes the place or is gone has put it down.
 ##   -> {"op": "h_pie"}   we have pushed him   <- to all there, us too: {"op": "h_pie", "nick"}: he bakes one for us,
 ##        not more often than once in PIE there.
@@ -2391,6 +2496,8 @@ func on_server(d: Dictionary) -> void:
 						Scene.Neptr.route[d["n"] - 1 + i] = all[i]
 		"h_snail":
 			pet.on_server(d)
+		"h_shelby":
+			worm.on_server(d)
 		"h_pie":
 			var a: HouseAvatar = me if nick.to_lower() == me.nick.to_lower() else others.get(nick.to_lower())
 			if a != null and a.place == place:
@@ -2727,6 +2834,7 @@ class Ticker extends Node:
 		h._hold_hands()
 		h.play.tick()
 		h.pet.tick()
+		h.worm.tick()
 		var up := []                     # who sits on a head moves after the one who carries them
 		for a in h.others.values():
 			if a.has_meta("next") and h.clock >= a.get_meta("next")["at"]:

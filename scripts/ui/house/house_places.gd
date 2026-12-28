@@ -44,7 +44,7 @@ const STREET := {
 			"click": [Vector2(1145, 840), Vector2(1220, 840), Vector2(1220, 886), Vector2(1145, 886)]},
 		{"id": "roof", "at": Vector2(684, 918), "look": 0.4, "edge": Vector2(0, 22), "lift": 102.0, "zone": "floor", "from": Vector2(820, 1030), "on": "feeder",
 			"click": [Vector2(630, 932), Vector2(650, 885), Vector2(720, 885), Vector2(736, 930), Vector2(734, 990), Vector2(634, 990)]}],
-	"exits": [{"id": "door", "to": "store", "at": "door", "kind": "fade", "zone": "floor", "foot": Vector2(866, 876), "out": [857, 858, 858], "door": true,
+	"exits": [{"id": "door", "to": "store", "at": "door", "kind": "fade", "zone": "floor", "foot": Vector2(863, 880), "out": [857, 857, 857], "door": true, "thin": 27.0,
 		"under": "door", "click": [[Vector2(822, 800), Vector2(870, 800), Vector2(884, 868), Vector2(836, 868)]], "glow": [[Vector2(827, 810), Vector2(864, 810), Vector2(875, 859), Vector2(841, 860)]],
 		"way": 0.0, "land": Vector2(905, 925)},
 		# from the bench into the round hole of the thing on the rope: it swings and throws us into the well (house_swing.gd);
@@ -55,7 +55,7 @@ const STREET := {
 		{"id": "away", "to": "", "at": "", "kind": "away", "hidden": true, "zone": "floor", "foot": Vector2(1474, 984), "out": [2050, 1000, 1000], "click": [], "way": 0.0, "land": Vector2(1440, 990)}],
 	"swing": true,
 	# the leaf turns on its left side; behind it the dark of the store
-	"door": {"quad": [Vector2(828, 812), Vector2(864, 812), Vector2(874, 858), Vector2(841, 859)], "hinge": "left", "gap": Color(0.09, 0.04, 0.03), "base": 866.0, "wide": 0.42},
+	"door": {"quad": [Vector2(828, 812), Vector2(864, 812), Vector2(874, 858), Vector2(841, 859)], "hinge": "left", "gap": Color(0.09, 0.04, 0.03), "base": 866.0, "wide": 0.8},
 	"fronts": [
 		{"id": "bench", "base": 881.0, "poly": [Vector2(1152, 866), Vector2(1160, 860), Vector2(1190, 859), Vector2(1212, 863), Vector2(1214, 870), Vector2(1205, 872), Vector2(1204, 881),
 			Vector2(1196, 881), Vector2(1194, 873), Vector2(1168, 872), Vector2(1166, 880), Vector2(1158, 880), Vector2(1158, 870)]},
@@ -84,7 +84,7 @@ const STORE := {
 		{"id": "computer", "at": Vector2(765, 535), "look": -0.7, "edge": Vector2(-20, 10), "lift": 105.0, "zone": "floor", "from": Vector2(800, 700), "click": [Vector2(704, 500), Vector2(826, 500), Vector2(826, 630), Vector2(714, 648)]},
 		{"id": "chest", "at": Vector2(1026, 466), "look": 0.3, "edge": Vector2(0, 50), "lift": 112.0, "zone": "floor", "from": Vector2(1040, 615), "click": [Vector2(905, 440), Vector2(1100, 440), Vector2(1096, 575), Vector2(985, 578)]}],
 	"exits": [
-		{"id": "door", "to": "street", "at": "door", "kind": "fade", "zone": "floor", "foot": Vector2(150, 775), "out": [82, 706, 706], "door": true, "under": "door",
+		{"id": "door", "to": "street", "at": "door", "kind": "fade", "zone": "floor", "foot": Vector2(113, 776), "out": [96, 704, 704], "door": true, "thin": 84.0, "under": "door",
 			"click": [[Vector2(43, 345), Vector2(220, 345), Vector2(220, 675), Vector2(43, 740)]], "glow": [[Vector2(70, 361), Vector2(216, 376), Vector2(198, 668), Vector2(43, 726)]], "way": 0.0,
 			"land": Vector2(330, 800)},
 		{"id": "ladder", "to": "kitchen", "at": "hole", "kind": "up", "zone": "floor", "foot": Vector2(1370, 800), "quick": 1.9, "under": "ladder",
@@ -97,7 +97,7 @@ const STORE := {
 		# Jake throws up those who jump on his head (house_jake.gd)
 		{"id": "jake", "to": "kitchen", "at": "jake", "kind": "up", "zone": "floor", "foot": Vector2(1075, 700), "out": [1552, 128, 620], "click": [], "glow": [], "way": 1.0, "land": Vector2(1100, 720)}],
 	# the leaf turns on its right side; behind it the light of the street
-	"door": {"quad": [Vector2(70, 361), Vector2(216, 376), Vector2(198, 668), Vector2(43, 726)], "hinge": "right", "gap": Color(0.72, 0.93, 0.62), "base": 740.0, "wide": 0.5},
+	"door": {"quad": [Vector2(70, 361), Vector2(216, 376), Vector2(198, 668), Vector2(43, 726)], "hinge": "right", "gap": Color(0.72, 0.93, 0.62), "base": 740.0, "wide": 0.74},
 	"jake": true,
 	"fronts": [
 		{"id": "wall", "solid": true, "base": 745.0, "poly": [Vector2(0, 330), Vector2(68, 352), Vector2(42, 727), Vector2(0, 742)]},

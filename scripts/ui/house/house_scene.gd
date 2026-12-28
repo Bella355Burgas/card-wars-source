@@ -101,7 +101,7 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 		pic.scale = data["size"] / tex.get_size()
 		add_child(pic)
 	if data.has("door"):
-		_gap = _layer(_draw_gap, 1)
+		_gap = _layer(_draw_gap, 2)       # (over the glass of the shut door by night)
 	for e: Dictionary in data["exits"]:
 		_glow(e)
 	var z := BAND

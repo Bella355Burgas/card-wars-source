@@ -179,7 +179,8 @@ static func arrive(p_place: String, exit_id: String, floor_ := 1, seat := ""):
 		w._now["lift"] = zone_lift
 		w._roll_to(e["land"], 0.0, true, true, e["foot"])
 	elif e.get("door", false):
-		w._jump(e["foot"], zone_lift, 1.0, e["under"], 0.45, 0.12)
+		w._jump(e["foot"], zone_lift, 1.0, "", 1.0, 0.12)
+		w.legs[-1]["d0"] = e["thin"]
 		w._now["zone"] = e["zone"]
 		w._roll_to(e["land"], 0.0, false)
 	else:
@@ -388,8 +389,9 @@ func _swing(on_bench: bool) -> void:
 func _leave(e: Dictionary, rungs: Array = e.get("rungs", [])) -> void:
 	exit = e["id"]
 	if e.get("door", false):
-		_jump(Vector2(e["out"][0], e["out"][1]), 0.0, 1.0, e["under"], 1.0, 0.1)
-		legs[-1]["fade"] = true
+		# straight into the open gap: before the leaf till it is at the sill, behind it from there on (by where its foot is)
+		_jump(Vector2(e["out"][0], e["out"][1]), 0.0, 1.0, "", 1.0, 0.1)
+		legs[-1].merge({"fade": true, "d1": e["thin"]})
 	elif e["id"] == "jake":
 		# onto his head, then he takes us up (house.gd holds us before the jump while he carries another one)
 		# he is as far from us as we are: nobody grows or shrinks on the way

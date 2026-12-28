@@ -40,8 +40,8 @@ const HOP := 0.45                    # seconds of his hop when somebody has push
 ## him; "root": where it comes from, "over": the point over its hole that it rises to first, "down", "top": the ways out under and over the place, [points, the size of an avatar
 ## at the end]; "coil": the leg comes out from behind him on this side; "pass": the way of the leg when it only goes through; "leg": how thick it is in the store.
 const WAYS := {
-	"street": {"spots": [Vector2(870, 1000), Vector2(985, 1022), Vector2(1240, 1012), Vector2(1120, 1036), Vector2(1350, 1008)], "gate": Vector2(905, 930), "hide": Vector2(864, 874), "door": true},
-	"store": {"coil": 1.0, "spots": [Vector2(540, 810), Vector2(720, 770), Vector2(900, 760), Vector2(1080, 800), Vector2(1240, 830)], "gate": Vector2(300, 800), "hide": Vector2(120, 742), "door": true,
+	"street": {"spots": [Vector2(870, 1000), Vector2(985, 1022), Vector2(1240, 1012), Vector2(1120, 1036), Vector2(1350, 1008)], "gate": Vector2(872, 912), "hide": Vector2(857, 857), "door": true},
+	"store": {"coil": 1.0, "spots": [Vector2(540, 810), Vector2(720, 770), Vector2(900, 760), Vector2(1080, 800), Vector2(1240, 830)], "gate": Vector2(135, 880), "hide": Vector2(97, 708), "door": true,
 		"land": Vector2(1452, 838), "top": [[Vector2(1500, 560), Vector2(1548, 300), Vector2(1556, 30)], 72.0], "pass": [Vector2.ZERO, Vector2(1564, 320), Vector2(1604, 60)], "leg": 0.4},
 	"kitchen": {"coil": 1.0, "spots": [Vector2(560, 610), Vector2(720, 640), Vector2(900, 610), Vector2(1000, 690), Vector2(800, 700)], "gate": Vector2(1010, 580), "hide": Vector2(1215, 500),
 		"land": Vector2(650, 625), "root": Vector2(394, 580), "over": Vector2(396, 425), "down": [[Vector2(560, 380), Vector2(404, 400), Vector2(396, 612)], 60.0], "top": [[Vector2(600, 420), Vector2(530, 200), Vector2(462, -110)], 68.0], "pass": [Vector2(404, 440), Vector2(560, 200), Vector2(462, -60)]},
@@ -569,6 +569,8 @@ func tick(now: float) -> void:
 			pos = p["first"]
 			for g: Array in p["legs"]:
 				if _t < g[0]:
+					if g[0] - _t < 0.3 and g[2] == hide and WAYS.get(place, RARE).has("door"):
+						on_door.call()       # it opens before he is in it
 					break
 				var u := clampf((_t - g[0]) / (g[1] - g[0]), 0.0, 1.0)
 				pos = g[2].lerp(g[3], smoothstep(0.0, 1.0, u))
@@ -598,8 +600,7 @@ func tick(now: float) -> void:
 			var u := gate.distance_to(pos) / gate.distance_to(hide)
 			hides = true
 			d *= lerpf(1.0, 0.8, u)
-			modulate.a = 1.0 - smoothstep(0.6, 1.0, u)
-			z = "door" if u > 0.5 else ""
+			modulate.a = 1.0 - smoothstep(0.75, 1.0, u)      # (behind the leaf by where he stands: at the sill)
 			if u > 0.0:
 				on_door.call()
 	_z = z

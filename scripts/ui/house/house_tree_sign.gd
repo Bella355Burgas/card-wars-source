@@ -65,12 +65,17 @@ func _draw_string(on: Node2D, n: int) -> void:
 	var all := _bulbs(n)
 	for i in all.size():
 		var p: Vector2 = all[i]
-		on.draw_line(p, p + Vector2(0, 2.5), ink, 2.6, true)
-		on.draw_set_transform(p + Vector2(0, 5.2), 0.0, Vector2(0.72, 1.0))
-		on.draw_circle(Vector2.ZERO, 4.3, ink, true, -1.0, true)
-		on.draw_circle(Vector2.ZERO, 3.2, LAMPS[(i + n * 12) % 5], true, -1.0, true)
-		on.draw_circle(Vector2(-1.0, -1.0), 0.9, Color(1, 1, 1, 0.8), true, -1.0, true)
-		on.draw_set_transform(Vector2.ZERO)
+		_bulb(on, p, LAMPS[(i + n * 12) % 5])
+
+
+static func _bulb(on: Node2D, p: Vector2, color: Color) -> void:
+	var ink := Color8(30, 22, 18)
+	on.draw_line(p, p + Vector2(0, 2.5), ink, 2.6, true)
+	on.draw_set_transform(p + Vector2(0, 5.2), 0.0, Vector2(0.72, 1.0))
+	on.draw_circle(Vector2.ZERO, 4.3, ink, true, -1.0, true)
+	on.draw_circle(Vector2.ZERO, 3.2, color, true, -1.0, true)
+	on.draw_circle(Vector2(-1.0, -1.0), 0.9, Color(1, 1, 1, 0.8), true, -1.0, true)
+	on.draw_set_transform(Vector2.ZERO)
 
 
 func _draw() -> void:
@@ -119,7 +124,7 @@ func _hang(tex: Texture2D, what: Array, by := Vector2.ZERO, color := Color.WHITE
 	RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), order, points, colors, uvs, PackedInt32Array(), PackedFloat32Array(), tex.get_rid())
 
 
-func _soft(s: Array) -> PackedVector2Array:
+static func _soft(s: Array) -> PackedVector2Array:
 	var c := Curve2D.new()
 	for i in s.size():
 		var way: Vector2 = (s[mini(i + 1, s.size() - 1)] - s[maxi(i - 1, 0)]) * 0.2
@@ -141,7 +146,7 @@ func _draw_glow() -> void:
 
 
 ## The light of these lamps, so wide; COLOR.a: its moment, over 1 it is only a soft shine.
-func _lamps(on: Node2D, at: Array, first: int, wide: float, kind: float) -> void:
+static func _lamps(on: Node2D, at: Array, first: int, wide: float, kind: float) -> void:
 	var white := preload("res://scripts/ui/house/house_night.gd")._white()
 	for i in at.size():
 		var c: Color = LAMPS[(i * int(kind) + first) % 5]

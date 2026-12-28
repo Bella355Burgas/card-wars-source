@@ -24,6 +24,7 @@ const Night = preload("res://scripts/ui/house/house_night.gd")
 const Choice = preload("res://scripts/ui/house/house_choice.gd")
 const Tree_ = preload("res://scripts/ui/house/house_tree.gd")
 const TreeSign = preload("res://scripts/ui/house/house_tree_sign.gd")
+const WaySign = preload("res://scripts/ui/house/house_way_sign.gd")
 const MASKS := "res://assets/house/masks/%s.png"
 const S_SCREEN := preload("res://shaders/house_screen.gdshader")
 const BMO := "res://assets/tutorial/characters/bmo_default.png"      # the picture of the game's own art pack
@@ -186,6 +187,10 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 		var board := TreeSign.new()
 		add_child(board)
 		board.setup(TOP - 70, TOP + 13, [_z_of("trunk_a") + 1, _z_of("trunk_b") + 1])
+	if place == "store":
+		var way := WaySign.new()
+		add_child(way)
+		way.setup(3, TOP + 13)
 	players = Node2D.new()
 	add_child(players)
 	# what is past the edges of the picture is not there: the camera looks over them between two floors

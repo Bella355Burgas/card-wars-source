@@ -543,9 +543,7 @@ func show_title() -> void:
 	var play := WoodUI.button("Играть", WoodUI.GO, 40 if phone_layout else 46, Vector2(bw, 74.0 if phone_layout else 100.0))
 	play.pressed.connect(show_play_menu)
 	buttons.add_child(play)
-	var tree_room := WoodUI.button(NyRoom.TITLE, Color(0.78, 0.24, 0.27), 30, Vector2(bw, bh))
-	tree_room.pressed.connect(func(): ny_room.open(OS.get_cmdline_user_args().has("--ny-fakes")))
-	buttons.add_child(tree_room)
+	buttons.add_child(_tree_moved(bw))
 	var builder := WoodUI.button("Конструктор колод", WoodUI.BLUE, 30, Vector2(bw, bh))
 	builder.pressed.connect(func(): show_deck_builder(""))
 	buttons.add_child(builder)
@@ -578,6 +576,28 @@ func show_title() -> void:
 	_fit_title_column.call_deferred()
 	_offer_update.call_deferred()
 	_warn_folder.call_deferred()
+
+
+## Where the button of the New Year room was: a board that says the tree is in the house now (house_tree.gd). Not a button.
+func _tree_moved(wide: float) -> Control:
+	const BOARD := preload("res://assets/ny/sign.png")
+	const PART := Rect2(14, 10, 794, 164)
+	var c := Control.new()
+	c.name = "TreeMoved"
+	c.custom_minimum_size = Vector2(wide, wide * PART.size.y / PART.size.x)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	c.draw.connect(func():
+		var k := c.size.x / PART.size.x
+		c.draw_texture_rect_region(BOARD, Rect2(Vector2.ZERO, PART.size * k), PART)
+		var lines := ["Новогодняя ёлка переехала", "в дом Финна и Джейка"]
+		for i in 2:
+			var fs := roundi(42 * k)
+			var x := (c.size.x - WoodUI.BOLD.get_string_size(lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x) * 0.5
+			var at := Vector2(x, (89.0 + i * 45.0) * k)
+			c.draw_string_outline(WoodUI.BOLD, at + Vector2(0, 2), lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, roundi(12 * k), Color(0.16, 0.07, 0.03))
+			c.draw_string(WoodUI.BOLD, at, lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, WoodUI.GOLD))
+	return c
 
 
 ## The arrow at the left edge: back out of BMO into the tree house (house.gd).

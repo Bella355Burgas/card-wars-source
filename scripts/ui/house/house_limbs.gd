@@ -145,7 +145,7 @@ func _rest() -> Dictionary:
 func _sit(look := 0.35) -> Dictionary:
 	var p := _rest()
 	var way := signf(look) if look != 0.0 else 1.0
-	p.merge({"mid": Vector2(-0.05 * way, -HALF - 0.02), "sits": true, "over": true, "yaw": look, "turn": -0.1 * sin(look)}, true)
+	p.merge({"mid": Vector2(-0.05 * way, -HALF - 0.02), "sits": true, "over": true, "yaw": look, "look": look, "turn": -0.1 * sin(look)}, true)
 	var knees := []
 	for i in 2:
 		var side := i * 2.0 - 1.0
@@ -721,6 +721,11 @@ func _game(p: Dictionary, side: float, i: int, now: float, w: float, won: int, o
 			p["hand"][n] = (p["hand"][n] as Vector2).lerp(mid + Vector2(s * 0.55, -0.06), shrug)
 			p["elbow"][n] = lerpf(p["elbow"][n], s * 0.02, shrug)
 		p["turn"] += 0.1 * shrug
+	elif won != 0 and w > ENDS and p.has("sits"):
+		if won > 0:
+			_cheers(p, w - ENDS)
+		else:
+			_backwards(p, w - ENDS)
 	elif won > 0 and w > ENDS:
 		var t := w - ENDS
 		var calm := 1.0 - smoothstep(2.3, 2.6, t)
@@ -748,6 +753,64 @@ func _game(p: Dictionary, side: float, i: int, now: float, w: float, won: int, o
 			p.merge(_topple(p, t, side, lies), true)
 		else:
 			p.merge(_rise(_rest(), (t - 2.0) / RISE, side, lies), true)
+
+
+## It has won as it sits: it stays there, looks where it looks and waves both arms over the head.
+func _cheers(p: Dictionary, t: float) -> void:
+	var on := smoothstep(0.0, 0.2, t) * (1.0 - smoothstep(2.3, 2.6, t))
+	p["yaw"] = lerpf(p["yaw"], p["look"], on)
+	p["turn"] += 0.07 * sin(t * 7.5) * on
+	p["fore"] = [0, 1]
+	for n in 2:
+		var s := n * 2.0 - 1.0
+		p["hand"][n] = (p["hand"][n] as Vector2).lerp(p["mid"] + Vector2(s * 0.36 + 0.17 * sin(t * 15.0), -0.62 + 0.05 * cos(t * 30.0)), on)
+		p["elbow"][n] = lerpf(p["elbow"][n], s * 0.06, on)
+
+
+## It has lost as it sits: the arms go round, it tips over backwards - away from where it looks, wherever that is -, the
+## legs fly up, it lies there on its back and sits up again.
+func _backwards(p: Dictionary, t: float) -> void:
+	var look: float = p["look"]
+	var sat: Dictionary = p.duplicate(true)
+	var q := clampf((t - 0.3) / (FELL - 0.3), 0.0, 1.0)
+	var after := maxf(0.0, t - FELL)
+	var up := smoothstep(2.0, 2.0 + RISE, t)
+	# a little forward first, then over; it bounces once
+	var angle := 1.4 * pow(q, 2.0) * (1.0 - up) - 0.16 * sin(clampf(t / 0.42, 0.0, 1.0) * PI) - 0.16 * absf(sin(after * PI / 0.26)) * exp(-after * 6.0)
+	var c := cos(angle)
+	var s := sin(angle)
+	# on the seat, seen from above in front: to where it looks, and to its side
+	var ahead := Vector2(sin(look), 0.5 * cos(look))
+	var across := Vector2(cos(look), -0.5 * sin(look) * absf(s))
+	var down := Vector2(0, 1) * c + ahead * s
+	var on := smoothstep(0.0, 0.12, t) * (1.0 - smoothstep(2.0 + RISE - 0.12, 2.0 + RISE, t))
+	p["own"] = true
+	p["mat"] = [Vector2(cos(p["yaw"]), 0.0).lerp(across, on), Vector2(0, 1).lerp(down, on)]
+	p["rim"] = Vector2(-0.13 * sin(lerpf(p["yaw"], look, on)) * c, 0.11 * maxf(0.0, s))
+	p["yaw"] = lerpf(p["yaw"], look, on) * c
+	p["turn"] = 0.0
+	p["fore"] = []
+	var seat: Vector2 = (sat["mid"] as Vector2) + Vector2(0, HALF)
+	p["mid"] = (sat["mid"] as Vector2).lerp(seat - down * HALF - Vector2(0, 0.1 * maxf(0.0, s)), on)
+	# the legs: up into the air as it goes over, then they hang there bent and swing a little
+	var fly := smoothstep(0.35, 0.85, q) * (1.0 - smoothstep(0.1, 0.8, up))
+	var high := 0.3 + 0.14 * (1.0 - smoothstep(0.0, 0.5, after)) + 0.03 * sin(t * 9.0) * smoothstep(0.5, 0.9, after)
+	# the arms: round and round, up when it falls, then flat at its sides
+	var rows := smoothstep(0.0, 0.12, t) * (1.0 - smoothstep(0.7, 1.0, q))
+	var flat := smoothstep(0.7, 1.0, q) * (1.0 - smoothstep(0.0, 0.7, up))
+	for n in 2:
+		var side := n * 2.0 - 1.0
+		var hip: Vector2 = p["mid"] + p["mat"][1] * HALF * 0.82 + p["mat"][0] * side * HIP
+		var knee := hip + ahead * 0.16 + across * side * 0.08 + Vector2(0, -0.2)
+		var kick := 0.07 * sin(t * 9.0 + PI * n) * smoothstep(0.0, 0.4, after)
+		p["kneeat"][n] = (sat["kneeat"][n] as Vector2).lerp(knee, fly)
+		p["foot"][n] = (sat["foot"][n] as Vector2).lerp(knee + ahead * 0.14 + across * side * 0.06 + Vector2(0, -high + kick), fly)
+		var arm: Vector2 = p["mid"] + p["mat"][0] * side * HALF * 0.92
+		var turns := t * 15.0 + PI * n
+		var hand: Vector2 = sat["hand"][n]
+		hand = hand.lerp(arm + Vector2(side * 0.26 + 0.14 * cos(turns), -0.24 + 0.2 * sin(turns)), rows)
+		p["hand"][n] = hand.lerp(arm + p["mat"][0] * side * 0.3 - p["mat"][1] * 0.18, flat)
+		p["elbow"][n] = lerpf(sat["elbow"][n], 0.0, maxf(rows, flat))
 
 
 ## It sits on the hot stove: first it moves from one side to the other, then more and more, lifts itself on its hands,

@@ -38,6 +38,23 @@ func stands(a: HouseAvatar) -> bool:
 	return a.walk != null and a.walk.end["seat"] == "" and a.walk.end["zone"] not in ["bed", "pond"] and a.on_head == null
 
 
+## Does it sit at the table of the kitchen? Nobody is taken away from there by the hand or hugged there; stone, scissors,
+## paper they play as they sit.
+func at_table(a: HouseAvatar) -> bool:
+	return h.place == "kitchen" and a != null and a.walk != null and a.place == "kitchen" and str(a.walk.end["seat"]).begins_with("sofa") and a.on_head == null
+
+
+## Can it play where it is?
+func _plays(a: HouseAvatar) -> bool:
+	return stands(a) or at_table(a)
+
+
+## Where `x` goes to play with `o`.
+func _over_to(o: HouseAvatar, x: HouseAvatar) -> Dictionary:
+	var e: Dictionary = o.walk.end
+	return h._beside({"k": "seat", "id": e["seat"]} if at_table(o) else {"k": "go", "zone": e["zone"], "p": e["p"]}, o, x)
+
+
 ## Does it do something with another one now? Who comes to it waits.
 func busy(a: HouseAvatar) -> bool:
 	return not a.deed.is_empty() or not _of(a).is_empty()
@@ -73,9 +90,9 @@ func can(a: HouseAvatar) -> Array:
 	if a.on_head != null:
 		return []                        # up there nobody reaches them
 	all.append("five")
-	if a.carries == null and not taken(a) and a.walk.end["zone"] != "bed":
+	if a.carries == null and not taken(a) and a.walk.end["zone"] not in ["bed", "pond"]:
 		all.append("head")
-	all.append_array(["hug", "game"])
+	all.append_array(["game"] if at_table(a) or at_table(me) else ["hug", "game"])
 	if h.scene.tree != null:
 		all.append("snow")
 	if _water(a) != Vector2.INF and not a.moving(h.clock) and h._gap(me, a) < 2.8:
@@ -119,7 +136,7 @@ func goal(what: String, a: HouseAvatar) -> Dictionary:
 			if best == Vector2.INF or p.distance_to(to) + a.d * 0.3 < best.distance_to(a.base + Vector2(side_ * 0.82, 0.08) * a.d):
 				best = p
 		return {"k": "go", "zone": "floor", "p": best}
-	if what == "game" and not stands(a):
+	if what == "game" and not _plays(a):
 		# they come down to us
 		var from: Vector2 = Places.seat_of(h.place, e["seat"])["from"] if e["seat"] != "" else e["p"]
 		var lift := Places.lift(h.place, Places.seat_of(h.place, e["seat"])["zone"] if e["seat"] != "" else e["zone"])
@@ -138,7 +155,7 @@ func near(what: String, a: HouseAvatar, tries: int) -> bool:
 		var w := _water(a)
 		return w != Vector2.INF and h._gap(me, a) < (1.0 if tries < 2 else 1.7) and absf(me.base.x - a.base.x) > a.d * (0.5 if tries < 3 else 0.0)
 	if what == "game":
-		return stands(me) and (tries > 0 if not stands(a) else h._gap(me, a) < 1.8)
+		return _plays(me) and (tries > 0 if not _plays(a) else h._gap(me, a) < (1.8 if tries < 1 or stands(me) and stands(a) else 2.2))
 	return h._gap(me, a) < (1.45 if tries < 1 else 2.0) and (absf(me.base.x - a.base.x) > a.d * 0.45 or tries > 1)
 
 
@@ -182,7 +199,7 @@ func act(what: String, a: HouseAvatar, b: HouseAvatar, tries := 0) -> void:
 	if what == "game":
 		_begin(a, b)
 		return
-	if not HouseAvatar.DEEDS.has(what):
+	if not HouseAvatar.DEEDS.has(what) or what == "hug" and (at_table(a) or at_table(b)):
 		return
 	quit(a)
 	quit(b)
@@ -273,10 +290,10 @@ func _begin(a: HouseAvatar, b: HouseAvatar) -> void:
 	games.append({"a": a, "b": b, "at": h.clock, "ready": false, "since": INF, "go": -1.0, "v": [0, 0], "bot": INF, "drew": false, "mine": false})
 	UI.sfx("chip", 0.05, 0.0 if h.me in [a, b] else -10.0)
 	for x: HouseAvatar in [b, a]:
-		if not stands(x) and (x == h.me or not h._joined):
+		if not _plays(x) and (x == h.me or not h._joined):
 			# down to the other one
 			var o: HouseAvatar = a if x == b else b
-			var to: Dictionary = h._beside({"k": "go", "zone": o.walk.end["zone"], "p": o.walk.end["p"]}, o, x)
+			var to := _over_to(o, x)
 			to["w"] = true
 			h._led_goes(x, to)
 
@@ -312,14 +329,15 @@ func tick() -> void:
 		var mine: bool = h.me in [a, b]
 		var still: bool = not a.moving(h.clock) and not b.moving(h.clock) and not a.has_meta("next") and not b.has_meta("next") and (not mine or h._next.is_empty())
 		if not g["ready"]:
-			if still and stands(a) and stands(b) and h._gap(a, b) < 2.3:
+			if still and _plays(a) and _plays(b) and h._gap(a, b) < 2.3:
 				_ready_(g)
 			elif still and (a == h.me or not h._joined) and h.clock > g.get("comes", 0.0) and h.clock - g["at"] > 0.4:
 				# the other one has gone a little way meanwhile: after them
 				g["comes"] = h.clock + 1.0
-				var to: Dictionary = h._beside({"k": "go", "zone": b.walk.end["zone"], "p": b.walk.end["p"]}, b, a)
-				to["w"] = true
-				h._led_goes(a, to)
+				var to := _over_to(b, a)
+				if not to.is_empty():
+					to["w"] = true
+					h._led_goes(a, to)
 			elif h.clock - g["at"] > MEET:
 				if mine:
 					h._send({"op": "h_act", "k": "stop"})

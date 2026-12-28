@@ -1284,21 +1284,46 @@ func _hop_off(a: HouseAvatar) -> void:
 	var s: Dictionary = b.walk.at(t)
 	var e: Dictionary = b.walk.end if b.walk.legs.is_empty() or t >= b.walk.length else b.walk.legs[b.walk._leg(t)]["end"]
 	var zone: String = e["zone"]
-	if Walk.water(place, zone):
-		zone = "floor"
+	var wet: bool = Walk.water(place, zone)      # into the water with them, there each one swims by itself
 	var under: Vector2 = Places.seat_of(place, e["seat"])["from"] if e["seat"] != "" else Vector2(s["p"].x, s["g"] - Places.lift(place, zone))
 	var side := -1.0 if a.get_index() % 2 == 0 else 1.0
 	var foot: Vector2 = under
-	for by: float in [side, -side]:
+	if wet and not b.walk.legs.is_empty() and b.walk.legs[b.walk._leg(t)].has("b"):
+		under = b.walk.legs[b.walk._leg(t)]["b"]
+	if wet:
+		# where the other one does not swim along
+		var best := -INF
+		for i in 24:
+			var p := Walk.nearest(place, zone, under + Vector2(side, 0).rotated(PI * 0.25 * i) * a.d * [1.4, 2.2, 3.2][i / 8]).round()
+			var off := (p - Geometry2D.get_closest_point_to_segment(p, under, b.walk.end["p"])) * Vector2(1.0, 1.3)
+			var good := minf(off.length(), a.d * 1.2) - p.distance_to(under) * 0.08
+			if good > best + 0.5:
+				best = good
+				foot = p
+	for by: float in ([] if wet else [side, -side]):
 		foot = Walk.nearest(place, zone, under + Vector2(by * a.d * 0.95, 4)).round()
 		if absf(foot.x - under.x) > a.d * 0.6:
 			break
 	var from := {"zone": zone, "p": a.position, "lift": float(s["g"]) - a.position.y, "seat": "head", "foot": foot}
 	a.remove_meta("next")
-	a.start(Walk.plan(place, from, {"k": "go", "zone": zone, "p": foot}), clock)
+	a.start(Walk.plan(place, from, {"k": "hit" if wet else "go", "zone": zone, "p": foot}), clock)
 	if a == me:
 		_next = {}
 		_tell({"k": "go", "zone": zone, "p": foot, "w": true})
+
+
+## Into the water and into the swing nobody goes with another one on the head: that one falls off, into the water beside
+## them or beside the bench. Every game sees it by itself; the two say it to the server.
+func _alone_there() -> void:
+	for led: String in _heads.keys():
+		var a := _who(led)
+		var b := _who(_hands.get(led, ""))
+		if a == null or b == null or a.on_head != b or b.walk == null or a.place != place or b.place != place:
+			continue
+		var i: int = -1 if b.walk.legs.is_empty() else b.walk._leg(clock - b.walk_at)
+		var e: Dictionary = b.walk.end if i < 0 or clock - b.walk_at >= b.walk.length else b.walk.legs[i]["end"]
+		if Walk.water(place, e["zone"]) or b.walk.queue == "swing" and i >= b.walk.queue_leg - 1:
+			_let_go(b if b == me else a, true)
 
 
 ## The head under it has gone: down on the floor where it is.
@@ -1355,6 +1380,10 @@ func _let_go(a: HouseAvatar, all := false) -> void:
 
 ## A player goes somewhere: the one they lead comes along.
 func _pull(leader: HouseAvatar, goal: Dictionary) -> void:
+	if _led(leader) != "" and not _heads.has(_led(leader)) and play.at_table(_who(_led(leader))):
+		if leader == me or not _joined:
+			_let_go(leader, true)        # who sits at the table stays there: the other one goes alone
+		return
 	var led := _who(_led(leader)) if _led(leader) != "" and not _heads.has(_led(leader)) else null
 	if led == null or led != me and not fakes or led.place != place or led.walk == null:
 		return
@@ -1452,6 +1481,8 @@ func _hold_hands() -> void:
 			a.hand_to = b
 			a.wake()
 	_step_aside()
+	if not busy and not _heads.is_empty():
+		_alone_there()
 	if _hands.is_empty() or busy:
 		return
 	# what one can only do alone
@@ -1488,6 +1519,10 @@ func _hold_hands() -> void:
 			var beside: bool = _gap(l, led) < 1.6 and (e["seat"] != "" or mine["seat"] != "" or absf(l.position.x - led.position.x) > l.d * 0.55)
 			if l.moving(clock) or l.walk.exit != "" or beside:
 				continue
+			if play.at_table(led):
+				if _gap(l, led) > 2.6:
+					_let_go(led, true)
+				continue
 			if mine["seat"] != "" and Places.seat_of(place, mine["seat"]).has("step") and e["seat"] != "" and Places.seat_of(place, e["seat"]).has("step"):
 				continue
 			var goal := _beside({"k": "seat", "id": e["seat"]} if e["seat"] != "" else {"k": "go", "zone": e["zone"], "p": e["p"]}, l, led)
@@ -1523,7 +1558,7 @@ func _to_hand() -> void:
 	if what == "push" and play._water(a) == Vector2.INF or me.on_head != null or play.locked(me) or play.locked(a):
 		_take = {}
 		return
-	if what in ["hold", "head"] and play.taken(a) or not play._of(a).is_empty():
+	if what == "head" and Walk.water(place, a.walk.end["zone"]) or what == "hug" and (play.at_table(a) or play.at_table(me) and not me.moving(clock) and _gap(me, a) < 2.0) or what in ["hold", "head"] and play.taken(a) or not play._of(a).is_empty():
 		_take = {}                       # another one was the first
 		return
 	if not me.deed.is_empty() or not a.deed.is_empty() and play.near(what, a, 9):
@@ -2249,8 +2284,11 @@ func _gone(a: HouseAvatar) -> void:
 ##        On the head: the same with "h": true: -> {"op": "h_hand", "to": nick, "h": true}   we sit on the head of this one
 ##        <- to all there {"op": "h_hand", "nick": who carries, "to": who sits up there, "h": true}, in "hands" of h_room
 ##        [who carries, who sits, true]. The one up there sends no h_go till they jump off (that h_go or an h_hand ends it).
+##        Not on the head of one who swims ("busy"). When who carries jumps into the water or onto the bench of the swing, the
+##        games of the two end the pair (h_hand), the one from the head says where it is by an h_go with "w".
 ##   What two do together (house_play.gd):
 ##   -> {"op": "h_act", "k": "five" | "hug" | "push" | "game", "to": nick}
+##        (no "hug" when one of them sits at the table of the kitchen, "sofa1".."sofa7" there: answered with "busy".)
 ##        <- to all in that place, us too: the same with "nick". Each game shows it from then on. "push": the game of the
 ##           one who is pushed sends {"op": "h_go", "k": "hit", "z": "pond", ...}.
 ##        "game" is stone, scissors, paper: -> {"op": "h_act", "k": "pick", "v": 1 stone | 2 scissors | 3 paper}, the server
@@ -2778,8 +2816,10 @@ func _bot_hands(a: HouseAvatar) -> bool:
 		if a.place == place and _bot_may() and _gap(a, me) < 2.0:
 			# one time it takes us by the hand, another time it is something else
 			var what: String = ["hold", "five", "hug", "game", "head", "push"].pick_random()
-			if what == "push" and play._water(me) == Vector2.INF or what == "head" and me.walk.end["zone"] == "bed":
+			if what == "push" and play._water(me) == Vector2.INF or what == "head" and me.walk.end["zone"] in ["bed", "pond"]:
 				what = "five"
+			if what == "hug" and (play.at_table(me) or play.at_table(a)):
+				what = "game"
 			if what == "hold" or a.has_meta("holds"):
 				_join_hands(_key(a), _key(me))
 				a.remove_meta("holds")

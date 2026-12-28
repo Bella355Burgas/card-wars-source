@@ -156,7 +156,7 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			_snow(nick, d, now)
 		"h_hand":
 			var to := str(d.get("to", ""))
-			if to != "" and (_busy(nick, now) or _busy(to, now) or _taken(to, nick)):
+			if to != "" and (_busy(nick, now) or _busy(to, now) or _taken(to, nick) or d.get("h") == true and players.has(to) and players[to]["at"].get("z", "") == "pond"):
 				send.call(nick, {"op": "h_act", "r": "busy", "k": "head" if d.get("h") == true else "hold", "to": to})
 				return
 			_part(nick)
@@ -216,7 +216,7 @@ func _act(nick: String, d: Dictionary, now: int) -> void:
 		var to := str(d.get("to", ""))
 		if to == nick or not players.has(to) or players[to]["p"] != p["p"] or now - int(p.get("act", -ACT)) < ACT:
 			return
-		if _busy(nick, now) or _busy(to, now) or heads.has(nick) or heads.has(to):
+		if k == "hug" and (_at_table(nick) or _at_table(to)) or _busy(nick, now) or _busy(to, now) or heads.has(nick) or heads.has(to):
 			# somebody was the first
 			send.call(nick, {"op": "h_act", "r": "busy", "k": k, "to": to})
 			return
@@ -235,6 +235,11 @@ func _act(nick: String, d: Dictionary, now: int) -> void:
 func _playing(nick: String, now: int, any := false) -> bool:
 	games = games.filter(func(g): return now < int(g.get("till", now + 1)) and now < g["dies"])
 	return games.any(func(g): return nick in g["who"] and (any or g.has("till")))
+
+
+## On the sofa round the table of the kitchen: nobody is hugged there.
+func _at_table(nick: String) -> bool:
+	return players[nick]["p"] == "kitchen" and str(players[nick]["at"].get("i", "")).begins_with("sofa")
 
 
 ## Does it do something with another one now?

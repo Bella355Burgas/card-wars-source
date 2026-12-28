@@ -21,7 +21,7 @@ func _run() -> void:
 	await h.entered
 	h.me.set_player("Финн", _face(0), true)
 
-	var floor_ := {"walk": "living", "ladder": "living", "trunk": "living", "yard": "street", "swing": "street", "seats": "street", "bored": "living", "ice": "kitchen", "store": "kitchen", "hands": "living", "colors": "living", "settings": "living", "bed": "bedroom", "gait": "living", "stove": "living", "fall": "bedroom", "root": "bedroom", "over": "bedroom", "dive": "street", "many": "living", "five": "living", "head": "living", "game": "living", "push": "street", "off": "kitchen", "pond": "street", "nysign": "kitchen", "board": "kitchen", "squares": "living", "tree": "tree", "rug": "tree", "snow": "tree", "fire": "tree", "king": "tree", "crowd": "tree", "throws": "tree", "opens": "tree", "guest": "tree", "switch": "kitchen", "snail": "kitchen", "bather": "street", "grab": "kitchen", "passage": "kitchen"}
+	var floor_ := {"walk": "living", "ladder": "living", "trunk": "living", "yard": "street", "swing": "street", "seats": "street", "bored": "living", "ice": "kitchen", "store": "kitchen", "hands": "living", "colors": "living", "settings": "living", "bed": "bedroom", "gait": "living", "stove": "living", "fall": "bedroom", "root": "bedroom", "over": "bedroom", "dive": "street", "many": "living", "five": "living", "head": "living", "game": "living", "push": "street", "off": "kitchen", "pond": "street", "nysign": "kitchen", "board": "kitchen", "squares": "living", "tree": "tree", "rug": "tree", "snow": "tree", "fire": "tree", "king": "tree", "crowd": "tree", "throws": "tree", "opens": "tree", "guest": "tree", "switch": "kitchen", "snail": "kitchen", "bather": "street", "grab": "kitchen", "passage": "kitchen", "wet": "street", "chairs": "kitchen"}
 	h._change(floor_[part], {"living": "boards", "street": "door", "kitchen": "trunk", "bedroom": "boards", "tree": "back"}[floor_[part]])
 	await _wait(0.6)
 	await _rest()
@@ -465,6 +465,67 @@ func _do_head() -> void:
 	await _rest()
 	await _until(func(): return not a.moving(h.clock))
 	_ok("they stand beside", a.walk.end["zone"] != "bed" and a.visible, str(a.walk.end))
+
+
+## Stone, scissors, paper on every seat round the table: one tips over backwards, the other one waves, both stay there.
+func _do_chairs() -> void:
+	var a = await _two("kitchen", Vector2(700, 640), Vector2(120, 0))
+	for i in 7:
+		var on := "sofa%d" % (i + 1)
+		var by := "sofa%d" % (i + 2 if i < 6 else 6)
+		a.start(Walk.still("kitchen", "floor", Vector2.ZERO, on), h.clock)
+		h.me.start(Walk.still("kitchen", "floor", Vector2.ZERO, by), h.clock)
+		await _wait(0.3)
+		h.play.act("game", h.me, a)
+		await _until(func(): return h.play._of(a).get("ready", false), 4.0)
+		await _wait(0.3)
+		h.play.fight(h.me, a, [1, 2])
+		await _until(func(): return h.clock - h.play._of(a).get("go", INF) > 3.1, 5.0)
+		await _moments("chair%d" % (i + 1), func(): return (h.me.position + a.position) * 0.5 - Vector2(0, 20), 12, 0.235, 230, 12)
+		_ok("both still sit on %s, %s" % [on, by], a.walk.end["seat"] == on and h.me.walk.end["seat"] == by)
+		h.play._end(h.play._of(a))
+
+
+## With one on the head into the water, both ways round, and into the swing.
+func _do_wet() -> void:
+	var a = await _two("street", Vector2(850, 900), Vector2(80, 0))
+	for ours: bool in [true, false]:
+		var b = h.me if ours else a      # who carries
+		var r = a if ours else h.me
+		for x: Array in [[h.me, Vector2(900, 900)], [a, Vector2(820, 905)]]:
+			x[0].start(Walk.still("street", "floor", Walk.nearest("street", "floor", x[1])), h.clock)
+		await _wait(0.4)
+		h._join_hands(h._key(b), h._key(r), true)
+		await _wait(2.2)
+		_ok("up there", r.on_head == b)
+		var to := {"k": "go", "zone": "pond", "p": Walk.nearest("street", "pond", Vector2(1120, 915))}
+		if ours:
+			h.go(to)
+		else:
+			h._send_to(a, to)
+		_ok("off in the jump", await _until(func(): return r.on_head == null, 5.0) and h._heads.is_empty() and h._hands.is_empty())
+		await _moments("wet%d" % int(ours), func(): return Vector2(1080, 850), 20, 0.12, 380, 5)
+		_ok("they do not come up in each other", h._gap(h.me, a) > 0.7, "%.2f" % h._gap(h.me, a))
+		await _until(func(): return not h.me.moving(h.clock) and not a.moving(h.clock), 8.0)
+		_ok("both swim, not one in the other", h.me.walk.end["zone"] == "pond" and a.walk.end["zone"] == "pond" and h._gap(h.me, a) > 0.7, "%s %s %.2f" % [h.me.walk.end, a.walk.end, h._gap(h.me, a)])
+		_ok("no square for the head in the water", not h.play.can(a).has("head"))
+	for ours: bool in [true, false]:
+		var b = h.me if ours else a
+		var r = a if ours else h.me
+		for x: Array in [[h.me, Vector2(1000, 850)], [a, Vector2(920, 850)]]:
+			x[0].start(Walk.still("street", "floor", Walk.nearest("street", "floor", x[1])), h.clock)
+		await _wait(0.4)
+		h._join_hands(h._key(b), h._key(r), true)
+		await _wait(2.2)
+		if ours:
+			h.go({"k": "exit", "id": "swing"})
+		else:
+			h._send_to(a, {"k": "exit", "id": "swing"})
+		_ok("off before the swing", await _until(func(): return r.on_head == null, 8.0) and b.walk.queue == "swing")
+		await _moments("swing%d" % int(ours), func(): return Vector2(1200, 800), 20, 0.25, 420, 5)
+		await _until(func(): return not r.moving(h.clock), 5.0)
+		_ok("it stays on the grass", r.walk.end["zone"] == "floor" and r.walk.queue == "" and b.moving(h.clock), str(r.walk.end))
+		await _until(func(): return not b.moving(h.clock), 20.0)
 
 
 func _do_game() -> void:

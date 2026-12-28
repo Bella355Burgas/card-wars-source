@@ -216,6 +216,13 @@ func _follow(g: String) -> void:
 		var y = _seen(g)
 		if y != null and y.walk.exit == "" and y.walk.end["seat"] == "" and room.players.has(g) and ghosts[g]["goes"] == "":
 			post(g, _op({"k": "go", "zone": y.walk.end["zone"], "p": y.walk.end["p"]}, true), true)
+	if room.heads.has(g) and not h._heads.has(g.to_lower()) and _seen(g) != null:
+		# it has fallen off in our picture (into the water, before the swing), so in its own too
+		ghosts[g]["off"] = ghosts[g].get("off", 0) + 1
+		if ghosts[g]["off"] > 20:
+			post(g, {"op": "h_hand"}, true)
+	else:
+		ghosts[g]["off"] = 0
 	if room.players.has(g) and T > ghosts[g].get("step", 0.0):
 		ghosts[g]["step"] = T + 0.5
 		var x = _seen(g)
@@ -229,12 +236,12 @@ func _follow(g: String) -> void:
 	for one: Dictionary in h.play.games:
 		if one["a"].nick == g and not one["ready"] and h.clock - one["at"] > 0.6 and T > one.get("ghost", 0.0) and _seen(g) != null and one["b"].walk != null and h._gap(one["a"], one["b"]) > 2.3 and not one["b"].moving(h.clock):
 			one["ghost"] = T + 1.0
-			post(g, _op(h._beside({"k": "go", "zone": one["b"].walk.end["zone"], "p": one["b"].walk.end["p"]}, one["b"], one["a"]), true), true)
+			post(g, _op(h._beside({"k": "seat", "id": one["b"].walk.end["seat"]} if h.play.at_table(one["b"]) else {"k": "go", "zone": one["b"].walk.end["zone"], "p": one["b"].walk.end["p"]}, one["b"], one["a"]), true), true)
 	if room.hands.has(g) and not room.heads.has(g) and T > ghosts[g].get("led", 0.0):
 		ghosts[g]["led"] = T + 0.6
 		var a = _seen(g)
 		var l = h.me if room.hands[g] == "Я" else _seen(room.hands[g])
-		if a != null and l != null and l.walk.exit == "" and h._gap(a, l) > 1.6:
+		if a != null and l != null and l.walk.exit == "" and h._gap(a, l) > 1.6 and not h.play.at_table(a):
 			var e: Dictionary = l.walk.end
 			var goal: Dictionary = h._beside({"k": "seat", "id": e["seat"]} if e["seat"] != "" else {"k": "go", "zone": e["zone"], "p": e["p"]}, l, a)
 			if not goal.is_empty():

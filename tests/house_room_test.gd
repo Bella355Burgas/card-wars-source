@@ -116,5 +116,15 @@ func _initialize() -> void:
 	ms[0] += 41000
 	room.handle("Д", {"op": "h_shelby", "k": "take", "p": "living"}, now)
 	_ok("... and not for ever", room.shelby["nick"] == "Д")
+	# ---- the table of the kitchen
+	for n: String in ["Стол", "Гость"]:
+		room.handle(n, {"op": "h_in", "p": "kitchen", "e": ""}, now)
+	room.handle("Стол", {"op": "h_go", "k": "seat", "i": "sofa2"}, now)
+	got.clear()
+	room.handle("Гость", {"op": "h_act", "k": "hug", "to": "Стол"}, now)
+	_ok("at the table: no hug", said.call("Стол", "h_act").is_empty() and said.call("Гость", "h_act").size() == 1 and said.call("Гость", "h_act")[0].get("r", "") == "busy", str(got))
+	got.clear()
+	room.handle("Гость", {"op": "h_act", "k": "game", "to": "Стол"}, now)
+	_ok("... but a game", said.call("Стол", "h_act").size() == 1, str(got))
 	print("HOUSE ROOM fails=%d" % fails)
 	quit()

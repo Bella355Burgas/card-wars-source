@@ -1,19 +1,24 @@
 extends Node2D
 ## Over the passage of the kitchen that leads to the New Year room: its board «Новогодняя ёлка» on two ropes, the garland
-## out of the picture of that room, and a string of small lamps round the way in. It is drawn once; the lamps are a shader.
+## out of the picture of that room, and a string of small lamps round the way in. The wall there is seen from the side: its
+## right end is nearer, all its planks run together far to the left. The board, its words and the garland hang on that wall,
+## so they do the same. It is drawn once; the lamps are a shader.
 
-const SIGN := preload("res://assets/ny/sign.png")
+const BOARD := preload("res://assets/house/tree_board.png")      # tests/house_board_bake.gd
 const GARLAND := preload("res://assets/house/garland.png")
 const S_LAMPS := preload("res://shaders/house_lamps.gdshader")
-const WoodUI = preload("res://scripts/ui/wood_ui.gd")
-const TITLE := "Новогодняя ёлка"
-const BOARD := Rect2(992, 184, 208, 48)          # on the picture of the kitchen (house_places.gd)
-const NAILS := [Vector2(1040, 160), Vector2(1156, 160)]
+## All on the picture of the kitchen (house_places.gd). There the planks of that wall meet:
+const FAR := Vector2(546, -42)
+## What hangs on the wall: from x to x, its upper and lower edge as points they go through (at MID).
+const MID := 1108.5
+const SIGN := [1020.0, 1196.0, 147.0, 193.0]
+const GREEN := [1044.0, 1190.0, 101.0, 143.0]
+const NAILS := [Vector2(1050, 112), Vector2(1171, 153)]
 const LAMPS := [Color(1.0, 0.25, 0.22), Color(1.0, 0.78, 0.25), Color(0.25, 0.75, 1.0), Color(0.35, 1.0, 0.32), Color(1.0, 0.4, 0.8)]
 ## The strings of lamps: down both trunks beside the way in, and to the big trunk at the right.
 const STRINGS := [
-	[Vector2(1046, 226), Vector2(1052, 262), Vector2(1043, 300), Vector2(1049, 340), Vector2(1041, 380), Vector2(1047, 414)],
-	[Vector2(1152, 226), Vector2(1158, 262), Vector2(1149, 300), Vector2(1146, 340), Vector2(1130, 380), Vector2(1118, 418), Vector2(1102, 456)]]
+	[Vector2(1052, 172), Vector2(1046, 226), Vector2(1052, 262), Vector2(1043, 300), Vector2(1049, 340), Vector2(1041, 380), Vector2(1047, 414)],
+	[Vector2(1157, 214), Vector2(1155, 236), Vector2(1158, 262), Vector2(1149, 300), Vector2(1146, 340), Vector2(1130, 380), Vector2(1118, 418), Vector2(1102, 456)]]
 
 var _glow: Node2D = null
 
@@ -54,29 +59,48 @@ func _draw() -> void:
 		draw_circle(Vector2.ZERO, 3.2, LAMPS[i % 5], true, -1.0, true)
 		draw_circle(Vector2(-1.0, -1.0), 0.9, Color(1, 1, 1, 0.8), true, -1.0, true)
 		draw_set_transform(Vector2.ZERO)
+	# its shadow on the wall, down to the right
+	_hang(BOARD, SIGN, Vector2(5, 6), Color(0.05, 0.03, 0.0, 0.38))
 	for n: Vector2 in NAILS:
-		var to := Vector2(n.x + signf(n.x - 1098.0) * -4.0, BOARD.position.y + 6.0)
+		var to := Vector2(n.x + 1.0, _edge(SIGN[2], n.x) + 4.0)
 		draw_line(n, to, ink, 4.2, true)
 		draw_line(n, to, Color8(196, 158, 96), 2.2, true)
 		draw_circle(n, 3.4, ink, true, -1.0, true)
 		draw_circle(n, 2.0, Color8(226, 180, 72), true, -1.0, true)
-	# the ropes painted on the board end at its snow: only what is under them is needed
-	var part := Rect2(0, 10, SIGN.get_width(), SIGN.get_height() - 10)
-	draw_texture_rect_region(SIGN, BOARD, part)
-	var font := WoodUI.BOLD
-	var fs := 64
-	var k := BOARD.size.x / part.size.x
-	draw_set_transform(BOARD.position, 0.0, Vector2(k, BOARD.size.y / part.size.y))
-	var wide := font.get_string_size(TITLE, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	var at := Vector2((part.size.x - wide) * 0.5, 126)
-	draw_string_outline(font, at + Vector2(0, 4), TITLE, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 18, Color(0.16, 0.07, 0.03))
-	draw_string(font, at, TITLE, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, WoodUI.GOLD)
-	draw_set_transform(Vector2.ZERO)
-	draw_texture_rect(GARLAND, _garland(), false)
+	_hang(BOARD, SIGN)
+	_hang(GARLAND, GREEN, Vector2(3, 5), Color(0.05, 0.03, 0.0, 0.3))
+	_hang(GARLAND, GREEN)
 
 
-func _garland() -> Rect2:
-	return Rect2(986, 126, 224, 224.0 * GARLAND.get_height() / GARLAND.get_width())
+## How high the line of the wall that goes through `y` at MID is at this x.
+static func _edge(y: float, x: float) -> float:
+	return FAR.y + (y - FAR.y) * (x - FAR.x) / (MID - FAR.x)
+
+
+## A point of what hangs there (0..1 across and down) in the picture: the far half of it is narrower.
+static func _on_wall(what: Array, u: float, v: float) -> Vector2:
+	var near: float = 1.0 / (what[1] - FAR.x)
+	var far: float = 1.0 / (what[0] - FAR.x)
+	var x: float = ((1.0 - u) * far * what[0] + u * near * what[1]) / ((1.0 - u) * far + u * near)
+	return Vector2(x, lerpf(_edge(what[2], x), _edge(what[3], x), v))
+
+
+## The texture on the wall: a net of small pieces, so that it narrows evenly.
+func _hang(tex: Texture2D, what: Array, by := Vector2.ZERO, color := Color.WHITE) -> void:
+	const N := 24
+	var points := PackedVector2Array()
+	var uvs := PackedVector2Array()
+	var colors := PackedColorArray()
+	var order := PackedInt32Array()
+	for i in N + 1:
+		for v in 2:
+			points.append(_on_wall(what, float(i) / N, v) + by)
+			uvs.append(Vector2(float(i) / N, v))
+			colors.append(color)
+		if i < N:
+			var k := i * 2
+			order.append_array([k, k + 2, k + 1, k + 1, k + 2, k + 3])
+	RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), order, points, colors, uvs, PackedInt32Array(), PackedFloat32Array(), tex.get_rid())
 
 
 func _soft(s: Array) -> PackedVector2Array:
@@ -92,11 +116,9 @@ func _draw_glow() -> void:
 	var all := []
 	for p: Vector2 in _bulbs():
 		all.append(p + Vector2(0, 5.2))
-	var g := _garland()
-	var k := g.size.x / 766.0
 	# the lamps in the garland (ny_room_art.gd LAMPS, less where it was cut)
 	for l: Array in [[281, 211], [320, 240], [359, 240], [398, 230], [477, 245], [516, 272], [555, 252], [634, 249], [713, 238], [791, 218], [830, 226], [870, 188]]:
-		all.append(g.position + (Vector2(l[0], l[1]) - Vector2(214, 112)) * k)
+		all.append(_on_wall(GREEN, (l[0] - 214.0) / 766.0, (l[1] - 112.0) / 196.0))
 	for i in all.size():
 		var c: Color = LAMPS[i % 5]
 		_glow.draw_texture_rect(white, Rect2(all[i] - Vector2(11, 11), Vector2(22, 22)), false, Color(c.r, c.g, c.b, fmod(i * 0.39, 1.0)))

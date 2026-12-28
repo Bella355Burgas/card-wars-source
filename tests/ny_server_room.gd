@@ -12,7 +12,7 @@ extends RefCounted
 ## of an avatar, every game plays it by itself.
 
 const SEATS := 50
-const HITS := 100                    # snowballs that break the window; nobody is told
+const HITS := [30, 50]               # snowballs that break the window: each time another number between them; nobody is told
 const COOLDOWN := 9500               # ms between two snowballs of a player (the client waits 10 s)
 const MOVE := 400                    # ms between two places of a player
 const FIRE := 6000                   # ms between two jumps into the fire
@@ -22,7 +22,8 @@ const SCENE := 26200                 # ms the window is broken (ny_window.gd END
 
 var send := Callable()
 var avatar := Callable()
-var hits_to_break := HITS
+var hits_to_break := randi_range(HITS[0], HITS[1])
+var fixed := false                   # a test has set it
 var cooldown := COOLDOWN
 var players := {}                    # nick -> {"seat", "look", "snow", "move", "fire"}: who is in the room; times in ms
 var taken := {}                      # seat -> nick
@@ -89,6 +90,8 @@ func tick(now: int) -> void:
 	if _breaks_at >= 0 and now >= _breaks_at:
 		_breaks_at = -1
 		hits = 0
+		if not fixed:
+			hits_to_break = randi_range(HITS[0], HITS[1])
 		broke = now
 		_all({"op": "ny_window_break", "age": 0.0})
 

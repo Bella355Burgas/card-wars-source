@@ -26,7 +26,8 @@ func _run() -> void:
 	await _click(_spot(Vector2(760, 350)))
 	_ok("no throw while it is dark", r.cooling() == 0.0)
 	await _wait(4.6)
-	_ok("100 by default", NyRoom.hits_to_break() == 100)
+	var many := range(400).map(func(_i): return NyRoom.hits_to_break())
+	_ok("30 to 50, each time another number", many.min() == 30 and many.max() == 50)
 	# ---- clicks
 	await _click(_spot(r.seat_point(36)))
 	_ok("a seat click sits down", r.me_seat == 36)
@@ -39,12 +40,13 @@ func _run() -> void:
 	await _wait(0.9)
 	_ok("one cooldown for the window and the players", r.seats[r._seat_of("Финн")]._snow.is_empty())
 	# ---- the count
-	for k in 98:
+	r.window_need = 40
+	for k in 38:
 		r._window_hit(Vector2(700, 380))
-	_ok("99 hits: whole", r.art.window.whole() and r.window_hits == 99, r.window_hits)
+	_ok("39 hits: whole", r.art.window.whole() and r.window_hits == 39, r.window_hits)
 	r.launch_at_window(30)
 	await _wait(0.9)
-	_ok("100: broken, the count is 0", r.art.window.playing() and r.window_hits == 0)
+	_ok("the last one: broken, the count is 0", r.art.window.playing() and r.window_hits == 0)
 	r.launch_at_window(30)
 	r.next_throw = 0.0
 	await _click(_spot(Vector2(760, 350)))

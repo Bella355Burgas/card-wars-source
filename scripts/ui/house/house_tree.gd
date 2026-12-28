@@ -14,9 +14,7 @@ const Ny = preload("res://scripts/ui/main/ny_room.gd")
 const Walk = preload("res://scripts/ui/house/house_walk.gd")
 const Limbs = preload("res://scripts/ui/house/house_limbs.gd")
 const Places = preload("res://scripts/ui/house/house_places.gd")
-const TouchInput = preload("res://scripts/ui/touch_input.gd")
 const UI = preload("res://scripts/ui/ui_kit.gd")
-const LONG := 30.0                   # the clock of the picture is so far ahead: the lights are on when we come
 const SCARE := 0.45                  # seconds after the window broke they run
 const CALM := 22.6                   # ... they go back: the king is a dot in the sky, the fire burns up
 const FLIGHT := 0.65                 # a snowball flies so long
@@ -27,6 +25,8 @@ var art: Art = null
 var _hearth: Hearth = null
 var _veil: CanvasItem = null
 var _cool: Control = null
+var _from := 0.0                     # the clock of the picture begins when we come: dark, then the fire is lit, then the lamps
+var _then := {}                      # our snowball, as soon as we stand: {"who", "at", "till"}
 var _held: Array = []                # snowballs in the hands: {"by", "till", "node"}
 var _dim := false
 var _ran := false
@@ -35,12 +35,13 @@ var _ran := false
 func setup() -> void:
 	art = Art.new()
 	add_child(art)
-	art.tick(LONG)
+	art.tick(0.0)
 
 
 ## When the players are there: what is over them. `top`: the z over all of them.
 func over(house, top: int) -> void:
 	h = house
+	_from = h.clock
 	art.window.z_index = top - 60
 	_hearth = Hearth.new()
 	_hearth.setup(art)
@@ -52,7 +53,7 @@ func over(house, top: int) -> void:
 	_veil.z_index = 84
 	art.window.set_damage(h.tree_wear)
 	if h.clock - h.king_at < NyWindow.END:
-		art.window.play(h.clock + LONG, h.clock - h.king_at)
+		art.window.play(0.0, h.clock - h.king_at)
 	_cool = Ny.Cooldown.new()
 	_cool.room = self
 	_cool.z_index = 4070
@@ -78,9 +79,9 @@ func cooling() -> float:
 
 func tick(now: float) -> void:
 	if h == null:
-		art.tick(now + LONG)
 		return
-	art.tick(now + LONG)
+	var age := now - _from
+	art.tick(age)
 	_place_cool()
 	var burning := []
 	for a in h._here():
@@ -96,13 +97,24 @@ func tick(now: float) -> void:
 		else:
 			d["node"].visible = now > d["till"] - Limbs.THROW + 0.2
 			d["node"].position = by.hands()
-	# the fire is out: the players are dark too
-	var dim: bool = art.window.hearth < 0.999
+	# the fire is out, or not lit yet: the players are dark too
+	var dim: bool = art.window.hearth < 0.999 or age < Art.LAMPS_AT + Art.LIGHT_UP
 	if dim or _dim:
 		_dim = dim
+		var power := Art.power_at(age)
+		var ember := smoothstep(Art.DARK, Art.DARK + Art.EMBER, age)
 		for a in h._here():
 			var c := Art.shade_at(a.position, art.window.hearth, art.window.cold)
-			a.modulate = Color(maxf(c.r, 0.4), maxf(c.g, 0.41), maxf(c.b, 0.47))
+			var near: float = ember * exp(-a.position.distance_to(Vector2(2005, 800)) / 520.0)
+			var lit := maxf(maxf(Art.lit_at(a.position, power), near), 0.03 + 0.12 * ember)
+			a.modulate = Color(maxf(c.r, 0.4) * lit, maxf(c.g, 0.41) * lit, maxf(c.b, 0.47) * lit)
+	if not _then.is_empty():
+		if h.me.scared or now > _then["till"] or _then["who"] != null and not is_instance_valid(_then["who"]):
+			_then = {}
+		elif _ready_to(h.me) and h._next.is_empty():
+			var t := _then
+			_then = {}
+			_throw(t["who"], t["at"])
 	_fear(now)
 
 
@@ -112,11 +124,9 @@ func tick(now: float) -> void:
 func click(at: Vector2) -> bool:
 	if h.me.scared:
 		return true
-	if not TouchInput.finger:
-		var who = h._other_at(at)
-		if who != null:
-			throw_at(who)
-			return true
+	_then = {}
+	if h._other_at(at) != null:
+		return false                     # at a player one throws by the little squares, as all else with them
 	if NyWindow.CASE.has_point(at):
 		if art.window.whole():
 			_throw(null, at)
@@ -142,6 +152,8 @@ func on_rug(a) -> bool:
 
 ## We lie down where we stand.
 func lie() -> void:
+	if h.play.locked(h.me):
+		return
 	h._let_go(h.me)
 	h.play.quit(h.me, true)
 	h.go({"k": "go", "zone": "bed", "p": Walk.nearest("tree", "bed", h.me.base + Vector2(3, 0)).round()})
@@ -149,7 +161,7 @@ func lie() -> void:
 
 func jump_in() -> void:
 	var me = h.me
-	if not art.window.whole() or me.walk == null or me.walk.exit != "" or h.clock - me.burnt_at < 9.0:
+	if not art.window.whole() or me.walk == null or me.walk.exit != "" or h.clock - me.burnt_at < 9.0 or h.play.locked(me):
 		return
 	h._let_go(me)
 	h.play.quit(me, true)
@@ -168,22 +180,42 @@ func _throw(who, at: Vector2) -> void:
 	if cooling() > 0.0:
 		_cool.shake()
 		return
+	if not _ready_to(h.me):
+		# on its back nobody throws: up first. Also when it jumps or does something with another one
+		_then = {"who": who, "at": at, "till": h.clock + 5.0}
+		if _lies(h.me) and not h.me.moving(h.clock):
+			h.go({"k": "go", "zone": "floor", "p": Walk.nearest("tree", "floor", h.me.base).round()})
+		return
 	h.snow_at = h.clock + Ny.COOLDOWN
 	if h._joined:
 		h._send({"op": "h_snow", "to": who.nick} if who != null else {"op": "h_snow", "i": "window"})
 	launch(h.me, who, at)
 
 
-## A snowball of this one, at another one or (null) at the window. It bends for the snow when it stands.
-func launch(by, to, at := Vector2.INF) -> void:
-	var still: bool = by.walk != null and not by.moving(h.clock) and by.on_head == null and by.walk.end["zone"] == "floor" and by.walk.end["seat"] == "" and by.deed.is_empty() and not by.scared
+static func _lies(a) -> bool:
+	return a.walk.end["zone"] == "bed"
+
+
+## Has it its arms free: it stands, sits, runs or is on a head?
+func _ready_to(a) -> bool:
+	if a.walk == null or not a.deed.is_empty():
+		return false
+	if not a.moving(h.clock):
+		return not _lies(a)
+	return a.walk.legs[a.walk.at(h.clock - a.walk_at)["leg"]]["kind"] == "roll"
+
+
+## A snowball of this one, at another one or (null) at the window: it always takes it, swings and throws, with both hands
+## when it stands, with one when it sits or runs. `tries`: it cannot yet, in our picture it is still getting up.
+func launch(by, to, at := Vector2.INF, tries := 0) -> void:
+	if not is_instance_valid(by) or by.place != "tree" or by.walk == null:
+		return
+	if not _ready_to(by) and tries < 25:
+		_later(0.12, func(): launch(by, to if is_instance_valid(to) else null, at, tries + 1))
+		return
 	if to == null and at == Vector2.INF:
 		var glass := Art.WINDOW.grow(-16.0)
 		at = glass.position + Vector2(randf(), randf() * 0.8) * glass.size
-	if not still:
-		by.bounce(h.clock)
-		_fly(by, to, at)
-		return
 	by.throws(h.clock, to.position if to != null else at)
 	var n := Node2D.new()
 	n.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -202,7 +234,7 @@ func _fly(by, to, at: Vector2) -> void:
 	if to != null and (not is_instance_valid(to) or to.place != "tree" or to.walk == null):
 		return
 	var ball := Ny.Ball.new()
-	ball.a = by.hands() if h.clock - by.limbs.throw_at < 1.0 else by.middle()
+	ball.a = by.hands()
 	var off := Vector2.ZERO
 	if to != null:
 		off = Vector2(randf_range(-0.12, 0.12), randf_range(-0.2, 0.0)) * to.d
@@ -246,10 +278,10 @@ func _window_hit(at: Vector2) -> void:
 		UI.sfx("glass_tap")              # the server counts them
 		return
 	h.tree_hits += 1
-	if h.tree_hits >= Ny.hits_to_break():
+	if h.tree_hits >= h.tree_need:
 		breaks()
 	else:
-		_wear(float(h.tree_hits) / Ny.hits_to_break())
+		_wear(float(h.tree_hits) / h.tree_need)
 
 
 func _wear(d: float) -> void:
@@ -260,9 +292,11 @@ func _wear(d: float) -> void:
 ## The window breaks; `age`: so many seconds ago.
 func breaks(age := 0.0) -> void:
 	h.tree_hits = 0
+	h.tree_need = Ny.hits_to_break()
+	_then = {}
 	h.tree_wear = 0.0
 	h.king_at = h.clock - age
-	art.window.play(h.clock + LONG, age)
+	art.window.play(h.clock - _from, age)
 	_ran = false
 
 
@@ -372,7 +406,7 @@ func on_server(d: Dictionary) -> void:
 			if by == null or by.place != "tree":
 				return
 			var to = h._who(str(d.get("to", "")).to_lower()) if str(d.get("to", "")) != "" else null
-			var wait: float = FLIGHT if by.moving(h.clock) else FLIGHT + Limbs.THROW
+			var wait: float = FLIGHT + Limbs.THROW
 			if by != h.me and (to != null or str(d.get("i", "")) == "window"):
 				launch(by, to)
 			if d.get("wear") is float or d.get("wear") is int:
@@ -395,12 +429,14 @@ func bot(a) -> bool:
 	if a.scared or not art.window.whole() and h.clock - h.king_at < NyWindow.END:
 		return true
 	var luck := randf()
+	if luck < 0.36 and _lies(a):
+		h._send_to(a, {"k": "go", "zone": "floor", "p": Walk.nearest("tree", "floor", a.base).round()})
 	if luck < 0.3:
 		var all: Array = h._here().filter(func(o): return o != a and o.visible)
 		if not all.is_empty():
 			launch(a, all.pick_random())
 			return true
-	elif luck < (0.38 if Ny.hits_to_break() == Ny.WINDOW_HITS else 0.6):
+	elif luck < (0.38 if Ny.fixed_hits() == 0 else 0.6):
 		launch(a, null)
 		return true
 	elif luck < 0.64 and h.clock - a.burnt_at > 20.0:

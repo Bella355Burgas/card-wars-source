@@ -57,5 +57,23 @@ func _initialize() -> void:
 	room.handle("Г", {"op": "h_in", "p": "bedroom", "e": ""}, now)
 	var e: Dictionary = said.call("Г", "h_neptr")[0]
 	_ok("then he is there", e["n"] == d["n"] + 1 and e["p"][1] == d["p"][2] and e["p"][0] == "street", str(e))
+	# ---- stone, scissors, paper: nobody takes them out of it
+	for n: String in ["Д", "Е", "Ж"]:
+		room.handle(n, {"op": "h_in", "p": "living", "e": ""}, now)
+	room.handle("Д", {"op": "h_act", "k": "game", "to": "Е"}, now)
+	room.handle("Д", {"op": "h_act", "k": "pick", "v": 1}, now)
+	room.handle("Е", {"op": "h_act", "k": "pick", "v": 1}, now)
+	got.clear()
+	room.handle("Ж", {"op": "h_act", "k": "hug", "to": "Е"}, now + 3000)
+	room.handle("Ж", {"op": "h_hand", "to": "Д"}, now + 3000)
+	_ok("after the same: left alone", got.is_empty(), str(got))
+	room.handle("Д", {"op": "h_act", "k": "pick", "v": 1}, now + 5000)
+	room.handle("Е", {"op": "h_act", "k": "pick", "v": 2}, now + 5000)
+	_ok("they fight again", said.call("Ж", "h_act").size() == 1 and said.call("Ж", "h_act")[0]["v"] == [1, 2], str(got))
+	got.clear()
+	room.handle("Ж", {"op": "h_act", "k": "game", "to": "Е"}, now + 9000)
+	_ok("till the end of it", got.is_empty(), str(got))
+	room.handle("Ж", {"op": "h_act", "k": "hug", "to": "Е"}, now + 11000)
+	_ok("then again", said.call("Е", "h_act").size() == 1, str(got))
 	print("HOUSE ROOM fails=%d" % fails)
 	quit()

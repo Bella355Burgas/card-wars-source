@@ -41,11 +41,12 @@ var hands := {}                      # who is led by the hand -> who leads them
 var heads := {}                      # ... those of them who sit on the head of that one
 # the New Year room, "tree"
 const SNOW := 9500                   # ms between two snowballs of a player (the game waits 10 s)
-const HITS := 100                    # snowballs that break its window; nobody is told
-const FLIGHT := 1200                 # ms from the click till one hits it
+const HITS := [30, 50]               # snowballs that break its window: each time another number between them; nobody is told
+const FLIGHT := 1300                 # ms from the click till one hits it
 const SCENE := 26200                 # ms the window is broken (ny_window.gd END)
 const FIRE := 9000                   # ms between two leaps into the fire
-var hits_to_break := HITS
+var hits_to_break := randi_range(HITS[0], HITS[1])
+var fixed := false                   # a test has set it
 var hits := 0
 var broke := -SCENE
 var _breaks_at := -1
@@ -143,6 +144,8 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			_snow(nick, d, now)
 		"h_hand":
 			var to := str(d.get("to", ""))
+			if to != "" and (_playing(nick, now) or _playing(to, now)):
+				return
 			_part(nick)
 			if to != nick and players.has(to) and players[to]["p"] == p["p"]:
 				_part(to)
@@ -182,21 +185,22 @@ func _act(nick: String, d: Dictionary, now: int) -> void:
 	elif k == "pick":
 		for g: Dictionary in games:
 			var i: int = g["who"].find(nick)
-			if i < 0 or not d.get("v") is int or g["v"][i] > 0:
+			if i < 0 or not d.get("v") is int or g["v"][i] > 0 or not _playing(nick, now, true):
 				continue
 			g["v"][i] = clampi(d["v"], 1, 3)
 			if g["v"][0] > 0 and g["v"][1] > 0:
 				var say := {"op": "h_act", "k": "fight", "nick": g["who"][0], "to": g["who"][1], "v": g["v"]}
 				if g["v"][0] == g["v"][1]:
 					g["v"] = [0, 0]      # once more
+					g["till"] = now + 40000
 				else:
-					games.erase(g)
+					g["till"] = now + 5500
 				send.call(nick, say)
 				_tell(nick, say)
 			return
 	elif k in ACTS:
 		var to := str(d.get("to", ""))
-		if to == nick or not players.has(to) or players[to]["p"] != p["p"] or now - int(p.get("act", -ACT)) < ACT:
+		if to == nick or not players.has(to) or players[to]["p"] != p["p"] or now - int(p.get("act", -ACT)) < ACT or _playing(nick, now) or _playing(to, now):
 			return
 		p["act"] = now
 		_stop(nick)
@@ -206,6 +210,12 @@ func _act(nick: String, d: Dictionary, now: int) -> void:
 		var say := {"op": "h_act", "k": k, "nick": nick, "to": to}
 		send.call(nick, say)
 		_tell(nick, say)
+
+
+## Stone, scissors, paper: nobody takes them out of it from the first "fight" till it is over. Games that are over go.
+func _playing(nick: String, now: int, any := false) -> bool:
+	games = games.filter(func(g): return now < int(g.get("till", now + 1)))
+	return games.any(func(g): return nick in g["who"] and (any or g.has("till")))
 
 
 ## This one plays no longer.
@@ -423,6 +433,8 @@ func _wear() -> float:
 func _breaks(now: int) -> void:
 	_breaks_at = -1
 	hits = 0
+	if not fixed:
+		hits_to_break = randi_range(HITS[0], HITS[1])
 	broke = now
 	for nick: String in players:
 		if players[nick]["p"] == "tree":

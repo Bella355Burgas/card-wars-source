@@ -456,8 +456,9 @@ func wear(tile: int) -> void:
 		_wear = null
 	if tile < 0:
 		return
-	_wear = Node2D.new()
-	_wear.draw.connect(func(): Art.stamp(_wear, tile, Vector2(0, -R * 0.26 if tile < 4 else 0.0), R))
+	var on := Node2D.new()
+	_wear = on
+	on.draw.connect(func(): Art.stamp(on, tile, Vector2(0, -R * 0.26 if tile < 4 else 0.0), R))
 	_body.add_child(_wear)
 
 
@@ -682,8 +683,16 @@ func _draw_body(on: Node2D) -> void:
 	on.draw_texture_rect_region(SPRITES, Rect2(Vector2(-side, -side) * 0.5, Vector2(side, side)), Rect2((tile % 4) * 256.0, (tile / 4) * 256.0, 256.0, 256.0))
 
 
+var _top := 0.0                      # how high the nick and the bubble are, in units
+
+## So high over its foot point the nick and the bubble end; 0: there are none.
+func over() -> float:
+	return -_tag.position.y - (_top - 5.0) * unit if _top < 0.0 else 0.0
+
+
 ## The nick under the pointer, and the bubble.
 func _draw_tag(on: Node2D) -> void:
+	_top = 0.0
 	on.scale = Vector2(unit, unit)
 	var font := UI.UI_FONT if UI.UI_FONT != null else ThemeDB.fallback_font
 	var y := 0.0
@@ -693,11 +702,13 @@ func _draw_tag(on: Node2D) -> void:
 		on.draw_style_box(_box(Color(0.09, 0.045, 0.03, 0.78), 15), box)
 		on.draw_string(font, Vector2(-ts.x * 0.5, -8), nick, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1.0, 0.86, 0.35) if mine else Color(1, 0.97, 0.9))
 		y = -36.0
+		_top = -30.0
 	if _said != "":
 		var fs := 24
 		var wide := minf(300.0, font.get_string_size(_said, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
 		var size := font.get_multiline_string_size(_said, HORIZONTAL_ALIGNMENT_CENTER, wide + 2, fs)
 		var box := Rect2(-size.x * 0.5 - 16, y - size.y - 28, size.x + 32, size.y + 16)
+		_top = box.position.y
 		on.draw_colored_polygon(PackedVector2Array([Vector2(-11, box.end.y - 3), Vector2(11, box.end.y - 3), Vector2(0, box.end.y + 13)]), Color(0.23, 0.16, 0.13))
 		var b := _box(Color(0.99, 0.97, 0.9), 16)
 		b.border_color = Color(0.23, 0.16, 0.13)

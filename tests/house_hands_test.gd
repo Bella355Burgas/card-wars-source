@@ -92,7 +92,7 @@ func _initialize() -> void:
 	_ok("the same: once more", room.games.size() == 1 and room.games[0]["v"] == [0, 0])
 	room.handle("b", {"op": "h_act", "k": "pick", "v": 3}, t + 6000)
 	room.handle("a", {"op": "h_act", "k": "pick", "v": 2}, t + 6100)
-	_ok("over", room.games.is_empty() and _last("c", "h_act")["v"] == [2, 3])
+	_ok("over", not room._playing("a", t + 12000) and _last("c", "h_act")["v"] == [2, 3])
 	room.handle("a", {"op": "h_act", "k": "game", "to": "b"}, t + 8000)
 	room.handle("b", {"op": "h_go", "k": "go", "z": "floor", "x": 5, "y": 5, "w": true}, t + 8100)
 	_ok("comes down to play", room.games.size() == 1)

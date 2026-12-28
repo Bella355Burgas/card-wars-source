@@ -103,6 +103,7 @@ var _turns := 0
 var snow_at := -99.0                 # the New Year room (house_tree.gd): then we may throw a snowball again
 var king_at := -99.0                 # ... when its window broke
 var tree_hits := 0                   # ... snowballs on it since it was whole
+var tree_need := 40                  # ... so many break it this time
 var tree_wear := 0.0                 # ... how worn it is, 0..1
 var _snail_in := ""                   # the place where the snail hides this time
 
@@ -184,6 +185,7 @@ func open(from_menu := false) -> void:
 	snow_at = -99.0
 	king_at = -99.0
 	tree_hits = 0
+	tree_need = Scene.Tree_.Ny.hits_to_break()
 	tree_wear = 0.0
 	_hands.clear()
 	_heads.clear()
@@ -235,8 +237,8 @@ func open(from_menu := false) -> void:
 		tw.tween_callback(func():
 			busy = false
 			entered.emit(place))
-	if args.has("--house-deeds"):
-		root.add_child(preload("res://scripts/ui/house/house_try.gd").new(self))
+	if args.has("--house-switch"):
+		root.add_child(preload("res://scripts/ui/house/house_switch.gd").new(self))
 	_join()
 
 
@@ -296,7 +298,10 @@ func _show(p: String) -> void:
 	scene.setup(p, _texture(p), menu_shot)
 	world.add_child(scene)
 	if scene.tree != null:
+		if _voice != null:
+			_voice.stop()                # what somebody was shouting behind us
 		scene.tree.over(self, Scene.TOP)
+		scene.neptr.away = func(): return clock - king_at < 30.0
 	scene.neptr.asks = func(): return _here().filter(func(a): return a.visible and not a._hidden and a.walk != null and a.rides == null and not a.sits and a.walk.exit == "" and not _rides(a))
 	scene.neptr.says = _neptr_says
 	scene.neptr.on_door = _open_door
@@ -370,7 +375,7 @@ func _hunt() -> void:
 	N.route[n + 1] = all.pick_random()
 
 
-## James Baxter comes into the yard: his shout is heard on every floor, and written by the window it comes in at.
+## James Baxter comes into the yard: his shout is heard on every floor but by the New Year tree, and written by the window it comes in at.
 func _guest() -> void:
 	var t: float = clock - scene.james_at if scene.james_at >= 0.0 else Scene.James.visit(Time.get_unix_time_from_system())
 	if t < 0.0:
@@ -379,13 +384,15 @@ func _guest() -> void:
 	for s: float in Scene.James.SHOUTS:
 		if t >= s and t < s + 1.5 and _called < s:
 			_called = s
+			if scene.tree != null:
+				return                   # those who are at the New Year tree are left in peace
 			var outside_ := scene.place == "street"
 			# his two shouts out of the series, one after the other (the user's recording)
 			_sound("res://assets/house/james_shout_%d.ogg" % (1 + Scene.James.SHOUTS.find(s) % 2), -7.0 if outside_ else -12.0, true)
 			_shout("ДЖЕЙМС БАКСТЕР!")
 
 
-const WINDOWS := {"store": Vector2(1112, 330), "kitchen": Vector2(1090, 190), "living": Vector2(890, 130), "bedroom": Vector2(560, 210), "tree": Vector2(725, 300)}
+const WINDOWS := {"store": Vector2(1112, 330), "kitchen": Vector2(1090, 190), "living": Vector2(890, 130), "bedroom": Vector2(560, 210)}
 
 func _shout(text: String) -> void:
 	var l := Label.new()
@@ -400,6 +407,9 @@ func _shout(text: String) -> void:
 	l.reset_size()
 	l.pivot_offset = l.size * 0.5
 	var from := func() -> Vector2:
+		if scene.tree != null:
+			l.visible = false            # we have gone in to the New Year tree meanwhile
+			return l.position
 		var p: Vector2 = scene.james.position + Vector2(-60, -330) if scene.place == "street" else WINDOWS[scene.place]
 		return (world.transform * p - l.size * 0.5).clamp(Vector2(24, 24), root.size - l.size - Vector2(24, 24))
 	l.position = from.call()
@@ -719,6 +729,8 @@ func _input(e: InputEvent) -> void:
 		scene.snail.poke(clock)
 		UI.sfx("floop", 0.05, -6.0)
 		return
+	if play.locked(me):
+		return
 	var goal := goal_at(at)
 	if not goal.is_empty():
 		_let_go(me)                      # who is led by the hand pulls it away and runs off, who sits on a head jumps off
@@ -849,7 +861,7 @@ func _here() -> Array:
 
 ## Our avatar goes there: at once, or when the jump it is in is over.
 func go(goal: Dictionary, must := false) -> void:
-	if goal.is_empty() or busy or me.walk == null or clock < _held or _watching() and not must:
+	if goal.is_empty() or busy or me.walk == null or clock < _held or (_watching() or play.locked(me)) and not must:
 		return
 	if me.sits:
 		if goal.get("id", "") != "jake":
@@ -1011,8 +1023,6 @@ func _point() -> void:
 	var hand := false
 	if top != null and top != me and me.walk != null and me.walk.end["seat"] == "fridge":
 		hand = true                      # ice at them
-	if top != null and top != me and scene.tree != null:
-		hand = true                      # a snowball
 	if top == null:
 		if scene.tree != null and scene.tree.hand(at):
 			hand = true
@@ -1170,7 +1180,7 @@ func _hop_off(a: HouseAvatar) -> void:
 ## Somebody is thrown there, out of all that they do: by ice, into the pond.
 func _thrown(a: HouseAvatar, goal: Dictionary) -> void:
 	_let_go(a, true)
-	play.quit(a, a == me)
+	play.quit(a, a == me, true)
 	if a == me:
 		_held = 0.0
 		var turn: Dictionary = me.walk.turn_off(clock - me.walk_at)
@@ -1363,7 +1373,7 @@ func _to_hand() -> void:
 	if _watching() or not _next.is_empty() or clock < _take["asked"]:
 		return
 	var what: String = _take.get("what", "hold")
-	if what == "push" and play._water(a) == Vector2.INF or me.on_head != null:
+	if what == "push" and play._water(a) == Vector2.INF or me.on_head != null or play.locked(me) or play.locked(a):
 		_take = {}
 		return
 	if play.near(what, a, _take["tries"]):
@@ -1398,7 +1408,7 @@ func _other_at(at: Vector2) -> HouseAvatar:
 ## The right button (a finger: a tap) on another player: what we can do with them.
 func _open_menu(a: HouseAvatar) -> void:
 	_close_menu()
-	if me.nick == "" or me.sits or me.scared or me.walk == null or me.walk.end["seat"] == "cold" or a.walk == null or a.walk.end["seat"] == "cold":
+	if me.nick == "" or me.sits or me.scared or play.locked(me) or me.walk == null or me.walk.end["seat"] == "cold" or a.walk == null or a.walk.end["seat"] == "cold":
 		return
 	var can: Array = play.can(a)
 	if can.is_empty():
@@ -1444,7 +1454,7 @@ func _menu_at() -> void:
 		_close_menu()
 		return
 	var up: float = 2.1 if _menu_who.carries != null else 1.32
-	_menu.position = (world.transform * (_menu_who.position - Vector2(0, _menu_who.d * up)) - Vector2(_menu.size.x * 0.5, _menu.size.y)).clamp(Vector2(8, 8), root.size - _menu.size - Vector2(8, 8))
+	_menu.position = (world.transform * (_menu_who.position - Vector2(0, maxf(_menu_who.d * up, _menu_who.over()))) - Vector2(_menu.size.x * 0.5, _menu.size.y)).clamp(Vector2(8, 8), root.size - _menu.size - Vector2(8, 8))
 
 
 func _close_menu() -> void:
@@ -1967,7 +1977,7 @@ func _gone(a: HouseAvatar) -> void:
 ##   The New Year room "tree" (house_tree.gd), behind the passage of the kitchen:
 ##   -> {"op": "h_snow", "to": nick} | {"op": "h_snow", "i": "window"}   a snowball, one in 10 s
 ##        <- to all there, us too: the same with "nick"; at the window with "wear": 0.0..1.0, how near the glass is to
-##           breaking after it (rounded to 0.05: how many it takes, WINDOW_HITS, is a secret of the server).
+##           breaking after it (rounded to 0.05: how many it takes, 30 to 50, each time another number, is a secret of the server).
 ##        The last one breaks it when it lands <- to all there {"op": "h_king"}: the storm, the fire goes out, the Ice King
 ##           comes (ny_window.gd, END = 26.2 s). All the avatars run behind BMO and back again; each game does it by itself,
 ##           nothing is sent for it. The server ends the pairs of "h_hand" there; an h_go that comes meanwhile is where that
@@ -1993,7 +2003,8 @@ func _gone(a: HouseAvatar) -> void:
 ##        "game" is stone, scissors, paper: -> {"op": "h_act", "k": "pick", "v": 1 stone | 2 scissors | 3 paper}, the server
 ##        tells it nobody; when both have chosen <- to all there {"op": "h_act", "k": "fight", "nick", "to", "v": [theirs, theirs]}.
 ##        After the same twice both choose again. -> {"op": "h_act", "k": "stop"}, an h_go without "w", another place, a
-##        lost link: it is over  <- to all there {"op": "h_act", "k": "stop", "nick"}
+##        lost link: it is over; but who has chosen does not go away any more, their game sees to it, and the server
+##        takes no h_act and no h_hand for the two from the "fight" till all is over (5.5 s, after the same: till the next one)  <- to all there {"op": "h_act", "k": "stop", "nick"}
 ##   The colours: "l" in h_in is the look of our legs (house_limbs.gd: 0..999), h_in to the others and the rows of
 ##        h_room have it.
 ##   The television of the store (house_tv.gd): to each one who comes into the store, and to all there when it changes:

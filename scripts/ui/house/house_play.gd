@@ -50,6 +50,8 @@ func can(a: HouseAvatar) -> Array:
 	var me: HouseAvatar = h.me
 	if a.on_head == me or me.on_head == a:
 		return ["loose"]
+	if locked(a):
+		return ["snow"] if h.scene.tree != null else []
 	var all := ["hold"]
 	if h._led(me) == h._key(a):
 		all = ["loose"]
@@ -84,7 +86,7 @@ func row(names: Array, side: float, then: Callable) -> Control:
 
 
 static func side() -> float:
-	return Deeds.side * (1.25 if TouchInput.finger else 1.0)
+	return Deeds.SIDE * (1.25 if TouchInput.finger else 1.0)
 
 
 # ================================================================ on the way to them
@@ -144,6 +146,8 @@ func act(what: String, a: HouseAvatar, b: HouseAvatar, tries := 0) -> void:
 		# the message of what they do is here a little before our picture of them has come to the other one
 		_later(0.12, func(): act(what, a, b, tries + 1))
 		return
+	if not h._joined and (locked(a) or locked(b)):
+		return                           # (online the server sees to it)
 	if what == "game":
 		_begin(a, b)
 		return
@@ -208,6 +212,12 @@ func _later(seconds: float, what: Callable) -> void:
 
 # ================================================================ stone, scissors, paper
 
+## Nobody runs away from what has come out: who has chosen stays till one has won, and till the joy and the fall are over.
+func locked(a: HouseAvatar) -> bool:
+	var g := _of(a)
+	return not g.is_empty() and (g["go"] >= 0.0 or g["drew"] or a == h.me and g["mine"])
+
+
 func _of(a: HouseAvatar) -> Dictionary:
 	for g: Dictionary in games:
 		if a in [g["a"], g["b"]]:
@@ -218,7 +228,7 @@ func _of(a: HouseAvatar) -> Dictionary:
 func _begin(a: HouseAvatar, b: HouseAvatar) -> void:
 	quit(a)
 	quit(b)
-	games.append({"a": a, "b": b, "at": h.clock, "ready": false, "since": INF, "go": -1.0, "v": [0, 0], "bot": INF})
+	games.append({"a": a, "b": b, "at": h.clock, "ready": false, "since": INF, "go": -1.0, "v": [0, 0], "bot": INF, "drew": false, "mine": false})
 	UI.sfx("chip", 0.05, 0.0 if h.me in [a, b] else -10.0)
 	for x: HouseAvatar in [b, a]:
 		if not stands(x) and (x == h.me or not h._joined):
@@ -229,10 +239,10 @@ func _begin(a: HouseAvatar, b: HouseAvatar) -> void:
 			h._led_goes(x, to)
 
 
-## This one does not play any more (it goes somewhere); `tell`: it is our own wish.
-func quit(a: HouseAvatar, tell := false) -> void:
+## This one does not play any more (it goes somewhere); `tell`: it is our own wish; `must`: it is thrown out of it.
+func quit(a: HouseAvatar, tell := false, must := false) -> void:
 	var g := _of(a)
-	if g.is_empty():
+	if g.is_empty() or tell and not must and locked(a):
 		return
 	if tell and g["go"] < 0.0:
 		h._send({"op": "h_act", "k": "stop"})
@@ -273,6 +283,8 @@ func tick() -> void:
 				if mine:
 					h._send({"op": "h_act", "k": "stop"})
 				_end(g)
+			elif mine and g["drew"] and not g["mine"] and h.clock - g["since"] > THINK - 5.0:
+				_pick(g, randi_range(1, 3))      # after the same nobody waits it out: then luck chooses
 			elif not h._joined and h.clock > g["bot"]:
 				g["bot"] = INF
 				for i in 2:
@@ -282,6 +294,8 @@ func tick() -> void:
 			if g["v"][0] == g["v"][1]:
 				g["go"] = -1.0
 				g["v"] = [0, 0]
+				g["drew"] = true
+				g["mine"] = false
 				_ready_(g)
 			else:
 				_end(g)
@@ -309,7 +323,7 @@ func _ready_(g: Dictionary) -> void:
 
 func _row_at() -> void:
 	var box: Control = _row[0]
-	var at: Vector2 = h.world.transform * (h.me.position - Vector2(0, h.me.d * 1.32))
+	var at: Vector2 = h.world.transform * (h.me.position - Vector2(0, maxf(h.me.d * 1.32, h.me.over())))
 	box.position = (at - Vector2(box.size.x * 0.5, box.size.y)).clamp(Vector2(8, 8), h.root.size - box.size - Vector2(8, 8))
 
 
@@ -324,6 +338,7 @@ func _no_row() -> void:
 func _pick(g: Dictionary, n: int) -> void:
 	if not g in games or g["go"] >= 0.0:
 		return
+	g["mine"] = true
 	_no_row()
 	var one := Deeds.new(NAMES[n], side())
 	one.over = true

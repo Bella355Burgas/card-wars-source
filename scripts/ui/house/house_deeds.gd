@@ -9,9 +9,8 @@ const GOLD := Color8(255, 200, 70)
 
 signal picked
 
-static var paper := Color8(253, 247, 230)      # how the squares look (house_try.gd changes it)
-static var rim := INK
-static var side := 58.0
+const PAPER := Color8(226, 178, 118)
+const SIDE := 50.0
 
 var what := ""                       # hold | loose | five | head | hug | game | push | snow | say | lie | stone | scissors | paper, and parts of them
 var bare := false:                   # only the drawing, no square
@@ -49,8 +48,8 @@ func _draw() -> void:
 		call("_" + what)
 		return
 	var box := StyleBoxFlat.new()
-	box.bg_color = paper.lightened(0.5) if over else paper
-	box.border_color = GOLD if over else rim
+	box.bg_color = PAPER.lightened(0.5) if over else PAPER
+	box.border_color = GOLD if over else INK
 	box.set_border_width_all(maxi(2, roundi(5.0 * _k)))
 	box.set_corner_radius_all(roundi(17.0 * _k))
 	box.shadow_color = Color(0, 0, 0, 0.35)

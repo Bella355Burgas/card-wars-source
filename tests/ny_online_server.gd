@@ -22,6 +22,7 @@ func _initialize() -> void:
 	var a := OS.get_cmdline_user_args()
 	games = int(a[0])
 	room.hits_to_break = 6 if int(a[1]) == 0 else 100
+	room.fixed = true
 	room.cooldown = 1000 if int(a[1]) == 0 else 9500
 	room.avatar = func(_nick): return ""
 	room.send = func(nick: String, d: Dictionary):

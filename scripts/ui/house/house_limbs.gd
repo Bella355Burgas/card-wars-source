@@ -45,6 +45,7 @@ var skin := Color.WHITE
 var shoes := false
 var throw_at := -9.0                 # it throws ice since then
 var throw_x := 1.0                   # ... to the right (1) or to the left (-1)
+var one_arm := -1                    # it throws with this one now (0 left, 1 right), -1: not with one
 var idle := ""                       # what it does of boredom, since then
 var idle_at := -99.0
 var gold := false                    # the ring of ours
@@ -280,6 +281,12 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 		if not a.deed.is_empty():
 			shift = _do(p, a, now, d)
 			key = "deed"
+	# a snowball while it sits, runs or rides on a head: with one arm
+	var flings: bool = now - throw_at < THROWN and not p.has("two") and not p.has("lies") and kind in ["", "roll"]
+	one_arm = -1
+	if flings:
+		var w_ := smoothstep(0.0, 0.14, now - throw_at) * (1.0 - smoothstep(0.84, THROWN, now - throw_at))
+		p["turn"] = lerpf(p["turn"], p["turn"] * 0.5 + throw_x * _lean(now - throw_at), w_)
 	var half := HALF
 	# it gives in the knees, the ball itself only a little
 	p["mid"].y += squash * 0.55
@@ -326,6 +333,8 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 	if a.hand_to != null and key != "deed" and kind not in ["swing", "ride", "lift"] and key != "climb" and (absf(turn) <= 0.3):
 		_hold(p, (a.hand_to.position + a.hand_to.limbs.back.position - a.position - edge) / d)
 	# from one way to move into the next one softly
+	if flings:
+		_fling(p, a, now - throw_at, d)
 	if key != _key:
 		_from = _pose
 		_edge_from = _edge
@@ -966,10 +975,42 @@ func _throw(p: Dictionary, u: float) -> void:
 	# over the head both are before the face, down and forward only the near one is
 	p["fore"] = [0] if u < 0.3 else [0, 1] if u < 0.57 else [1 if throw_x > 0.0 else 0]
 	p["behind"] = true
+	p["two"] = true
+
+
+## How far it leans while it throws with one arm: down for the snow, back, forward.
+static func _lean(u: float) -> float:
+	return 0.16 * smoothstep(0.05, 0.18, u) - 0.42 * smoothstep(0.24, 0.42, u) + 0.52 * smoothstep(0.54, 0.66, u) - 0.26 * smoothstep(0.78, THROWN, u)
+
+
+## One arm throws, whatever the rest of it does: it takes the snow at its side, swings far back over its head and throws.
+func _fling(p: Dictionary, a, u: float, d: float) -> void:
+	var i := 1 if throw_x > 0.0 else 0
+	if a.hand_to != null:
+		i = 0 if a.hand_to.position.x > a.position.x else 1      # the other hand is held
+	one_arm = i
+	var side := i * 2.0 - 1.0
+	var weight := smoothstep(0.0, 0.14, u) * (1.0 - smoothstep(0.84, THROWN, u))
+	var from := _shoulder(p, i)
+	var low := from + Vector2(side * 0.2, 0.33)
+	var high := from + Vector2(side * 0.1 - throw_x * 0.3, -0.42)
+	var over := from + Vector2(throw_x * 0.06, -0.5)
+	var away := from + Vector2(throw_x * 0.5, 0.0)
+	var at := low.lerp(high, smoothstep(0.2, 0.42, u))
+	at = at.lerp(over, smoothstep(0.5, 0.57, u)).lerp(away, smoothstep(0.56, 0.68, u))
+	var bend := (from + at) * 0.5 + Vector2(side * 0.09, 0.03).lerp(Vector2(-throw_x * 0.1, 0.02), smoothstep(0.25, 0.4, u)) * (1.0 - smoothstep(0.54, 0.64, u))
+	p["hand"][i] = (p["hand"][i] as Vector2).lerp(at, weight)
+	p["ej"][i] = (p["ej"][i] as Vector2).lerp(bend, weight)
+	var fore: Array = p.get("fore", []).duplicate()
+	if not i in fore:
+		fore.append(i)
+	p["fore"] = fore
 
 
 ## Where its hands are now, over its foot point: what they hold is there.
 func hands() -> Vector2:
+	if one_arm >= 0 and not _pose.is_empty():
+		return _edge + _pose["hand"][one_arm] * _d
 	return ((_pose["hand"][0] + _pose["hand"][1]) * 0.5 + Vector2(0, -0.06)) * _d if not _pose.is_empty() else Vector2(0, -_d)
 
 

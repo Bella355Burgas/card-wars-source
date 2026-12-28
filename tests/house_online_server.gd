@@ -33,6 +33,7 @@ func _initialize() -> void:
 		ends = 41000
 		least = 6
 		room.hits_to_break = 2
+		room.fixed = true
 	games = int(OS.get_cmdline_user_args()[0])
 	room.avatar = func(_nick): return ""
 	room.send = func(nick: String, d: Dictionary):

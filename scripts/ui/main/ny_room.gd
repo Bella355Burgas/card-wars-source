@@ -68,7 +68,7 @@ const COOLDOWN := 10.0               # seconds between two snowballs of ours
 const SKY := 150.0                   # a snowball flies under this line of the screen: under the board, never over the edge
 const MIN_BALL := 7.0                # the least radius of a flying snowball, in pixels of the screen
 ## So many snowballs of the whole room break the window. A secret: nothing on the screen may tell it.
-const WINDOW_HITS := 100
+const WINDOW_HITS := [30, 50]        # between them, each time another number
 const FAKE_NICKS := ["Финн", "Джейк", "Марси", "Бубльгум", "Ледяной", "Пепперминт", "Лимонхват", "Пламя",
 	"Принцесса_Пупырка", "Гантер", "Бимо_фан", "Снежок", "Трефовый", "Дрёма", "Шелли", "Лунный_кот",
 	"Тыквоед", "Кекс", "Мятный", "Сырник", "Ёжик", "Звездочёт", "Пирожок", "Морозко", "Грибник", "Лис"]
@@ -89,6 +89,7 @@ var art: Art = null                  # the picture and what lives in it
 var _popup: Control = null
 var _fake_next := 2.0
 var window_hits := 0                 # snowballs on the window since it was whole
+var window_need := 40                # ... so many break it this time
 var server_window := false           # the server counts them and says when it breaks
 var _pane: Control = null            # the place to click on the window
 var _blaze: Control = null           # the place to click on the fire
@@ -161,6 +162,7 @@ func open(with_fakes := false, play_demo := false) -> void:
 	room.add_child(art)
 	art.tick(0.0)
 	window_hits = 0
+	window_need = hits_to_break()
 	server_window = false
 	_pane = Pane.new()
 	_pane.room = self
@@ -496,12 +498,17 @@ func _fly(a: Vector2, b: Vector2, d: float, on_hit: Callable) -> Ball:
 
 # ================================================================ the window
 
-## How many hits break the window: WINDOW_HITS, fewer for a test («--ny-window=3»).
-static func hits_to_break() -> int:
+## The number is fixed for a test («--ny-window=3»); 0: it is not.
+static func fixed_hits() -> int:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--ny-window="):
 			return maxi(1, int(a.get_slice("=", 1)))
-	return WINDOW_HITS
+	return 0
+
+
+## How many hits will break the window this time.
+static func hits_to_break() -> int:
+	return fixed_hits() if fixed_hits() > 0 else randi_range(WINDOW_HITS[0], WINDOW_HITS[1])
 
 
 ## We clicked the window: a snowball at it, with the same cooldown as at a player.
@@ -539,10 +546,10 @@ func _window_hit(at: Vector2) -> void:
 		return
 	# TODO(server): the count is of the whole room; until the server keeps it, everyone counts what they see
 	window_hits += 1
-	if window_hits >= hits_to_break():
+	if window_hits >= window_need:
 		break_window()
 	else:
-		_wear(float(window_hits) / hits_to_break())
+		_wear(float(window_hits) / window_need)
 
 
 ## The glass is so worn (0 whole .. 1 breaks): the cracks on it grow, new ones crackle.
@@ -555,6 +562,7 @@ func break_window(age := 0.0) -> void:
 	if art == null:
 		return
 	window_hits = 0
+	window_need = hits_to_break()
 	art.window.play(clock, age)
 
 
@@ -761,7 +769,7 @@ func _fake_tick() -> void:
 		burn_player(from)
 		return
 	# at the window now and then, in its test at every second throw
-	if art.window.whole() and randf() < (0.12 if hits_to_break() == WINDOW_HITS else 0.5):
+	if art.window.whole() and randf() < (0.12 if fixed_hits() == 0 else 0.5):
 		launch_at_window(from)
 		return
 	var to: int = sitting.pick_random()

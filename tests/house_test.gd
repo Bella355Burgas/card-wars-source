@@ -1035,7 +1035,7 @@ func _james() -> void:
 	h.clock += 300.0                     # (before 0 would mean: not set)
 	h.scene.james_at = h.clock - 288.0
 	await _wait(5.0)
-	_ok("he is on his way out and calls once more", h._called == h.scene.James.SHOUTS[2] and h.scene.james.visible, "%s %s %s" % [h._called, h.scene.james.visible, h.clock - h.scene.james_at])
+	_ok("he is on his way out and calls once more", h._called == h.scene.James.SHOUTS[1] and h.scene.james.visible, "%s %s %s" % [h._called, h.scene.james.visible, h.clock - h.scene.james_at])
 	h.scene.james_at = h.clock - 295.0
 	await _until(func(): return h.clock > h.scene.james_at + h.scene.James.SHOW + 0.2)
 	_ok("he has left", not h.scene.james.visible)
@@ -1043,12 +1043,20 @@ func _james() -> void:
 		h._change(place, {"store": "door", "kitchen": "trunk", "living": "boards", "bedroom": "boards"}[place])
 		await _wait(0.4)
 		await _rest()
-		for i in 3:
+		for i in 2:
 			h._called = -1.0
 			h.scene.james_at = h.clock - h.scene.James.SHOUTS[i] - 0.1
 			await _wait(0.6)
 			_ok("%s: shout %d is heard" % [place, i + 1], h._called == h.scene.James.SHOUTS[i] and h._voice != null and (h._voice.playing or not h.m.get_node("/root/Sfx").voices_on))
 		await _shot("shout_" + place)
+	_ok("he does not shout in the middle", h.scene.James.SHOUTS.size() == 2)
+	h._change("tree", "back")
+	await _wait(0.4)
+	await _rest()
+	h._called = -1.0
+	h.scene.james_at = h.clock - h.scene.James.SHOUTS[0] - 0.1
+	await _wait(0.6)
+	_ok("not by the New Year tree", not h._voice.playing and not h.root.get_children().any(func(c): return c is Label and c.visible and c.text.contains("БАКСТЕР")))
 	var n := 0
 	for i in 4000:
 		n += 1 if h.scene.James.visit(1.8e9 + i * 37.0) >= 0.0 else 0

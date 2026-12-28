@@ -50,11 +50,18 @@ const WAYS := {
 		"land": Vector2(1010, 1080), "root": Vector2(1150, 1640), "down": [[Vector2(960, 640), Vector2(1250, 860), Vector2(1150, 1760)], 198.0]},
 }
 
+## In the New Year room he is a rare guest, besides his rounds in the house: now and then he runs in from below, throws a pie
+## at somebody who sits or lies there, and runs out again. Nobody is there to be hit: he does not come.
+const RARE := {"spots": [Vector2(1250, 1310), Vector2(1480, 1380), Vector2(1120, 1370), Vector2(1950, 1370), Vector2(1700, 1420)], "gate": Vector2(1540, 1450), "hide": Vector2(1570, 1810)}
+const LUCK := 6                      # so many times of 10 he comes in a `visit`
+static var visit := 900.0            # seconds
 static var slot := 300.0
 static var off := false              # tests of other things: he stays away
 static var shift := 0.0              # tests: added to the clock
 
 var place := ""
+var away := Callable()               # the New Year room: he does not come now
+var _comes := -1                     # ... the number of the visit he has come for
 var asks := Callable()               # who can be hit now: -> [avatars]
 var says := Callable()               # a sound: ("ding" | "pop" | "splat" | "laugh")
 var z_for := Callable()
@@ -96,6 +103,8 @@ static func clock_() -> float:
 
 
 static func flags() -> void:
+	if OS.get_cmdline_user_args().has("--house-pie"):
+		visit = 75.0
 	if OS.get_cmdline_user_args().has("--house-neptr") and slot > 80.0:
 		slot = 76.0
 		shift = -Time.get_unix_time_from_system() + slot * 8.0 * 1000.0
@@ -118,14 +127,14 @@ static var _plans := {}
 
 ## His ways in one stay: [[from second, to second, from, to, fast], ...] and the seconds when he begins to bake.
 static func plan(p_place: String, n: int) -> Dictionary:
-	var come := place_at(n - 1)
-	var go := place_at(n + 1)
+	var come := place_at(n - 1) if p_place != "tree" else p_place
+	var go := place_at(n + 1) if p_place != "tree" else p_place
 	var key := [p_place, n, slot, come, go]
 	if _plans.has(key):
 		return _plans[key]
 	if _plans.size() > 6:
 		_plans.clear()
-	var w: Dictionary = WAYS[p_place]
+	var w: Dictionary = WAYS.get(p_place, RARE)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("neptr %d" % n)
 	var carried := come != p_place and not by_door(p_place, come)
@@ -143,6 +152,15 @@ static func plan(p_place: String, n: int) -> Dictionary:
 		s["t"] += long
 		s["at"] = to
 	var begin: float = s["t"]
+	if p_place == "tree":
+		drive.call(w["gate"], 3.4)
+		drive.call(w["spots"][rng.randi() % 5], 3.4)
+		r["bakes"].append(s["t"])
+		s["t"] += FLEES
+		drive.call(w["gate"], 4.6)
+		drive.call(w["hide"], 4.6)
+		_plans[key] = r
+		return r
 	for i in floori((slot - 16.0 - begin) / ROUND):
 		var from := begin + i * ROUND
 		s["t"] = maxf(s["t"], from)
@@ -419,7 +437,7 @@ func _aside(pos: Vector2, d: float, drives: bool) -> Vector2:
 	if drives:
 		return Vector2(0, y - pos.y)
 	# a skin lies there: he does not stop on it (only when a player stands in his way he drives over its edge)
-	var skin: Vector2 = WAYS[place].get("skin", Vector2.ZERO)
+	var skin: Vector2 = WAYS.get(place, RARE).get("skin", Vector2.ZERO)
 	if pos.x < skin.x and y < skin.y:
 		y = minf(pos.y, skin.y)
 	var best := INF
@@ -439,9 +457,27 @@ func hit(p: Vector2, more := 0.0) -> bool:
 	return visible and absf(p.x - position.x) < 300.0 * k + more and p.y < position.y + 5.0 + more and p.y > position.y - 640.0 * k - more
 
 
+## Whom he can pick; in the New Year room only who sits or lies.
+func _targets() -> Array:
+	var all: Array = asks.call()
+	if place != "tree":
+		return all
+	return all.filter(func(a): return not a.scared and not a.moving(a._clock) and (a.walk.end["seat"] != "" or a.walk.end["zone"] == "bed"))
+
+
+## Seconds since he came into the New Year room, below 0: he is not there.
+static func rare(unix: float) -> float:
+	var n := floori(unix / visit)
+	var luck := hash("rare %d" % n)
+	if visit > 100.0 and luck % 10 >= LUCK:
+		return -1.0
+	var t: float = unix - n * visit - 10.0 - (luck / 10) % int(visit - 50.0)
+	return t if t >= 0.0 and t < 30.0 else -1.0
+
+
 ## Can he bake one for somebody now? Not while he bakes, flees, hangs in the leg or is about to go.
 func can() -> bool:
-	return visible and _bake < 0.0 and _order.is_empty() and _z == "" and _t > 4.7 and _t < slot - 22.0
+	return visible and place != "tree" and _bake < 0.0 and _order.is_empty() and _z == "" and _t > 4.7 and _t < slot - 22.0
 
 
 ## Where one stands who gives him a push: at his side, the one that is nearer to `p`.
@@ -486,15 +522,25 @@ func tick(now: float) -> void:
 	var unix := clock_()
 	var n := number(unix)
 	_t = unix - n * slot
-	var here := place_at(n)
+	if place == "tree":
+		n = floori(unix / visit)
+		_t = rare(unix)
+	var here := place_at(n) if place != "tree" else place
 	# the nearer change of place
 	var late := _t > slot * 0.5
 	var from := here if late else place_at(n - 1)
 	var to := place_at(n + 1) if late else here
+	if place == "tree":
+		from = place
+		to = place
 	var b := _t - slot if late else _t
 	var l := leg_now(place, from, to, b)
 	# (for a moment, between two floors, he is nowhere)
 	visible = here == place and (from == to or by_door(from, to) and by_door(to, from) or place == "street" or b < -0.6 or b > 0.4)
+	if place == "tree":
+		if _t >= 0.0 and _t < 1.0 and _comes != n and not away.call() and not _targets().is_empty():
+			_comes = n
+		visible = _t >= 0.0 and _comes == n
 	leg = {}
 	var pos := Vector2.ZERO
 	var d := 60.0
@@ -508,7 +554,7 @@ func tick(now: float) -> void:
 	modulate.a = 1.0
 	if visible:
 		var p := plan(place, n)
-		var hide: Vector2 = WAYS[place]["hide"]
+		var hide: Vector2 = WAYS.get(place, RARE)["hide"]
 		if not _order.is_empty() and (_order["slot"] != n or _t >= _order.get("till", INF)):
 			_order = {}
 		if _order.is_empty():
@@ -539,7 +585,7 @@ func tick(now: float) -> void:
 		d = Places.diameter(place, pos.y)
 		if l.is_empty() and pos == hide:
 			visible = false              # he is not there at all till he comes out again
-		elif l.is_empty() and WAYS[place].has("door") and Geometry2D.get_closest_point_to_segment(pos, WAYS[place]["gate"], hide).distance_to(pos) < 0.5:
+		elif l.is_empty() and WAYS.get(place, RARE).has("door") and Geometry2D.get_closest_point_to_segment(pos, WAYS[place]["gate"], hide).distance_to(pos) < 0.5:
 			var gate: Vector2 = WAYS[place]["gate"]
 			var u := gate.distance_to(pos) / gate.distance_to(hide)
 			hides = true
@@ -640,7 +686,7 @@ func _bakes(q: float, number_: int, for_ = null) -> void:
 		if for_ != null:
 			_who = for_
 		elif q < BAKED:
-			var all: Array = asks.call()
+			var all: Array = _targets()
 			all.sort_custom(func(a, b): return a.nick < b.nick)
 			if not all.is_empty():
 				_who = all[hash("pie %d" % number_) % all.size()]

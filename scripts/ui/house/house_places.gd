@@ -143,7 +143,7 @@ const KITCHEN := {
 				[Vector2(429, 12), Vector2(436, 5), Vector2(480, -2), Vector2(487, 8), Vector2(482, 21), Vector2(435, 31)]], "way": 1.0, "land": Vector2(600, 610)},
 		# past the yellow boots, round behind the trunk: over the bridge into the left tower
 		{"id": "tree", "to": "tree", "at": "back", "kind": "fade", "runs": true, "zone": "floor", "foot": Vector2(1083, 428), "out": [1170, 382, 382],
-			"click": [[Vector2(1050, 270), Vector2(1055, 215), Vector2(1071, 173), Vector2(1149, 210), Vector2(1150, 243), Vector2(1140, 287), Vector2(1123, 357), Vector2(1101, 446), Vector2(1060, 441), Vector2(1047, 391)], [Vector2(985, 172), Vector2(1205, 172), Vector2(1205, 240), Vector2(985, 240)]],
+			"click": [[Vector2(1050, 270), Vector2(1055, 215), Vector2(1071, 173), Vector2(1149, 210), Vector2(1150, 243), Vector2(1140, 287), Vector2(1123, 357), Vector2(1101, 446), Vector2(1060, 441), Vector2(1047, 391)], [Vector2(1020, 120), Vector2(1196, 178), Vector2(1196, 232), Vector2(1020, 158)]],
 			"glow": [[Vector2(1050, 270), Vector2(1055, 215), Vector2(1071, 173), Vector2(1149, 210), Vector2(1150, 243), Vector2(1140, 287), Vector2(1123, 357), Vector2(1101, 446), Vector2(1060, 441), Vector2(1047, 391)]], "way": 0.0, "land": Vector2(985, 540)},
 		# here Jake throws us off (house_lift.gd); nobody goes in here
 		{"id": "jake", "to": "store", "at": "ladder", "kind": "fly", "hidden": true, "zone": "floor", "foot": Vector2(440, 566), "under": "edge", "out": [392, 600, 430], "click": [], "glow": [], "way": 0.0, "land": Vector2(640, 630)},

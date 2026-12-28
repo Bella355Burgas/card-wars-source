@@ -15,7 +15,7 @@ const Hearth = preload("res://scripts/ui/main/ny_hearth.gd")
 const S_IDLE := preload("res://shaders/house_idle.gdshader")
 const R := 50.0                      # it is drawn 100 wide and scaled to its size
 const SAY_SECONDS := 6.0
-const DEEDS := {"five": 1.2, "hug": 3.2, "push": 1.9}      # seconds; a game ends otherwise
+const DEEDS := {"five": 1.2, "hug": 3.2, "push": 1.15}      # seconds; a game ends otherwise
 
 signal arrived                       # its way is over
 signal landed(leg: Dictionary)       # a jump of its way is over
@@ -42,6 +42,10 @@ var _moves := -9                     # the last frame in which it moved
 static var _soft: GradientTexture2D = null     # the shadow
 var heat := 0.0                      # so long it sits on the hot stove (house.gd)
 var _smoke: CPUParticles2D = null
+var _fire: Node2D = null             # on its behind
+var _rear := Vector2.INF              # ... its behind: to the side in the picture, and away from us (1) or to us (-1)
+var _cools := -99.0                  # ... it has stopped running then
+var held = null                      # the snail (house_pet.gd)
 var _shade: Node2D = null
 var _body: Node2D = null
 var _tag: Node2D = null
@@ -68,6 +72,9 @@ var carries = null                   # who sits on its head
 var deed := {}                       # what it does with another one (house_play.gd): {"k", "at", "with", "share", "both", "go", "won"}
 var _step := Vector2.ZERO
 var _step_at := -9.0
+var _rest := Vector2.ZERO            # ... what is left of the step of the deed before this one
+var _rest_at := -9.0
+var _deed_at := -9.0
 var base := Vector2.ZERO             # its foot point by its way alone, without a step to the other one
 var scared := false:                 # the Ice King is here (house_tree.gd)
 	set(v):
@@ -157,7 +164,7 @@ func start(w: Walk, now: float) -> void:
 	if off_head and is_instance_valid(on_head):
 		on_head.bounce(now)              # it pushes itself off
 	get_off()
-	deed = {}
+	undo()
 	_leg = 0
 	_still = false
 	_came = false
@@ -170,6 +177,19 @@ func start(w: Walk, now: float) -> void:
 	_mat.set_shader_parameter("dark", 0.0)
 	_frosted()
 	tick(now)
+
+
+## What it does with another one is over, for that one too.
+func undo() -> void:
+	var b = deed.get("with")
+	deed = {}
+	if is_instance_valid(b) and b.deed.get("with") == self:
+		b.deed = {}
+		b.wake()
+
+
+func _exit_tree() -> void:
+	undo()
 
 
 ## Up on the head of this one, it climbs up there or (now < 0) at once.
@@ -208,6 +228,97 @@ func _ridden(now: float) -> Dictionary:
 func bounce(now: float) -> void:
 	_landed_at = now
 	_still = false
+
+
+## The snail in its hands; `from`: the one on the floor, it is lifted from there.
+func hold(s, now: float, from = null) -> void:
+	unhold()
+	held = s
+	limbs.lift_at = -9.0
+	limbs.lay_at = -9.0
+	if from != null:
+		limbs.lift_at = now
+		limbs.snail_off = (from.position - position) / d
+		limbs.snail_tall = from.tall() / d
+	s.setup_held(d * 0.5, from.way() if from != null else limbs.snail_side)
+	s.poke(now - 0.2)                 # it is in its shell already
+	add_child(s)
+	limbs.snail = true
+	limbs.idle = ""
+	wake()
+
+
+## It puts it down at `to` (a point of the picture), so high it is there.
+func lay(to: Vector2, tall: float, now: float) -> void:
+	limbs.snail = false
+	limbs.lay_at = now
+	held.poke(now)
+	limbs.snail_off = (to - position) / d
+	limbs.snail_tall = tall / d
+	limbs.snail_side = 1.0 if to.x >= position.x else -1.0
+	wake()
+
+
+## So many seconds till it has it in its arms: it does not go before that.
+func lifts(now: float) -> float:
+	return maxf(0.0, limbs.lift_at + Limbs.LIFT - now) if held != null and limbs.snail else 0.0
+
+
+## ... and till it stands with empty hands again.
+func lays(now: float) -> float:
+	return maxf(0.0, limbs.lay_at + Limbs.LAY - now) if held != null and not limbs.snail else 0.0
+
+
+func unhold() -> void:
+	if held != null and is_instance_valid(held):
+		held.queue_free()
+	held = null
+	limbs.snail = false
+	wake()
+
+
+## Fire on its behind: three flames, less and less, then it only glows and cools down.
+func _flames(hot: float, pose: Dictionary) -> void:
+	if _fire == null:
+		if hot <= 0.0:
+			return
+		_fire = Node2D.new()
+		var glow := Node2D.new()
+		var tongues := Node2D.new()
+		for x: Array in [[glow, preload("res://shaders/house_halo.gdshader")], [tongues, preload("res://shaders/house_flame.gdshader")]]:
+			var look_ := ShaderMaterial.new()
+			look_.shader = x[1]
+			look_.set_shader_parameter("night", 1.0)
+			x[0].material = look_
+			_fire.add_child(x[0])
+		var white := preload("res://scripts/ui/house/house_night.gd")._white()
+		glow.draw.connect(func(): glow.draw_texture_rect(white, Rect2(-60, -60, 120, 120), false, Color(1.0, 0.5, 0.2, 0.75)))
+		tongues.draw.connect(func():
+			for t: Array in [[-13.0, 34.0, 0.1], [13.0, 32.0, 0.6], [0.0, 48.0, 0.35]]:
+				tongues.draw_texture_rect(white, Rect2(t[0] - t[1] * 0.4, -t[1], t[1] * 0.8, t[1]), false, Color(t[2], 0, 0)))
+		add_child(_fire)
+	if hot <= 0.0:
+		_fire.queue_free()
+		_fire = null
+		_rear = Vector2.INF
+		return
+	# it is fast to one point of its back and goes round with that: seen from behind and from the side, not from the front
+	var to: Vector2 = pose["rear"] if pose.has("rear") else Vector2(-sin(pose["yaw"]), cos(pose["yaw"]))
+	_rear = to if _rear == Vector2.INF else _rear.lerp(to, 1.0 - exp(-get_process_delta_time() * 25.0))
+	var over_ := _rear.y < 0.1
+	if over_ and _fire.get_index() < limbs.front.get_index():
+		move_child(_fire, limbs.front.get_index())
+	elif not over_ and _fire.get_index() > limbs.back.get_index():
+		move_child(_fire, limbs.back.get_index())
+	var size := d / 100.0
+	var seen := 1.0 - smoothstep(0.2, 0.6, _rear.y)
+	_fire.visible = seen > 0.0
+	_fire.modulate.a = seen
+	_fire.position = pose["mid"] * d + Vector2(_rear.x * 0.25, 0.34) * d
+	_fire.rotation = _rear.x * 0.35
+	_fire.get_child(0).self_modulate.a = minf(1.0, hot * 2.0) * seen
+	_fire.get_child(0).scale = Vector2.ONE * size
+	_fire.get_child(1).scale = Vector2.ONE * size * 1.1 * smoothstep(0.12, 0.8, hot) * lerpf(0.5, 1.0, seen)
 
 
 ## Smoke comes from under it.
@@ -276,7 +387,7 @@ func tick(now: float) -> void:
 		_still = false
 	if on_head != null and not is_instance_valid(on_head):
 		on_head = null
-	if hand_to != null and hand_to.moving(now) or on_head != null and not on_head._still or not deed.is_empty() or carries != null and is_instance_valid(carries) and now - carries.head_at < Limbs.UP + 0.4:
+	if hand_to != null and hand_to.moving(now) or on_head != null and not on_head._still or not deed.is_empty() or held != null or now - limbs.lay_at < 1.2 or now - _cools < 3.0 or carries != null and is_instance_valid(carries) and now - carries.head_at < Limbs.UP + 0.4:
 		_still = false
 	if DEEDS.has(deed.get("k")) and now - deed["at"] > DEEDS[deed["k"]]:
 		deed = {}
@@ -303,11 +414,36 @@ func tick(now: float) -> void:
 	_moves = Engine.get_process_frames()
 	if pose.get("hot", 0.0) > 0.25 or _smoke != null:
 		_smokes(pose.get("hot", 0.0) > 0.25, pose)
+	var fire: float = pose.get("flame", 0.0)
+	if fire > 0.0:
+		_cools = now
+	elif now - _cools < 3.0:
+		fire = 0.3 * (1.0 - (now - _cools) / 3.0)
+		_still = false
+	if fire > 0.0 or _fire != null:
+		_flames(fire if not s.get("hide", false) else 0.0, pose)
+	if held != null:
+		held.position = limbs.snail_at(now) + pose.get("edge", Vector2.ZERO)
+		held.visible = limbs.front.visible
+		# before both arms, they hold it from behind and from below; only the hand that strokes is over the shell
+		var over_: bool = now > limbs.stroke_until
+		if (held.get_index() > limbs.front.get_index()) != over_:
+			move_child(held, limbs.front.get_index())
+		held.tick_held(now, limbs.snail_side, limbs.snail_high(now))
+		if not limbs.snail and (now - limbs.lay_at >= Limbs.LAID or moving(now) or not deed.is_empty()):
+			unhold()
 	squash *= 0.4
 	k *= Limbs.BALL
 	# the step to another one and back
 	if not deed.is_empty():
-		_step = pose["shift"]
+		if deed["at"] != _deed_at:
+			# one right after another: back from the one before while the next one begins
+			_deed_at = deed["at"]
+			_rest = _step if now - _step_at < 0.25 else Vector2.ZERO
+			_rest_at = now
+		var rest := _rest * (1.0 - smoothstep(0.0, 0.24, now - _rest_at))
+		s["p"] += rest
+		_step = pose["shift"] + rest
 		_step_at = now
 	elif _step != Vector2.ZERO:
 		_step = _step if now - _step_at < 0.25 else Vector2.ZERO
@@ -442,7 +578,7 @@ func pace() -> float:
 	var now := Time.get_ticks_msec() * 0.001
 	var most := 1.0
 	if walk != null and walk.rolls(_t):
-		most = Limbs.pace(walk, _t)
+		most = Limbs.pace(walk, _t) if held == null else Limbs.CAREFUL
 	return most * minf(lerpf(SLOW, 1.0, smoothstep(THAW * 0.55, THAW * 0.95, now - _frozen_at)), lerpf(SLOW, 1.0, smoothstep(4.0, 6.6, now - _pied_at)))
 
 

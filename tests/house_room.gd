@@ -53,6 +53,9 @@ var _breaks_at := -1
 var snowed := {}                     # nick -> ms of its last snowball; it stays when they leave
 const ACT := 600                     # ms between two things one does with others
 const ACTS := ["five", "hug", "push", "game"]
+const DEED := {"five": 1200, "hug": 3200, "push": 1600}      # ms both are busy with it: nobody else begins anything with them
+const GAME := 60000                  # ms a game may stand still
+var snail := {"nick": "", "tt": 0, "pause": 0, "x": 0, "y": 0, "w": 0, "at": 0, "by": ""}      # house_pet.gd; "at": when it was put down, by unix
 var games: Array = []                # stone, scissors, paper: {"who": [nick, nick], "v": [0, 0]}
 var players := {}                    # nick -> {"p": place, "at": the last h_go, "go", "say", "in": ms of the last ones, "wait": h_go that came too early}
 
@@ -66,6 +69,8 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 		if players.has(nick) and now - int(players[nick]["in"]) < ENTER:
 			return
 		_stop(nick)
+		_free(nick)
+		_drops(nick)
 		_out(nick)
 		players[nick] = {"p": place, "at": {}, "go": -GO, "say": -SAY, "in": now, "ice": -ICE, "wait": {}, "f": clampi(int(d["f"]), 0, 4) if d.get("f") is int else 0, "l": clampi(d["l"], 0, 999) if d.get("l") is int else -1}
 		# a board of the trunk, the first one that is free
@@ -110,6 +115,7 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			room["jake"] = [jake["f"], now - int(jake["at"])]
 		send.call(nick, room)
 		send.call(nick, _neptr())
+		send.call(nick, _snail())
 		_tell(nick, hello)
 		for pair: Array in pairs:
 			if nick in pair:
@@ -124,6 +130,7 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 		"h_leave":
 			leave(nick)
 		"h_go":
+			_free(nick)
 			var go := _clean(d)
 			if go.get("k", "") == "fire":
 				if p["p"] != "tree" or now - int(p.get("fire", -FIRE)) < FIRE or now - broke < SCENE:
@@ -138,13 +145,16 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			elif not go.is_empty():
 				p["wait"] = go
 				_go(nick, now)
+		"h_snail":
+			_snails(nick, d)
 		"h_ice":
 			_ice(nick, d, now)
 		"h_snow":
 			_snow(nick, d, now)
 		"h_hand":
 			var to := str(d.get("to", ""))
-			if to != "" and (_playing(nick, now) or _playing(to, now)):
+			if to != "" and (_busy(nick, now) or _busy(to, now) or _taken(to, nick)):
+				send.call(nick, {"op": "h_act", "r": "busy", "k": "head" if d.get("h") == true else "hold", "to": to})
 				return
 			_part(nick)
 			if to != nick and players.has(to) and players[to]["p"] == p["p"]:
@@ -193,6 +203,7 @@ func _act(nick: String, d: Dictionary, now: int) -> void:
 				if g["v"][0] == g["v"][1]:
 					g["v"] = [0, 0]      # once more
 					g["till"] = now + 40000
+					g["dies"] = now + GAME
 				else:
 					g["till"] = now + 5500
 				send.call(nick, say)
@@ -200,13 +211,18 @@ func _act(nick: String, d: Dictionary, now: int) -> void:
 			return
 	elif k in ACTS:
 		var to := str(d.get("to", ""))
-		if to == nick or not players.has(to) or players[to]["p"] != p["p"] or now - int(p.get("act", -ACT)) < ACT or _playing(nick, now) or _playing(to, now):
+		if to == nick or not players.has(to) or players[to]["p"] != p["p"] or now - int(p.get("act", -ACT)) < ACT:
+			return
+		if _busy(nick, now) or _busy(to, now) or heads.has(nick) or heads.has(to):
+			# somebody was the first
+			send.call(nick, {"op": "h_act", "r": "busy", "k": k, "to": to})
 			return
 		p["act"] = now
-		_stop(nick)
-		_stop(to)
 		if k == "game":
-			games.append({"who": [nick, to], "v": [0, 0]})
+			games.append({"who": [nick, to], "v": [0, 0], "dies": now + GAME})
+		else:
+			p["deed"] = [now + DEED[k], to]
+			players[to]["deed"] = [now + DEED[k], nick]
 		var say := {"op": "h_act", "k": k, "nick": nick, "to": to}
 		send.call(nick, say)
 		_tell(nick, say)
@@ -214,8 +230,74 @@ func _act(nick: String, d: Dictionary, now: int) -> void:
 
 ## Stone, scissors, paper: nobody takes them out of it from the first "fight" till it is over. Games that are over go.
 func _playing(nick: String, now: int, any := false) -> bool:
-	games = games.filter(func(g): return now < int(g.get("till", now + 1)))
+	games = games.filter(func(g): return now < int(g.get("till", now + 1)) and now < g["dies"])
 	return games.any(func(g): return nick in g["who"] and (any or g.has("till")))
+
+
+## Does it do something with another one now?
+func _busy(nick: String, now: int) -> bool:
+	return _playing(nick, now, true) or players.has(nick) and now < int(players[nick].get("deed", [0])[0])
+
+
+## Its hand or its head belongs to somebody else than `by`.
+func _taken(nick: String, by: String) -> bool:
+	return hands.keys().any(func(led): return led == nick and hands[led] != by or hands[led] == nick and led != by)
+
+
+## It goes away: what the two did is over.
+func _free(nick: String) -> void:
+	var deed: Array = players[nick].get("deed", []) if players.has(nick) else []
+	if deed.is_empty():
+		return
+	players[nick].erase("deed")
+	if players.has(deed[1]) and players[deed[1]].get("deed", [0, ""])[1] == nick:
+		players[deed[1]].erase("deed")
+
+
+func _snail() -> Dictionary:
+	var d := {"op": "h_snail", "nick": snail["nick"], "tt": snail["tt"], "pause": snail["pause"]}
+	if snail["nick"] == "":
+		d.merge({"x": snail["x"], "y": snail["y"], "w": snail["w"], "ms": mini(int(unix.call()) - int(snail["at"]), 1000000000), "by": snail["by"]})
+	return d
+
+
+## The snail: one takes it, strokes it, puts it down.
+func _snails(nick: String, d: Dictionary) -> void:
+	var p: Dictionary = players[nick]
+	match str(d.get("k", "")):
+		"take":
+			if snail["nick"] != "" or str(d.get("p", "")) != p["p"]:
+				return
+			var u := int(unix.call())
+			if u >= int(snail["at"]) + int(snail["w"]):      # else it is still crawling back: its clock stands already
+				snail["tt"] = u - int(snail["pause"])
+			snail["nick"] = nick
+		"stroke":
+			if snail["nick"] == nick:
+				_tell(nick, {"op": "h_snail", "k": "stroke", "nick": nick})
+			return
+		"put":
+			if snail["nick"] != nick or not d.get("x") is int or not d.get("y") is int or not d.get("w") is int:
+				return
+			_put(nick, clampi(d["x"], 0, 4000), clampi(d["y"], 0, 4000), clampi(d["w"], 0, 70000))
+		_:
+			return
+	for other: String in players:
+		send.call(other, _snail())
+
+
+func _put(nick: String, x: int, y: int, w: int) -> void:
+	var u := int(unix.call())
+	snail.merge({"nick": "", "x": x, "y": y, "w": w, "at": u, "by": nick, "pause": u + w - int(snail["tt"])}, true)
+
+
+## Who goes away has put it down.
+func _drops(nick: String) -> void:
+	if snail["nick"] == nick:
+		_put(nick, 0, 0, 0)
+		for other: String in players:
+			if other != nick:
+				send.call(other, _snail())
 
 
 ## This one plays no longer.
@@ -299,8 +381,10 @@ func _away(now: int) -> bool:
 
 
 func leave(nick: String) -> void:
+	_drops(nick)
 	_part(nick)
 	_stop(nick)
+	_free(nick)
 	_out(nick)
 	players.erase(nick)
 

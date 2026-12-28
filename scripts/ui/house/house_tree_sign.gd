@@ -21,10 +21,11 @@ const STRINGS := [
 	[Vector2(1157, 214), Vector2(1155, 236), Vector2(1158, 262), Vector2(1149, 300), Vector2(1146, 340), Vector2(1130, 380), Vector2(1118, 418), Vector2(1102, 456)]]
 
 var _glow: Node2D = null
+var _strings: Array = []             # the two strings, each where its trunk is: who goes in passes before the far one and behind the near one
 
 
 ## `top`: the z over all that stands in the kitchen, under its night; `light`: over the night.
-func setup(top: int, light: int) -> void:
+func setup(top: int, light: int, trunks: Array) -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	z_index = top
 	_glow = Node2D.new()
@@ -35,30 +36,45 @@ func setup(top: int, light: int) -> void:
 	_glow.material = look
 	_glow.draw.connect(_draw_glow)
 	add_child(_glow)
+	for i in 2:
+		var s := Node2D.new()
+		s.z_as_relative = false
+		s.z_index = trunks[i]
+		s.draw.connect(_draw_string.bind(s, i))
+		add_child(s)
+		var on := Node2D.new()
+		on.material = look
+		on.draw.connect(func(): _lamps(on, _bulbs(i).map(func(p): return p + Vector2(0, 5.2)), i * 12, 15.0, 1.0))
+		s.add_child(on)
+		_strings.append(s)
 
 
 ## The points of the lamps: on the strings, and the painted ones of the garland.
-func _bulbs() -> Array:
+static func _bulbs(n: int) -> Array:
 	var all := []
-	for s: Array in STRINGS:
-		for i in range(1, s.size()):
-			all.append((s[i - 1] as Vector2).lerp(s[i], 0.5))
-			all.append(s[i])
+	var s: Array = STRINGS[n]
+	for i in range(1, s.size()):
+		all.append((s[i - 1] as Vector2).lerp(s[i], 0.5))
+		all.append(s[i])
 	return all
+
+
+func _draw_string(on: Node2D, n: int) -> void:
+	var ink := Color8(30, 22, 18)
+	on.draw_polyline(_soft(STRINGS[n]), ink, 1.6, true)
+	var all := _bulbs(n)
+	for i in all.size():
+		var p: Vector2 = all[i]
+		on.draw_line(p, p + Vector2(0, 2.5), ink, 2.6, true)
+		on.draw_set_transform(p + Vector2(0, 5.2), 0.0, Vector2(0.72, 1.0))
+		on.draw_circle(Vector2.ZERO, 4.3, ink, true, -1.0, true)
+		on.draw_circle(Vector2.ZERO, 3.2, LAMPS[(i + n * 12) % 5], true, -1.0, true)
+		on.draw_circle(Vector2(-1.0, -1.0), 0.9, Color(1, 1, 1, 0.8), true, -1.0, true)
+		on.draw_set_transform(Vector2.ZERO)
 
 
 func _draw() -> void:
 	var ink := Color8(30, 22, 18)
-	for s: Array in STRINGS:
-		draw_polyline(_soft(s), ink, 1.6, true)
-	for i in _bulbs().size():
-		var p: Vector2 = _bulbs()[i]
-		draw_line(p, p + Vector2(0, 2.5), ink, 2.6, true)
-		draw_set_transform(p + Vector2(0, 5.2), 0.0, Vector2(0.72, 1.0))
-		draw_circle(Vector2.ZERO, 4.3, ink, true, -1.0, true)
-		draw_circle(Vector2.ZERO, 3.2, LAMPS[i % 5], true, -1.0, true)
-		draw_circle(Vector2(-1.0, -1.0), 0.9, Color(1, 1, 1, 0.8), true, -1.0, true)
-		draw_set_transform(Vector2.ZERO)
 	# its shadow on the wall, down to the right
 	_hang(BOARD, SIGN, Vector2(5, 6), Color(0.05, 0.03, 0.0, 0.38))
 	for n: Vector2 in NAILS:
@@ -112,13 +128,21 @@ func _soft(s: Array) -> PackedVector2Array:
 
 
 func _draw_glow() -> void:
-	var white := preload("res://scripts/ui/house/house_night.gd")._white()
 	var all := []
-	for p: Vector2 in _bulbs():
-		all.append(p + Vector2(0, 5.2))
 	# the lamps in the garland (ny_room_art.gd LAMPS, less where it was cut)
 	for l: Array in [[281, 211], [320, 240], [359, 240], [398, 230], [477, 245], [516, 272], [555, 252], [634, 249], [713, 238], [791, 218], [830, 226], [870, 188]]:
 		all.append(_on_wall(GREEN, (l[0] - 214.0) / 766.0, (l[1] - 112.0) / 196.0))
-	for i in all.size():
-		var c: Color = LAMPS[i % 5]
-		_glow.draw_texture_rect(white, Rect2(all[i] - Vector2(11, 11), Vector2(22, 22)), false, Color(c.r, c.g, c.b, fmod(i * 0.39, 1.0)))
+	_lamps(_glow, all, 0, 16.0, 1.0)
+	# what they light round them: the wood, the board, and who goes in
+	for n in 2:
+		var at := _bulbs(n)
+		_lamps(_glow, range(1, at.size(), 2).map(func(i): return at[i]), n * 12 + 1, 62.0, 2.0)
+	_lamps(_glow, range(0, all.size(), 2).map(func(i): return all[i]), 3, 66.0, 2.0)
+
+
+## The light of these lamps, so wide; COLOR.a: its moment, over 1 it is only a soft shine.
+func _lamps(on: Node2D, at: Array, first: int, wide: float, kind: float) -> void:
+	var white := preload("res://scripts/ui/house/house_night.gd")._white()
+	for i in at.size():
+		var c: Color = LAMPS[(i * int(kind) + first) % 5]
+		on.draw_texture_rect(white, Rect2(at[i] - Vector2.ONE * wide, Vector2.ONE * wide * 2.0), false, Color(c.r, c.g, c.b, fmod(i * 0.39, 1.0) * 0.45 + 0.5 * (kind - 1.0)))

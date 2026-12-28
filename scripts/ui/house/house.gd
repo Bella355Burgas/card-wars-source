@@ -87,8 +87,11 @@ var _held := 0.0                     # till then we stay on the fridge: our ice 
 var _store := {"n": ICE_ALL, "at": -99.0}      # the ice in the fridge after the last throw, and when that was
 var _hands := {}                     # who is led by the hand -> who leads them (nicks, small letters)
 var _heads := {}                     # ... and who of these sits on the head of the one who leads
+var pet = preload("res://scripts/ui/house/house_pet.gd").new(self)      # the snail in somebody's hands (house_pet.gd)
 var play = Play.new(self)            # what two do together (house_play.gd)
 var _take := {}                      # we are on our way to somebody for this: {"what", "who", "at", "asked"}
+var _asked := {}                     # ... the last thing we have asked the server for, the same way
+var _aside_at := 0.0
 var _led_out := {}                   # who leads us has gone out here: {"place", "id"}
 var _led_at := 0.0                   # then the one who is led looks again whether they are near
 var _alone := 0.0                    # ... and so long they have not been in the same place
@@ -105,7 +108,6 @@ var king_at := -99.0                 # ... when its window broke
 var tree_hits := 0                   # ... snowballs on it since it was whole
 var tree_need := 40                  # ... so many break it this time
 var tree_wear := 0.0                 # ... how worn it is, 0..1
-var _snail_in := ""                   # the place where the snail hides this time
 
 
 var ends := func(): m.get_tree().quit()      # (a test puts its own here)
@@ -196,8 +198,6 @@ func open(from_menu := false) -> void:
 	_led_at = 0.0
 	_bot_hand = 50.0
 	busy = true
-	if _snail_in == "" or not from_menu:
-		_snail_in = Places.ORDER.pick_random()
 	_next = {}
 	_shake = 0.0
 	me = _avatar(m.account.nick if m.account.logged_in() else "", m.account.texture() if m.account.logged_in() else null, true)
@@ -246,6 +246,7 @@ func open(from_menu := false) -> void:
 func close() -> void:
 	if not is_open():
 		return
+	pet.gone()
 	_send({"op": "h_leave"})
 	if m.social.house.is_connected(on_server):
 		m.social.house.disconnect(on_server)
@@ -298,12 +299,14 @@ func _show(p: String) -> void:
 	scene.setup(p, _texture(p), menu_shot)
 	world.add_child(scene)
 	if scene.tree != null:
-		if _voice != null:
-			_voice.stop()                # what somebody was shouting behind us
+		for v: AudioStreamPlayer in _voices.values():
+			v.stop()                # what somebody was shouting behind us
 		scene.tree.over(self, Scene.TOP)
 		scene.neptr.away = func(): return clock - king_at < 30.0
 	scene.neptr.asks = func(): return _here().filter(func(a): return a.visible and not a._hidden and a.walk != null and a.rides == null and not a.sits and a.walk.exit == "" and not _rides(a))
 	scene.neptr.says = _neptr_says
+	if scene.marcy != null:
+		scene.marcy.says.connect(_marcy_says)
 	scene.neptr.on_door = _open_door
 	_dark(true)
 	if scene.tv != null:
@@ -313,7 +316,7 @@ func _show(p: String) -> void:
 	if scene.jake != null and _trip["f"] > 0:
 		scene.jake.at = _trip["at"]
 		scene.jake.f = _trip["f"]
-	if p == _snail_in:
+	if p in Places.ORDER:
 		scene.add_snail()
 	_hover_exit = ""
 	_enter(me, p)
@@ -325,7 +328,7 @@ func _show(p: String) -> void:
 
 # ================================================================ НЕПТР and James Baxter
 
-var _voice: AudioStreamPlayer = null
+var _voices := {}                    # sound -> its player: one does not cut off the other
 var _called := -1.0                  # the second of James Baxter's visit we have heard
 
 ## A sound that is not in the lists of the game (sfx.gd): on its bus, so its volume counts; voices only when they are on.
@@ -333,14 +336,16 @@ func _sound(path: String, db: float, voice := false) -> void:
 	var sfx = m.get_node("/root/Sfx")
 	if voice and not sfx.voices_on or not ResourceLoader.exists(path):
 		return
-	if _voice == null:
-		_voice = AudioStreamPlayer.new()
-		_voice.max_polyphony = 3
-		_voice.bus = sfx._voice.bus
-		root.add_child(_voice)
-	_voice.stream = load(path)
-	_voice.volume_db = db
-	_voice.play()
+	var v: AudioStreamPlayer = _voices.get(path)
+	if v == null or not is_instance_valid(v):
+		v = AudioStreamPlayer.new()
+		v.max_polyphony = 3
+		v.bus = sfx._voice.bus
+		v.stream = load(path)
+		root.add_child(v)
+		_voices[path] = v
+	v.volume_db = db
+	v.play()
 
 
 func _neptr_says(what: String) -> void:
@@ -355,6 +360,27 @@ func _neptr_says(what: String) -> void:
 			_sound("res://assets/sfx/buttons/puff.ogg", -15.0)
 		"laugh":
 			_sound("res://assets/house/neptr_laugh.wav", -26.0, true)
+
+
+## Marceline at the window: who stands there gives a start and shakes.
+func _marcy_says(what: String) -> void:
+	match what:
+		"pass", "away":
+			_sound("res://assets/sfx/card-slide-3.ogg", -19.0)
+		"hiss":
+			_sound("res://assets/sfx/voices/marceline/creature_1.ogg", -10.0, true)
+			for a: HouseAvatar in _here():
+				if a.walk == null or a._hidden or a.moving(clock) or a.scared:
+					continue
+				a.bounce(clock)
+				if a.deed.is_empty() and a.on_head == null and a.carries == null and a.hand_to == null and a.held == null and play.stands(a) and play._of(a).is_empty():
+					a.limbs.idle = "shake"
+					a.limbs.idle_at = clock + 0.2
+					play._later(1.5, func():
+						if is_instance_valid(a) and a.limbs.idle == "shake":
+							a.limbs.idle = ""        # only the shaking, not the brushing down after it
+							a.wake())
+				a.wake()
 
 
 ## Where НЕПТР goes next: to a place where somebody is, another one than now if he can. With a server it says so.
@@ -527,6 +553,7 @@ func _go_out(exit_id: String) -> void:
 
 ## In the dark: the other place, and we come into it.
 func _change(to: String, exit_id: String, floor_ := 1) -> void:
+	pet.gone()
 	_show(to)
 	_came_by = exit_id
 	_led_out = {}
@@ -666,6 +693,7 @@ func _to_picture(p: Vector2) -> Vector2:
 func _input(e: InputEvent) -> void:
 	if e is InputEventMouseMotion:
 		_pointer = e.position
+		pet.moved(_to_picture(_pointer))
 		_point()
 		return
 	if not (e is InputEventMouseButton and e.pressed):
@@ -675,7 +703,11 @@ func _input(e: InputEvent) -> void:
 		root.accept_event()
 		_close_menu()
 		var who := _other_at(at)
-		if who != null and not busy and me.visible:
+		if me.visible and not busy and (pet.on_held(at) or pet.mine() and me.hit(at, 44.0 * _unit())):
+			_ask_pet()
+		elif scene.snail != null and scene.snail.hit(at, 8.0 * _unit()) and not busy and me.visible:
+			_ask_snail()
+		elif who != null and not busy and me.visible:
 			_open_menu(who)
 		elif me.visible and me.hit(at, 44.0 * _unit()):
 			if scene.tree != null and scene.tree.on_rug(me) and not busy and not me.scared:
@@ -695,6 +727,13 @@ func _input(e: InputEvent) -> void:
 	if scene.choice != null and scene.choice.covers(at):
 		if scene.choice.hit(at) > 0:
 			_to_floor(scene.choice.hit(at))
+		return
+	if pet.on_held(at) or TouchInput.finger and pet.mine() and me.hit(at):
+		if TouchInput.finger:
+			_ask_pet()
+		return
+	if TouchInput.finger and scene.snail != null and scene.snail.hit(at, 12.0 * _unit()):
+		_ask_snail()                     # a finger has no right button: a tap shows the square
 		return
 	if me.hit(at):
 		if TouchInput.finger and scene.tree != null and scene.tree.on_rug(me) and not me.scared:
@@ -725,12 +764,9 @@ func _input(e: InputEvent) -> void:
 			_let_go(me)
 			_to_neptr()
 		return
-	if scene.snail != null and scene.snail.hit(at):
-		scene.snail.poke(clock)
-		UI.sfx("floop", 0.05, -6.0)
-		return
 	if play.locked(me):
 		return
+	pet.forget()
 	var goal := goal_at(at)
 	if not goal.is_empty():
 		_let_go(me)                      # who is led by the hand pulls it away and runs off, who sits on a head jumps off
@@ -746,7 +782,7 @@ func _to_neptr() -> void:
 	if not ne.can() or busy or me.walk == null or me.walk.exit != "" or clock - _calls > CALLS:
 		_calls = -1.0
 		return
-	if _watching() or not _next.is_empty():
+	if _watching() or not _next.is_empty() or not pet.hands_free():
 		return
 	var side: Vector2 = ne.beside(me.position, me.d)
 	var by: Vector2 = Walk.nearest(place, "floor", side)
@@ -890,8 +926,61 @@ func go(goal: Dictionary, must := false) -> void:
 	var turn: Dictionary = me.walk.turn_off(clock - me.walk_at)
 	if turn.is_empty():
 		return
-	_next = {"at": clock + turn["wait"], "goal": goal, "from": turn["from"]}
+	goal = _own_spot(goal, me)
+	if (goal["k"] != "go" or goal["zone"] != "floor") and pet.first(go.bind(goal, must)):
+		return                           # with both hands full one stays on the floor: it is put down before that
+	_next = {"at": clock + maxf(turn["wait"], maxf(me.lifts(clock), me.lays(clock))), "goal": goal, "from": turn["from"]}
 	_do_next()
+
+
+## Nobody stops inside another one: a little to the side of who stands there or is on the way there.
+func _own_spot(goal: Dictionary, who: HouseAvatar) -> Dictionary:
+	if goal["k"] != "go":
+		return goal
+	var zone: String = goal["zone"]
+	var at: Vector2 = goal["p"]
+	var d := Places.diameter(place, at.y + Places.lift(place, zone))
+	var there := []
+	for a: HouseAvatar in _here():
+		if a != who and a.walk != null and a.walk.exit == "" and a.on_head == null and a.walk.end["seat"] == "" and a.walk.end["zone"] == zone and a.walk.end["p"].distance_to(at) < d * 3.0:
+			there.append(a.walk.end["p"])
+	var free := func(p: Vector2) -> bool: return there.all(func(o): return absf(o.x - p.x) > d * 0.5 or absf(o.y - p.y) > d * 0.4)
+	if free.call(at):
+		return goal
+	var best := at
+	var most := 0.0
+	for far: float in [0.6, 0.95, 1.4]:
+		for by: Vector2 in [Vector2(1, 0), Vector2(-1, 0), Vector2(0.8, 0.5), Vector2(-0.8, 0.5), Vector2(0.8, -0.5), Vector2(-0.8, -0.5)]:
+			var p := Walk.nearest(place, zone, at + by * d * far).round()
+			if free.call(p):
+				goal = goal.duplicate()
+				goal["p"] = p
+				return goal
+			# no room at all, as up in the loft: where it is the widest
+			var near := INF
+			for o: Vector2 in there:
+				near = minf(near, o.distance_to(p))
+			if near > most:
+				most = near
+				best = p
+	goal = goal.duplicate()
+	goal["p"] = best
+	return goal
+
+
+## Two have come to the same spot at once: is it this one that steps aside?
+func _inside(a: HouseAvatar) -> bool:
+	if a.walk == null or a.moving(clock) or a.has_meta("next") or a.on_head != null or a.scared or a.walk.exit != "" or a.walk.end["seat"] != "" or play.busy(a):
+		return false
+	return _here().any(func(b): return b != a and (_key(b) < _key(a) or play.busy(b)) and b.walk != null and not b.moving(clock) and b.on_head == null and b.walk.exit == "" and b.walk.end["seat"] == "" and b.walk.end["zone"] == a.walk.end["zone"] and b.base.distance_to(a.base) < a.d * 0.35)
+
+
+func _step_aside() -> void:
+	if clock < _aside_at or busy or not _next.is_empty():
+		return
+	_aside_at = clock + 0.6
+	if me.nick != "" and _inside(me):
+		go({"k": "go", "zone": me.walk.end["zone"], "p": me.walk.end["p"], "w": true})
 
 
 ## A click on the thing we sit on: one more jump on the spot.
@@ -1026,7 +1115,7 @@ func _point() -> void:
 	if top == null:
 		if scene.tree != null and scene.tree.hand(at):
 			hand = true
-		if scene.on_bmo(at) or scene.snail != null and scene.snail.hit(at) or scene.neptr.hit(at):
+		if scene.on_bmo(at) or scene.neptr.hit(at):
 			hand = true
 		for e: Dictionary in scene.data["exits"]:
 			for poly: Array in e["click"]:
@@ -1061,6 +1150,11 @@ func _landed(leg: Dictionary, a: HouseAvatar) -> void:
 	var quiet := 0.0 if a == me else -8.0
 	if leg.has("thud"):
 		UI.sfx("land", 0.08, quiet - 4.0)
+		return
+	if leg.has("flop") and a.carries == null:
+		scene.dust(leg["b"] + Vector2(0, -a.d * 0.04), a.d * 1.25)
+		UI.sfx("land", 0.05, quiet)
+		UI.sfx("hit", 0.05, quiet - 8.0)
 		return
 	if leg["kind"] == "emerge":
 		scene.splash(leg["b"], a.d, 0.35)
@@ -1179,6 +1273,8 @@ func _hop_off(a: HouseAvatar) -> void:
 
 ## Somebody is thrown there, out of all that they do: by ice, into the pond.
 func _thrown(a: HouseAvatar, goal: Dictionary) -> void:
+	if a == me:
+		pet.put()
 	_let_go(a, true)
 	play.quit(a, a == me, true)
 	if a == me:
@@ -1295,16 +1391,19 @@ func _hold_hands() -> void:
 			b = null
 		if _heads.has(_key(a)) or _heads.has(k) and k == _led(a):
 			# not by the hand: the one who is led sits on the head of the other one
-			if _heads.has(_key(a)) and a.on_head != b:
+			if _heads.has(_key(a)) and a.on_head != b and a != me and b != null and a.moving(clock) and a.on_head == null:
+				pass                     # in our picture it is still on its way there
+			elif _heads.has(_key(a)) and a.on_head != b:
 				a.get_off()
 				if b != null:
 					a.sit_on(b, clock if clock - a.get_meta("came", -9.0) > 0.8 and a.position.distance_to(b.position) < b.d * 3.0 else -1.0)
 			b = null
-		elif a.on_head != null:
+		elif a.on_head != null and not (_heads.has(_key(a)) and is_instance_valid(a.on_head) and a.on_head._hidden and a.on_head.place == place and a.on_head.is_inside_tree()):      # else the two are just going out by a door
 			a.get_off()
 		if a.hand_to != b:
 			a.hand_to = b
 			a.wake()
+	_step_aside()
 	if _hands.is_empty() or busy:
 		return
 	# what one can only do alone
@@ -1370,13 +1469,19 @@ func _to_hand() -> void:
 	if not is_instance_valid(a) or a.place != place or a.walk == null or a._hidden or a.walk.exit != "" or busy or clock - _take["at"] > 10.0:
 		_take = {}
 		return
-	if _watching() or not _next.is_empty() or clock < _take["asked"]:
+	if _watching() or not _next.is_empty() or clock < _take["asked"] or not pet.hands_free():
 		return
 	var what: String = _take.get("what", "hold")
 	if what == "push" and play._water(a) == Vector2.INF or me.on_head != null or play.locked(me) or play.locked(a):
 		_take = {}
 		return
+	if what in ["hold", "head"] and play.taken(a) or not play._of(a).is_empty():
+		_take = {}                       # another one was the first
+		return
+	if not me.deed.is_empty() or not a.deed.is_empty() and play.near(what, a, 9):
+		return                           # one after another: we wait beside them
 	if play.near(what, a, _take["tries"]):
+		_asked = {"what": what, "who": a, "at": _take["at"], "asked": clock + 0.3, "tries": maxi(1, _take["tries"]), "walk": null}
 		_take = {}
 		play.ask(what, a)
 		if me.moving(clock):
@@ -1447,8 +1552,44 @@ func _ask_me() -> void:
 	_menu_at()
 
 
+## The right button on the snail (a tap on a phone): its square, and we go and take it. The left button does nothing with it.
+func _ask_snail() -> void:
+	_close_menu()
+	if me.sits or me.walk == null or me.walk.end["seat"] == "cold" or me.on_head != null or not scene.snail.ready_() or play.locked(me):
+		return
+	_menu = play.row(["snail"], Play.side(), func(_what: String):
+		_close_menu()
+		if is_open() and scene.snail != null and not busy:
+			pet.fetch())
+	root.add_child(_menu)
+	_menu_who = null
+	_menu_at()
+
+
+## ... on ourselves while we hold it.
+func _ask_pet() -> void:
+	_close_menu()
+	_menu = play.row(["stroke", "put", "say"], Play.side(), func(what: String):
+		_close_menu()
+		if not is_open():
+			return
+		if what == "say":
+			_open_say()
+		elif what == "put":
+			pet.put()
+		else:
+			pet.stroke(me))
+	root.add_child(_menu)
+	_menu_who = me
+	_menu_at()
+
+
 func _menu_at() -> void:
 	if _menu == null:
+		return
+	if _menu_who == null and scene.snail != null and scene.snail.ready_():
+		var over: Vector2 = world.transform * (scene.snail.position - Vector2(0, scene.snail.SPOTS[place][2] * 1.12))
+		_menu.position = (over - Vector2(_menu.size.x * 0.5, _menu.size.y)).clamp(Vector2(8, 8), root.size - _menu.size - Vector2(8, 8))
 		return
 	if not is_instance_valid(_menu_who) or _menu_who.place != place or _menu_who._hidden:
 		_close_menu()
@@ -1956,6 +2097,11 @@ func _gone(a: HouseAvatar) -> void:
 ##   280 of them the server picks the next place, one where there are players (another one than now, if it can):
 ##        <- to all in the house then, and to each one after their h_room: {"op": "h_neptr", "n", "ms": into this n,
 ##           "p": [the place at n - 1, at n, at n + 1 or ""]}. All that he does there each game works out from n.
+##   The snail (house_pet.gd, house_snail.gd): one in the house, where it crawls comes from the clock. In somebody's hands its clock stands:
+##   -> {"op": "h_snail", "k": "take", "p": place} | {"op": "h_snail", "k": "stroke"} | {"op": "h_snail", "k": "put", "x", "y", "w": ms it crawls back}
+##        <- to all in the house then, and to each one after their h_room: {"op": "h_snail", "nick": who has it or "", "tt": where its
+##           clock stands, ms; "pause": ms it is behind the clock of the world; "x", "y", "w": put down there "ms" ago, "by"}
+##        <- to all in that place: {"op": "h_snail", "k": "stroke", "nick"}. Who changes the place or is gone has put it down.
 ##   -> {"op": "h_pie"}   we have pushed him   <- to all there, us too: {"op": "h_pie", "nick"}: he bakes one for us,
 ##        not more often than once in PIE there.
 ##   The die ("i": "die") is thrown by the server at every h_go to it: the others get "n" (1..100) in that h_go, we get
@@ -2005,6 +2151,10 @@ func _gone(a: HouseAvatar) -> void:
 ##        After the same twice both choose again. -> {"op": "h_act", "k": "stop"}, an h_go without "w", another place, a
 ##        lost link: it is over; but who has chosen does not go away any more, their game sees to it, and the server
 ##        takes no h_act and no h_hand for the two from the "fight" till all is over (5.5 s, after the same: till the next one)  <- to all there {"op": "h_act", "k": "stop", "nick"}
+##        One does one thing with one other at a time: from the h_act on both are busy (five 1.2 s, hug 3.2 s, push 1.6 s, a game
+##        till it is over, an h_go of one of the two ends it). An h_act or h_hand to somebody who is busy, or whose hand or head
+##        belongs to another one, is told nobody; we get <- {"op": "h_act", "r": "busy", "k": what ("hold", "head" too), "to"}
+##        and our game waits beside them for their turn, 10 s at most.
 ##   The colours: "l" in h_in is the look of our legs (house_limbs.gd: 0..999), h_in to the others and the rows of
 ##        h_room have it.
 ##   The television of the store (house_tv.gd): to each one who comes into the store, and to all there when it changes:
@@ -2140,6 +2290,12 @@ func on_server(d: Dictionary) -> void:
 			var a: HouseAvatar = others.get(nick.to_lower())
 			# one who is on the way out is taken away when the way is over
 			if a != null and (a.walk == null or a.walk.exit == "" or not a.moving(clock) or a.walk.queue == "jake" and a.rides != a.walk):
+				var up = a.carries
+				if up != null and up == me:
+					_hop_off(me)
+				elif up != null:
+					up.get_off()
+					up.visible = false       # it went with the one that carries it, its game says where
 				others.erase(nick.to_lower())
 				a.queue_free()
 			elif a != null:
@@ -2181,11 +2337,20 @@ func on_server(d: Dictionary) -> void:
 			if scene.tree != null:
 				scene.tree.on_server(d)
 		"h_hand":
-			if str(d.get("to", "")) != "":
+			if d.get("h") == true and str(d.get("to", "")).to_lower() == _key(me) and _leader(me) != nick.to_lower() and (me.moving(clock) or not me.deed.is_empty()):
+				_send({"op": "h_hand"})      # we have gone somewhere else meanwhile
+			elif str(d.get("to", "")) != "":
 				_join_hands(nick.to_lower(), str(d["to"]).to_lower(), d.get("h") == true)
 			else:
 				_part_hands(nick.to_lower())
 		"h_act":
+			if d.has("r"):
+				# another one was the first: we wait beside them, if it is not for long
+				if _take.is_empty() and not me.moving(clock) and _asked.get("what", "") == str(d.get("k", "")) and is_instance_valid(_asked["who"]):
+					_take = _asked
+					_take["asked"] = clock + 0.3
+				_asked = {}
+				return
 			var a: HouseAvatar = me if nick.to_lower() == me.nick.to_lower() else others.get(nick.to_lower())
 			var b_ := str(d.get("to", "")).to_lower()
 			var b: HouseAvatar = me if b_ == me.nick.to_lower() else others.get(b_)
@@ -2224,6 +2389,8 @@ func on_server(d: Dictionary) -> void:
 				for i in 3:
 					if Places.ORDER.has(all[i]):
 						Scene.Neptr.route[d["n"] - 1 + i] = all[i]
+		"h_snail":
+			pet.on_server(d)
 		"h_pie":
 			var a: HouseAvatar = me if nick.to_lower() == me.nick.to_lower() else others.get(nick.to_lower())
 			if a != null and a.place == place:
@@ -2274,6 +2441,7 @@ func _where(d: Dictionary) -> Walk:
 
 ## Another player goes: from where we show them; in a jump, when it is over.
 func _send_to(a: HouseAvatar, goal: Dictionary) -> void:
+	a.visible = true                     # it was on the head of one who has gone out, and has jumped off in time
 	if a.sits:
 		_get_off(a, goal)
 		return
@@ -2337,6 +2505,65 @@ func _make_fakes() -> void:
 		var p: Vector2 = Places.ALL[a.place]["start"] + Vector2(-170 - 160 * i, 20) * (1.0 if i < 2 else 0.3)
 		a.start(Walk.still(a.place, "floor", p), clock)
 		_bots[a.nick] = 2.0 + i * 1.3
+	if OS.get_cmdline_user_args().has("--house-push"):
+		_make_bather()
+	if OS.get_cmdline_user_args().has("--house-sofa"):
+		_make_sitter()
+
+
+## «--house-sofa» (the .bat of the user): one always sits on the sofa of the kitchen, to try everything with; taken away
+## from there it comes back.
+func _make_sitter() -> void:
+	var a := _avatar("Пупырка", _hero_face("lsp"), false)
+	others[a.nick.to_lower()] = a
+	a.dress(4)
+	a.set_meta("sitter", true)
+	a.place = "kitchen"
+	a.start(Walk.still("kitchen", "", Vector2.ZERO, "sofa2"), clock)
+
+
+func _sits_there(a: HouseAvatar) -> void:
+	if a.place != place or a.moving(clock) or a.has_meta("next") or not a.deed.is_empty() or a.carries != null or a.on_head != null or play.locked(a) or not play._of(a).is_empty() or _leader(a) != "" or _led(a) != "":
+		_bots[a.nick] = clock + 2.5
+		return
+	if clock < _bots.get(a.nick, 0.0) or a.walk.end["seat"].begins_with("sofa"):
+		return
+	for id: String in ["sofa2", "sofa3", "sofa1", "sofa4", "sofa5", "sofa6", "sofa7"]:
+		if _taken(id) == null and me.walk.end["seat"] != id:
+			_send_to(a, {"k": "seat", "id": id})
+			return
+
+
+## «--house-push» (the .bat of the user): one stands at the pond to be pushed in; it swims a little, comes out and stands
+## there again.
+const BATH := Vector2(985, 945)
+
+func _make_bather() -> void:
+	var a := _avatar("Ледышка", _hero_face("ice_king"), false)
+	others[a.nick.to_lower()] = a
+	a.dress(3)
+	a.set_meta("bather", 0)
+	a.place = "street"
+	a.start(Walk.still("street", "floor", Walk.nearest("street", "floor", BATH)), clock)
+
+
+func _bathes(a: HouseAvatar) -> void:
+	if a.place != place or a.moving(clock) or a.has_meta("next") or not a.deed.is_empty() or _leader(a) != "" or _led(a) != "":
+		_bots[a.nick] = clock + 1.6
+		return
+	if clock < _bots.get(a.nick, 0.0):
+		return
+	var n: int = a.get_meta("bather")
+	if a.walk.end["zone"] == "pond":
+		a.set_meta("bather", n + 1)
+		if n < 2:
+			_send_to(a, {"k": "go", "zone": "pond", "p": Walk.nearest("street", "pond", [Vector2(1240, 935), Vector2(1110, 915)][n])})
+			return
+	else:
+		a.set_meta("bather", 0)
+	var home := Walk.nearest("street", "floor", BATH)
+	if a.walk.end["zone"] == "pond" or a.walk.end["seat"] != "" or a.walk.end["p"].distance_to(home) > 6.0:
+		_send_to(a, {"k": "go", "zone": "floor", "p": home})
 
 
 ## Now and then one of them goes somewhere; those in other places only think about it.
@@ -2345,6 +2572,12 @@ func _bot_tick() -> void:
 		_bots[""] = clock + randf_range(9.0, 16.0)      # as if somebody threw ice up there
 		_jake_reaches()
 	for a: HouseAvatar in others.values():
+		if a.has_meta("bather"):
+			_bathes(a)
+			continue
+		if a.has_meta("sitter"):
+			_sits_there(a)
+			continue
 		if a.place == place and a.walk != null and a.walk.end["seat"] == "cold" and clock >= _bots.get(a.nick, INF) and not a.moving(clock):
 			# as a player does it: two knocks at the lid, the third opens it; at once when somebody holds it open
 			var knocks: int = a.get_meta("knocks", 0) + 1
@@ -2456,7 +2689,7 @@ func _bot_hands(a: HouseAvatar) -> bool:
 
 
 func _bot_may() -> bool:
-	return not busy and me.visible and me.walk != null and me.walk.exit == "" and me.walk.end["seat"] == "" and not me.moving(clock) and _leader(me) == "" and _led(me) == "" and _menu == null and _take.is_empty() and play._of(me).is_empty()
+	return not busy and me.visible and me.walk != null and me.walk.exit == "" and me.walk.end["seat"] == "" and not me.moving(clock) and _leader(me) == "" and _led(me) == "" and _menu == null and _take.is_empty() and play._of(me).is_empty() and not pet.mine() and not pet.busy()
 
 
 func _bot_in(a: HouseAvatar, to: String, exit_id: String, floor_ := 1) -> void:
@@ -2493,6 +2726,7 @@ class Ticker extends Node:
 		h._to_hand()
 		h._hold_hands()
 		h.play.tick()
+		h.pet.tick()
 		var up := []                     # who sits on a head moves after the one who carries them
 		for a in h.others.values():
 			if a.has_meta("next") and h.clock >= a.get_meta("next")["at"]:

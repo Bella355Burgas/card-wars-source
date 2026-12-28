@@ -484,6 +484,12 @@ func _go(zone: String, to: Vector2, turn := 0.0, moving := false) -> void:
 			for r: Array in link.get("rungs", []):
 				_climb(r, link.get("quick", 1.0), "", 0.16)
 			_jump(link["land"], lb, 1.0, "top" if link.get("leap", false) else "", 1.0, 0.2)
+			if link.get("leap", false):
+				# from that high it comes down flat on its face, lies there and gets up
+				legs[-1].merge({"flop": true, "locked": true})
+				legs[-1]["end"]["zone"] = b
+				_now["zone"] = b
+				_add({"kind": "flop", "locked": true, "side": signf(legs[-1]["b"].x - legs[-1]["a"].x)}, Limbs.FLOP)
 			if link.has("rungs"):
 				legs[-1]["show"] = true
 		_now["zone"] = b
@@ -601,7 +607,7 @@ func _leg(t: float) -> int:
 ## Where it is `t` seconds after the start: "p" its foot on the picture, "g" the floor line under it, "h" how high
 ## over what is under it, "d" its size, "turn", "squash", "z" ("" by the floor line), "leg" the number of the leg.
 func at(t: float) -> Dictionary:
-	if legs.is_empty() or t >= length or legs[_leg(t)]["kind"] == "rise":
+	if legs.is_empty() or t >= length or legs[_leg(t)]["kind"] in ["rise", "flop"]:
 		var e: Dictionary = end if legs.is_empty() or t >= length else legs[_leg(t)]["end"]
 		var s: Dictionary = Places.seat_of(place, e["seat"]) if e["seat"] != "" else {}
 		var on: String = s["on"] if s.has("on") else (Places.ALL[place]["zones"][e["zone"]].get("on", "") if s.is_empty() else "")

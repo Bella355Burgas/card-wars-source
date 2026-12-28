@@ -16,6 +16,7 @@ const Fridge = preload("res://scripts/ui/house/house_fridge.gd")
 const Lift = preload("res://scripts/ui/house/house_lift.gd")
 const Tv = preload("res://scripts/ui/house/house_tv.gd")
 const Neptr = preload("res://scripts/ui/house/house_neptr.gd")
+const Marcy = preload("res://scripts/ui/house/house_marcy.gd")
 const James = preload("res://scripts/ui/house/house_james.gd")
 const Night = preload("res://scripts/ui/house/house_night.gd")
 const Choice = preload("res://scripts/ui/house/house_choice.gd")
@@ -48,6 +49,7 @@ var fridge: Fridge = null
 var lift: Lift = null                # Jake in the rooms over the first floor
 var tv: Tv = null                    # the old computer of the store shows a match
 var neptr: Neptr = null
+var marcy: Marcy = null              # at the windows, some nights
 var james: James = null              # in the yard, now and then
 var james_at := -1.0                 # tests: his visit begins at this moment of the clock
 var night: Night = null              # the dark and the fires, when it is night where the player is
@@ -135,7 +137,7 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 					_die = node
 				if tree != null:
 					node.material = tree.art._mats[0]        # it is lit as the picture is
-		_fronts.append({"id": f["id"], "base": f["base"], "z": z, "node": node})
+		_fronts.append({"id": f["id"], "base": f["base"], "past": f.get("past", INF), "z": z, "node": node})
 		z += BAND
 	if data.has("swing"):
 		swing = Swing.new()
@@ -173,10 +175,13 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 	add_child(night)
 	if Night.ALL.has(place):             # by the tree it is always evening
 		night.setup(place, tex, data["size"], TOP, _z_of)
+		marcy = Marcy.new()
+		add_child(marcy)
+		marcy.setup(place, Night.ALL[place]["panes"], tex, data["size"])
 	if place == "kitchen":
 		var board := TreeSign.new()
 		add_child(board)
-		board.setup(TOP - 70, TOP + 13)
+		board.setup(TOP - 70, TOP + 13, [_z_of("trunk_a") + 1, _z_of("trunk_b") + 1])
 	players = Node2D.new()
 	add_child(players)
 	# what is past the edges of the picture is not there: the camera looks over them between two floors
@@ -200,7 +205,6 @@ func add_snail() -> void:
 	snail = Snail.new()
 	snail.setup(place)
 	add_child(snail)
-	snail.z_index = z_for({"p": snail.from, "g": (snail.from.y + snail.to.y) * 0.5, "z": ""})
 
 
 func _layer(draws: Callable, z: int) -> Node2D:
@@ -225,7 +229,7 @@ func z_for(s: Dictionary) -> int:
 	var row := clampi(int(s["g"] / data["size"].y * 150.0), 0, BAND - 4) + 2
 	var at := 0
 	for f: Dictionary in _fronts:
-		if s["g"] >= Places.base_at(f["base"], p.x):
+		if s["g"] >= Places.base_at(f["base"], p.x) or p.x > f["past"]:
 			at = f["z"]
 	if z.begins_with("over:"):
 		at = maxi(at, _z_of(z.trim_prefix("over:")))
@@ -641,6 +645,11 @@ func tick(now: float, delta := 0.0) -> void:
 		fridge.tick(now)
 	if snail != null:
 		snail.tick(now, delta)
+		if snail.visible:
+			snail.z_index = z_for({"p": snail.position, "g": snail._now["g"], "z": ""})
+	if marcy != null:
+		marcy.tick(-1.0 if night.amount < 0.6 else now - marcy.from if marcy.from >= 0.0 else Marcy.visit(Time.get_unix_time_from_system(), place))
+		night.set_fear(marcy.fear)
 	if james != null:
 		james.tick(now - james_at if james_at >= 0.0 else James.visit(Time.get_unix_time_from_system()), now)
 		if james.visible:

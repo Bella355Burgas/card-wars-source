@@ -45,7 +45,7 @@ func live() -> void:
 func _draw() -> void:
 	_k = size.x / 100.0
 	if bare:
-		call("_" + what)
+		call("_" + what if what != "stroke" else "_stroke_")
 		return
 	var box := StyleBoxFlat.new()
 	box.bg_color = PAPER.lightened(0.5) if over else PAPER
@@ -57,7 +57,7 @@ func _draw() -> void:
 	box.shadow_offset = Vector2(0, 3.0 * _k)
 	box.anti_aliasing_size = 0.8
 	draw_style_box(box, Rect2(Vector2.ZERO, size))
-	call("_" + what)
+	call("_" + what if what != "stroke" else "_stroke_")
 	# the frame once more: an arm that comes in from the side ends under it
 	box.draw_center = false
 	box.shadow_size = 0
@@ -317,6 +317,46 @@ func _snow() -> void:
 	draw_circle(Vector2(38, 42) * _k, 15.5 * _k, INK, true, -1.0, true)
 	draw_circle(Vector2(38, 42) * _k, 12.5 * _k, Color8(206, 226, 244), true, -1.0, true)
 	draw_circle(Vector2(36, 39) * _k, 9.0 * _k, Color.WHITE, true, -1.0, true)
+
+
+## The snail out of the playmat, `tall` of the 100, on this point.
+func _snail_on(at: Vector2, tall: float) -> void:
+	var tex: Texture2D = load("res://assets/house/snail.png")
+	var S = load("res://scripts/ui/house/house_snail.gd")
+	var k := tall / 190.0
+	for flat: Array in [S.BODY, S.ARM, S.SHELL]:
+		var on := []
+		var uv := PackedVector2Array()
+		for i in range(0, flat.size(), 2):
+			var p := Vector2(flat[i], flat[i + 1])
+			on.append(at + (p - S.FOOT) * k)
+			uv.append((p - S.CUT.position) / S.CUT.size)
+		draw_colored_polygon(_pts(on), Color.WHITE, uv, tex)
+		on.append(on[0])
+		draw_polyline(_pts(on), INK, 2.0 * _k, true)
+
+
+## To take the snail: two hands under it.
+func _snail() -> void:
+	_snail_on(Vector2(47, 74), 58.0)
+	_thin(Vector2(2, 66), Vector2(16, 88), Vector2(44, 82), BLUE)
+	_thin(Vector2(98, 66), Vector2(86, 88), Vector2(60, 82), BLUE)
+
+
+## To stroke it.
+func _stroke_() -> void:
+	_snail_on(Vector2(44, 88), 56.0)
+	_thin(Vector2(4, 12), Vector2(24, 14), Vector2(36, 42), BLUE)
+	_heart(Vector2(72, 24), 13.0)
+
+
+## To put it down.
+func _put() -> void:
+	_snail_on(Vector2(47, 60), 46.0)
+	_line(Vector2(12, 88), Vector2(88, 88), 5.0, INK)
+	_line(Vector2(50, 64), Vector2(50, 80), 5.0, INK)
+	_line(Vector2(42, 73), Vector2(50, 81), 5.0, INK)
+	_line(Vector2(58, 73), Vector2(50, 81), 5.0, INK)
 
 
 ## To say something.

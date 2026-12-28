@@ -82,6 +82,7 @@ func _initialize() -> void:
 	_ok("five", _last("c", "h_act") == {"op": "h_act", "k": "five", "nick": "a", "to": "b"})
 	room.handle("a", {"op": "h_act", "k": "game", "to": "b"}, t + 1100)
 	_ok("not too often", _last("c", "h_act")["k"] == "five")
+	t += 400                             # a clap takes its time, nobody begins another thing meanwhile
 	room.handle("a", {"op": "h_act", "k": "game", "to": "b"}, t + 2000)
 	got["b"].clear()
 	room.handle("a", {"op": "h_act", "k": "pick", "v": 2}, t + 2100)

@@ -13,6 +13,7 @@ const Limbs = preload("res://scripts/ui/house/house_limbs.gd")
 const HouseAvatar = preload("res://scripts/ui/house/house_avatar.gd")
 const UI = preload("res://scripts/ui/ui_kit.gd")
 const TouchInput = preload("res://scripts/ui/touch_input.gd")
+const DEEDS_ := HouseAvatar.DEEDS
 const NAMES := ["", "stone", "scissors", "paper"]      # each one beats the next, the last one the first
 const THINK := 15.0                  # seconds to choose, then nobody plays
 const MEET := 8.0                    # ... to come to each other
@@ -37,6 +38,16 @@ func stands(a: HouseAvatar) -> bool:
 	return a.walk != null and a.walk.end["seat"] == "" and a.walk.end["zone"] not in ["bed", "pond"] and a.on_head == null
 
 
+## Does it do something with another one now? Who comes to it waits.
+func busy(a: HouseAvatar) -> bool:
+	return not a.deed.is_empty() or not _of(a).is_empty()
+
+
+## Somebody else than we holds its hand or sits on its head.
+func taken(a: HouseAvatar) -> bool:
+	return [h._leader(a), h._led(a)].any(func(k): return k != "" and k != h._key(h.me))
+
+
 ## The water beside this one, INF: there is none near.
 func _water(a: HouseAvatar) -> Vector2:
 	if not Places.ALL[h.place]["zones"].has("pond") or a.walk == null or a.walk.end["zone"] != "floor" or not stands(a):
@@ -52,7 +63,9 @@ func can(a: HouseAvatar) -> Array:
 		return ["loose"]
 	if locked(a):
 		return ["snow"] if h.scene.tree != null else []
-	var all := ["hold"]
+	if not _of(a).is_empty() and _of(a) != _of(me):
+		return ["snow"] if h.scene.tree != null else []      # they play with somebody
+	var all := [] if taken(a) else ["hold"]
 	if h._led(me) == h._key(a):
 		all = ["loose"]
 	elif h._leader(me) == h._key(a):
@@ -60,7 +73,7 @@ func can(a: HouseAvatar) -> Array:
 	if a.on_head != null:
 		return []                        # up there nobody reaches them
 	all.append("five")
-	if a.carries == null and a.walk.end["zone"] != "bed":
+	if a.carries == null and not taken(a) and a.walk.end["zone"] != "bed":
 		all.append("head")
 	all.append_array(["hug", "game"])
 	if h.scene.tree != null:
@@ -96,8 +109,16 @@ func goal(what: String, a: HouseAvatar) -> Dictionary:
 	var me: HouseAvatar = h.me
 	var e: Dictionary = a.walk.end
 	if what == "push":
-		var by := (a.base - _water(a)).normalized()
-		return {"k": "go", "zone": "floor", "p": Walk.nearest(h.place, "floor", a.base + by * a.d * 0.98).round()}
+		# close beside them, on the side away from the water, a little nearer to us so that the arms are seen
+		var by := a.base - _water(a)
+		var side_ := signf(by.x) if absf(by.x) > a.d * 0.25 else signf(me.base.x - a.base.x + 0.01)
+		var best := Vector2.INF
+		for x: float in [side_, -side_]:
+			var to := a.base + Vector2(x * 0.82, 0.08) * a.d
+			var p := Walk.nearest(h.place, "floor", to).round()
+			if best == Vector2.INF or p.distance_to(to) + a.d * 0.3 < best.distance_to(a.base + Vector2(side_ * 0.82, 0.08) * a.d):
+				best = p
+		return {"k": "go", "zone": "floor", "p": best}
 	if what == "game" and not stands(a):
 		# they come down to us
 		var from: Vector2 = Places.seat_of(h.place, e["seat"])["from"] if e["seat"] != "" else e["p"]
@@ -115,7 +136,7 @@ func near(what: String, a: HouseAvatar, tries: int) -> bool:
 		return false
 	if what == "push":
 		var w := _water(a)
-		return w != Vector2.INF and h._gap(me, a) < 1.7 and (a.base - w).dot(me.base - a.base) > 0.0
+		return w != Vector2.INF and h._gap(me, a) < (1.0 if tries < 2 else 1.7) and absf(me.base.x - a.base.x) > a.d * (0.5 if tries < 3 else 0.0)
 	if what == "game":
 		return stands(me) and (tries > 0 if not stands(a) else h._gap(me, a) < 1.8)
 	return h._gap(me, a) < (1.45 if tries < 1 else 2.0) and (absf(me.base.x - a.base.x) > a.d * 0.45 or tries > 1)
@@ -125,10 +146,12 @@ func near(what: String, a: HouseAvatar, tries: int) -> bool:
 func ask(what: String, a: HouseAvatar) -> void:
 	match what:
 		"hold":
-			h._join_hands(h._key(h.me), h._key(a))
+			if not h._joined:
+				h._join_hands(h._key(h.me), h._key(a))
 			h._send({"op": "h_hand", "to": a.nick})
 		"head":
-			h._join_hands(h._key(a), h._key(h.me), true)
+			if not h._joined:
+				h._join_hands(h._key(a), h._key(h.me), true)
 			h._send({"op": "h_hand", "to": a.nick, "h": true})
 		_:
 			if h._joined:
@@ -140,14 +163,22 @@ func ask(what: String, a: HouseAvatar) -> void:
 # ================================================================ it happens
 
 func act(what: String, a: HouseAvatar, b: HouseAvatar, tries := 0) -> void:
-	if not is_instance_valid(a) or not is_instance_valid(b) or a == b or a.walk == null or b.walk == null or a.place != h.place or b.place != h.place:
+	if not is_instance_valid(a) or not is_instance_valid(b) or a == b or a.walk == null or b.walk == null or a.place != h.place or b.place != h.place or not a.is_inside_tree() or not b.is_inside_tree():
 		return
-	if what != "game" and tries < 8 and [a, b].any(func(x): return x.moving(h.clock) or x.has_meta("next")):
+	if not h._joined and tries == 0 and (busy(a) or busy(b)):
+		return                           # somebody was the first (online the server sees to it)
+	var full: bool = [a, b].any(func(x): return x.held != null)      # the snail is put down first
+	if h.me in [a, b]:
+		h.pet.hands_free()
+	if full and tries < 18 or what != "game" and [a, b].any(func(x): return x.moving(h.clock) or x.has_meta("next") or DEEDS_.has(x.deed.get("k"))):
 		# the message of what they do is here a little before our picture of them has come to the other one
-		_later(0.12, func(): act(what, a, b, tries + 1))
+		if tries < (18 if full else 12):
+			_later(0.12, func():
+				if is_instance_valid(a) and is_instance_valid(b):
+					act(what, a, b, tries + 1))
+		return                           # one of them has gone away: the other one does not do it alone
+	if what != "game" and (h._gap(a, b) > 2.6 or a.on_head != null or b.on_head != null):
 		return
-	if not h._joined and (locked(a) or locked(b)):
-		return                           # (online the server sees to it)
 	if what == "game":
 		_begin(a, b)
 		return
@@ -163,6 +194,8 @@ func act(what: String, a: HouseAvatar, b: HouseAvatar, tries := 0) -> void:
 	match what:
 		"five":
 			_later(0.4, func():
+				if not _both(a, b, what):
+					return
 				var right := b.base.x > a.base.x
 				var at: Vector2 = (a.position + a.limbs.hand_at(right) + b.position + b.limbs.hand_at(not right)) * 0.5
 				_fly("clap", at, a.d * 0.75, 0.45, 0.3, 1.0)
@@ -171,11 +204,13 @@ func act(what: String, a: HouseAvatar, b: HouseAvatar, tries := 0) -> void:
 			UI.sfx("floop", 0.05, loud - 6.0)
 			for i in 5:
 				_later(0.7 + i * 0.4, func():
+					if not _both(a, b, what):
+						return
 					var at: Vector2 = (a.base + b.base) * 0.5 + Vector2(a.d * [0.15, -0.3, 0.3, -0.1, 0.2][i], -a.d * 1.15)
 					_fly("love", at, a.d * [0.42, 0.3, 0.34, 0.4, 0.3][i], 1.1, 0.4, 1.0, Vector2(0, -a.d * 0.9)))
 		"push":
 			_later(SHOVE, func():
-				if b.place != h.place or b.walk == null or _water(b) == Vector2.INF:
+				if not is_instance_valid(a) or not is_instance_valid(b) or b.place != h.place or b.walk == null or _water(b) == Vector2.INF:
 					return
 				UI.sfx("floop", 0.05, loud)
 				b.bounce(h.clock)
@@ -183,16 +218,23 @@ func act(what: String, a: HouseAvatar, b: HouseAvatar, tries := 0) -> void:
 					shoved(a, b))
 
 
+## Are the two still at it?
+func _both(a, b, what: String) -> bool:
+	return is_instance_valid(a) and is_instance_valid(b) and a.deed.get("k", "") == what and b.deed.get("k", "") == what
+
+
 ## Into the water, away from the one who has pushed it: its own game says where to.
 func shoved(a: HouseAvatar, b: HouseAvatar) -> void:
 	var w := _water(b)
-	var p := Walk.nearest(h.place, "pond", w + (w - a.base).normalized() * b.d * 1.1).round()
+	var p := Walk.nearest(h.place, "pond", w + ((w - b.base).normalized() + (b.base - a.base).normalized() * 0.6).normalized() * b.d * 1.2).round()
 	h._thrown(b, {"k": "hit", "zone": "pond", "p": p})
 
 
 func _pose(what: String, a: HouseAvatar, b: HouseAvatar) -> void:
 	if a.moving(h.clock) or a.on_head != null:
 		return
+	if a.deed.get("with") != b:
+		a.undo()                         # the one from before does not go on alone
 	var free := [1.0 if stands(a) or a.walk.end["zone"] == "pond" else 0.0, 1.0 if stands(b) or b.walk.end["zone"] == "pond" else 0.0]
 	if what == "push":
 		free[1] = 0.0
@@ -270,8 +312,14 @@ func tick() -> void:
 		var mine: bool = h.me in [a, b]
 		var still: bool = not a.moving(h.clock) and not b.moving(h.clock) and not a.has_meta("next") and not b.has_meta("next") and (not mine or h._next.is_empty())
 		if not g["ready"]:
-			if still and stands(a) and stands(b):
+			if still and stands(a) and stands(b) and h._gap(a, b) < 2.3:
 				_ready_(g)
+			elif still and (a == h.me or not h._joined) and h.clock > g.get("comes", 0.0) and h.clock - g["at"] > 0.4:
+				# the other one has gone a little way meanwhile: after them
+				g["comes"] = h.clock + 1.0
+				var to: Dictionary = h._beside({"k": "go", "zone": b.walk.end["zone"], "p": b.walk.end["p"]}, b, a)
+				to["w"] = true
+				h._led_goes(a, to)
 			elif h.clock - g["at"] > MEET:
 				if mine:
 					h._send({"op": "h_act", "k": "stop"})
@@ -360,11 +408,17 @@ func _chosen(g: Dictionary, i: int, n: int) -> void:
 
 
 ## Both have chosen: three shakes, the squares jump out, one of them wins.
-func fight(a: HouseAvatar, b: HouseAvatar, v: Array) -> void:
+func fight(a: HouseAvatar, b: HouseAvatar, v: Array, tries := 0) -> void:
 	var g := _of(a)
 	if g.is_empty() or not b in [g["a"], g["b"]] or v.size() != 2 or not v.all(func(n): return n is int and n >= 1 and n <= 3):
 		return
 	if not g["ready"]:
+		if tries < 12 and (a.moving(h.clock) or b.moving(h.clock) or a.has_meta("next") or b.has_meta("next")):
+			# in our picture they are not yet with each other
+			_later(0.12, func():
+				if is_instance_valid(a) and is_instance_valid(b):
+					fight(a, b, v, tries + 1))
+			return
 		_ready_(g)
 	if g["a"] != a:
 		v = [v[1], v[0]]

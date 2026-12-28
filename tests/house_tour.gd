@@ -19,7 +19,7 @@ func _run() -> void:
 	h.bats = 0.0
 	h.night_is = 1.0 if part in ["5", "6", "7"] else 0.0
 	h.Scene.Neptr.off = part not in ["2", "5"]
-	h._snail_in = "store"
+	load("res://scripts/ui/house/house_snail.gd").shift = 420.0 * 1001.4 - fmod(Time.get_unix_time_from_system(), 3360.0) + 420.0 * 7.0
 	h.open()
 	await h.entered
 	h.me.set_player("Финн", _face(0), true)

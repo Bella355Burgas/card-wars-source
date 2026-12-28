@@ -169,6 +169,41 @@ func _play() -> void:
 		await _wait(22.0)
 		print("TREE %s %s: calm again" % ["ok  " if h._here().all(func(a): return not a.scared) else "FAIL", nick])
 		return
+	if _arg("snail") != "":
+		# a takes the snail, strokes it and puts it down; b tries to take it too; all see the same one
+		var a = h.me if _arg("role") == "a" else h.others["аня"]
+		var S_ = h.scene.snail
+		S_.shift = float(_arg("snail"))
+		var t0 := Time.get_ticks_msec()
+		var before := func(sec: float) -> bool: return Time.get_ticks_msec() - t0 < sec * 1000.0
+		var says := func(what: String, good: bool, more := "") -> void:
+			print("ACTS %s %s: %s %s" % ["ok  " if good else "FAIL", nick, what, more])
+		await _wait(0.3)
+		says.call("the snail is there", S_.visible, str(S_.position))
+		if _arg("role") == "a":
+			h.pet.fetch()
+		while before.call(9.0):
+			await process_frame
+		says.call("a has it", a.held != null and not S_.visible, str(h.pet.state))
+		if _arg("role") == "a":
+			h.pet.stroke(h.me)
+		if _arg("role") == "b":
+			h._send({"op": "h_snail", "k": "take", "p": "street"})
+		var stroked := false
+		while before.call(12.0):
+			stroked = stroked or a.limbs.stroke_until > h.clock
+			await process_frame
+		says.call("... strokes it, nobody else gets it", stroked and a.held != null)
+		if _arg("role") == "a":
+			h.go({"k": "go", "zone": "floor", "p": Walk_.nearest("street", "floor", Vector2(1240, 1010)).round()})
+		while before.call(19.0):
+			await process_frame
+		if _arg("role") == "a":
+			h.pet.put()
+		while before.call(20.5):
+			await process_frame
+		says.call("down again", a.held == null and S_.visible and S_.position.distance_to(a.position) < a.d * 1.8, "%s %s %s" % [S_.position, a.position, snappedf(h.pet.state["pause"], 0.1)])
+		return
 	if OS.get_cmdline_user_args().has("--acts"):
 		# a does it all with b in the yard; c watches
 		var a = h.me if _arg("role") == "a" else h.others["аня"]

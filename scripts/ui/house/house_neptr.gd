@@ -707,7 +707,7 @@ func _bakes(q: float, number_: int, for_ = null) -> void:
 		var tip := PRONGS.rotated(0.4) * 1.1
 		_done["from"] = position + ((PIVOT if _way > 0.0 else BACK) - FOOT + Vector2(tip.x * _way, tip.y)) * k
 		says.call("throw")
-	if q >= LAUGHS and _done.has("hit") and hash("laugh %d" % number_) % 10 < 4:
+	if q >= LAUGHS and _done.has("hit"):
 		_once("laugh", true)
 
 

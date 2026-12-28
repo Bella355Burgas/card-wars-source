@@ -1047,7 +1047,7 @@ func _james() -> void:
 			h._called = -1.0
 			h.scene.james_at = h.clock - h.scene.James.SHOUTS[i] - 0.1
 			await _wait(0.6)
-			_ok("%s: shout %d is heard" % [place, i + 1], h._called == h.scene.James.SHOUTS[i] and h._voice != null and (h._voice.playing or not h.m.get_node("/root/Sfx").voices_on))
+			_ok("%s: shout %d is heard" % [place, i + 1], h._called == h.scene.James.SHOUTS[i] and not h._voices.is_empty() and (h._voices.values().any(func(v): return v.playing) or not h.m.get_node("/root/Sfx").voices_on))
 		await _shot("shout_" + place)
 	_ok("he does not shout in the middle", h.scene.James.SHOUTS.size() == 2)
 	h._change("tree", "back")
@@ -1056,7 +1056,7 @@ func _james() -> void:
 	h._called = -1.0
 	h.scene.james_at = h.clock - h.scene.James.SHOUTS[0] - 0.1
 	await _wait(0.6)
-	_ok("not by the New Year tree", not h._voice.playing and not h.root.get_children().any(func(c): return c is Label and c.visible and c.text.contains("БАКСТЕР")))
+	_ok("not by the New Year tree", not h._voices.values().any(func(v): return v.playing) and not h.root.get_children().any(func(c): return c is Label and c.visible and c.text.contains("БАКСТЕР")))
 	var n := 0
 	for i in 4000:
 		n += 1 if h.scene.James.visit(1.8e9 + i * 37.0) >= 0.0 else 0
@@ -1108,6 +1108,7 @@ func _neptr() -> void:
 			await _until(func(): return h.clock >= t0 + t)
 			await _shot("neptr_%s_%.2f" % [place, t])
 		_ok(place + ": somebody has a pie in the face", h.scene.neptr._done.has("hit"))
+		_ok(place + ": he laughs", await _until(func(): return h.scene.neptr._done.has("laugh"), 2.0) and h._voices.has("res://assets/house/neptr_laugh.wav"))
 		_ok(place + ": nobody was moved by it", a.walk.end["p"] == Places.ALL[place]["start"])
 		var ne = h.scene.neptr
 		await _until(func(): return not ne.visible, 6.0)
@@ -1615,8 +1616,11 @@ func _jake() -> void:
 	var s: Dictionary = h.me.walk.end
 	_ok("we stand on the floor of the kitchen", s["zone"] == "floor" and Walk.is_free("kitchen", "floor", s["p"]), str(s))
 	what = "snail"
-	if h.scene.snail == null:
-		h.scene.add_snail()
+	var Sn = h.scene.Snail
+	Sn.off = false
+	Sn.shift = 0.0
+	Sn.shift = 420.0 * (posmod(2 - Sn.number(h.pet.unix()), 8)) + 210.0 - fposmod(h.pet.unix(), 420.0)
+	await _wait(0.3)
 	var was: Vector2 = h.scene.snail.position
 	await _wait(1.2)
 	_ok("the snail crawls", was.distance_to(h.scene.snail.position) > 0.5, str(h.scene.snail.position))
@@ -1626,12 +1630,14 @@ func _jake() -> void:
 	await _shot("snail_0")
 	await _tap(h.scene.snail.position + Vector2(0, -20))
 	await _wait(0.5)
-	_ok("a click: into the shell, and we stay", not h.scene.snail._body.visible and h.me.position == stood)
+	_ok("a click: into the shell, and we go for it", not h.scene.snail._body.visible and (h.me.position != stood or h.pet.mine()))
 	await _shot("snail_1")
-	await _wait(2.1)
+	_ok("we have it", await _until(func(): return h.pet.mine(), 12.0))
+	await _wait(4.5)
 	await _shot("snail_2")
-	await _wait(1.9)
-	_ok("it is out again", h.scene.snail._body.visible)
+	_ok("it is out again", h.me.held != null and h.me.held._body.visible, "%s %s" % [h.pet.state, h.me.walk.end])
+	h.pet.put()
+	await _wait(1.0)
 
 
 func _frames() -> void:

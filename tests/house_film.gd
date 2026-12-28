@@ -35,7 +35,7 @@ func _to(p: Vector2, place: String) -> void:
 
 
 func _run() -> void:
-	main.house._snail_in = "store"
+	load("res://scripts/ui/house/house_snail.gd").shift = 420.0 * 1001.4 - fmod(Time.get_unix_time_from_system(), 3360.0) + 420.0 * 7.0
 	create_timer(120.0).timeout.connect(quit)
 	await _wait(0.3)
 	main.social.set_process(false)

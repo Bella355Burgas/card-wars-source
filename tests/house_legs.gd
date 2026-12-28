@@ -16,11 +16,12 @@ func _run() -> void:
 	h.bats = 0.0
 	h.night_is = 0.0
 	h.Scene.Neptr.off = true
+	h.Scene.Snail.off = true
 	h.open()
 	await h.entered
 	h.me.set_player("Финн", _face(0), true)
 
-	var floor_ := {"walk": "living", "ladder": "living", "trunk": "living", "yard": "street", "swing": "street", "seats": "street", "bored": "living", "ice": "kitchen", "store": "kitchen", "hands": "living", "colors": "living", "settings": "living", "bed": "bedroom", "gait": "living", "stove": "living", "fall": "bedroom", "root": "bedroom", "over": "bedroom", "dive": "street", "many": "living", "five": "living", "head": "living", "game": "living", "push": "street", "off": "kitchen", "pond": "street", "nysign": "kitchen", "board": "kitchen", "squares": "living", "tree": "tree", "rug": "tree", "snow": "tree", "fire": "tree", "king": "tree", "crowd": "tree", "throws": "tree", "opens": "tree", "guest": "tree", "switch": "kitchen"}
+	var floor_ := {"walk": "living", "ladder": "living", "trunk": "living", "yard": "street", "swing": "street", "seats": "street", "bored": "living", "ice": "kitchen", "store": "kitchen", "hands": "living", "colors": "living", "settings": "living", "bed": "bedroom", "gait": "living", "stove": "living", "fall": "bedroom", "root": "bedroom", "over": "bedroom", "dive": "street", "many": "living", "five": "living", "head": "living", "game": "living", "push": "street", "off": "kitchen", "pond": "street", "nysign": "kitchen", "board": "kitchen", "squares": "living", "tree": "tree", "rug": "tree", "snow": "tree", "fire": "tree", "king": "tree", "crowd": "tree", "throws": "tree", "opens": "tree", "guest": "tree", "switch": "kitchen", "snail": "kitchen", "bather": "street", "grab": "kitchen", "passage": "kitchen"}
 	h._change(floor_[part], {"living": "boards", "street": "door", "kitchen": "trunk", "bedroom": "boards", "tree": "back"}[floor_[part]])
 	await _wait(0.6)
 	await _rest()
@@ -536,6 +537,39 @@ func _do_game() -> void:
 	await _shot("from_sofa")
 
 
+## The one who stands at the pond in the .bat: push it, it swims, comes out and stands there again.
+func _do_bather() -> void:
+	h.fakes = true
+	h._bots = {"": INF}
+	h._make_bather()
+	var a = h.others["ледышка"]
+	if a.get_parent() == null:
+		h._enter(a, "street")
+		a.start(Walk.still("street", "floor", Walk.nearest("street", "floor", h.BATH)), h.clock)
+	h.me.start(Walk.still("street", "floor", Walk.nearest("street", "floor", Vector2(860, 985))), h.clock)
+	await _wait(0.6)
+	var home: Vector2 = a.position
+	h.cam_hold = true
+	h.zoom = 4.0
+	h.cam = home + Vector2(60, -20)
+	h._apply_camera()
+	for n in 2:
+		_ok("push %d" % n, await _square(a, "push"))
+		await _until(func(): return h.me.deed.get("k", "") == "push", 8.0)
+		_ok("close to it", h.me.position.distance_to(a.position) < a.d * 1.0, "%.2f" % (h.me.position.distance_to(a.position) / a.d))
+		await _moments("bather%d" % n, func(): return home - Vector2(15, 30), 32, 0.055, 480, 8)
+		_ok("in the water", a.walk.end["zone"] == "pond")
+		if n == 0:
+			await _moments("swims", func():
+				h.cam = a.position
+				h._apply_camera()
+				return a.position - Vector2(0, 15), 32, 0.16, 300, 8)
+			h.cam = home + Vector2(60, -20)
+			h._apply_camera()
+		await _until(func(): return a.walk.end["zone"] == "floor" and not a.moving(h.clock), 20.0)
+		_ok("there again", a.position.distance_to(home) < 8.0, str(a.position))
+
+
 func _do_push() -> void:
 	var a = await _two("street", Vector2(1000, 960), Vector2(-260, 40))
 	await _tap(a.middle(), MOUSE_BUTTON_RIGHT)
@@ -611,7 +645,25 @@ func _do_stove() -> void:
 	await _moments("warm", func(): return h.me.position - Vector2(0, 20), 16, 0.27, 260, 8)
 	await _until(func(): return h.me.walk.end["seat"] == "", 4.0)
 	_ok("off it", h.me.walk.legs[0].has("yelp"))
-	await _moments("runs", func(): return Vector2(915, 560), 40, 0.09, 400, 8)
+	# the flame stays at one point of its back: from frame to frame it moves against the avatar only a little
+	var last := Vector2.INF
+	var jump := 0.0
+	var flips := 0
+	var over := false
+	var most: float = h.clock + 1.7
+	while h.clock < most:
+		await process_frame
+		var f: Node2D = h.me._fire
+		if f == null:
+			continue
+		var at_: Vector2 = f.position - h.me.limbs._pose["mid"] * h.me.d
+		if last != Vector2.INF:
+			jump = maxf(jump, at_.distance_to(last) / h.me.d)
+			flips += int(over != (f.get_index() > h.me.limbs.front.get_index()))
+		last = at_
+		over = f.get_index() > h.me.limbs.front.get_index()
+	_ok("the flame does not jump", last != Vector2.INF and jump < 0.1 and flips <= 4, "%.3f %d" % [jump, flips])
+	await _moments("runs", func(): return h.me.position - Vector2(0, 40), 40, 0.05, 260, 8)
 	h.go({"k": "seat", "id": "sofa1"})
 	_ok("nobody can stop it", h.me.walk.end["seat"] == "" and h.me.moving(h.clock))
 	await _shot("room")
@@ -1052,3 +1104,192 @@ func _do_switch() -> void:
 	h._change("living", "boards")
 	await _wait(0.6)
 	_ok("in the next place too", h.scene.night.amount > 0.99)
+
+
+## The clock of the snail: into the middle of its stay in the kitchen.
+func _snail_here(second := 210.0, n := 2) -> void:
+	var Sn = h.Scene.Snail
+	Sn.off = false
+	Sn.shift = 0.0
+	Sn.shift = Sn.SLOT * posmod(n - Sn.number(h.pet.now_()["t"]), 8) + second - fposmod(h.pet.now_()["t"], Sn.SLOT)
+
+
+## One click: it hides, we take it at once and it comes out in our hands. In all places, also from a wall and when we
+## stand before it.
+func _do_grab() -> void:
+	for x: Array in [["kitchen", "trunk", 2], ["living", "boards", 3], ["store", "door", 1], ["bedroom", "boards", 4], ["street", "door", 0]]:
+		if h.place != x[0]:
+			h._change(x[0], x[1])
+			await _wait(0.8)
+			await _rest()
+		for second: float in [210.0, 330.0, 415.5, 3.0]:
+			if x[2] == 4 and second == 3.0:
+				continue
+			h.pet.state["walk"] = 0.0
+			h.pet.state["at"] = -1.0
+			_snail_here(second, x[2])
+			await _wait(0.2)
+			var s = h.scene.snail
+			var before := second == 330.0
+			if not before:
+				h.me.start(Walk.still(x[0], "floor", Walk.nearest(x[0], "floor", s.position + Vector2(-190, 10))), h.clock)
+			else:
+				h.me.start(Walk.still(x[0], "floor", Walk.nearest(x[0], "floor", s.position + Vector2(0, 8))), h.clock)
+				await _wait(0.4)
+			var name := "%s %.0f" % [x[0], second]
+			await _tap(s.position - Vector2(0, s.SPOTS[x[0]][2] * 0.4))
+			await _wait(0.3)
+			_ok(name + " hides", s.shy(h.clock) or h.pet.mine(), str(s.position))
+			var out := [false]
+			var got := await _until(func():
+				out[0] = out[0] or not s.shy(h.clock) and not h.pet.mine()
+				return h.pet.mine(), 12.0)
+			_ok(name + " taken, in its shell till then", got and not out[0], "%s we %s" % [s.position, h.me.position])
+			if not got:
+				continue
+			_ok(name + " still hidden", h.me.held.shy(h.clock))
+			if second == 210.0:
+				_ok(name + " looks out in our hands", await _until(func(): return not h.me.held.shy(h.clock), 5.0))
+			h.pet.put()
+			await _wait(0.1)
+
+
+## One takes the snail, walks with it, strokes it, puts it down; it crawls back and on.
+func _do_snail() -> void:
+	var Sn = h.Scene.Snail
+	_snail_here()
+	await _wait(0.4)
+	var s = h.scene.snail
+	_ok("it is here", s.visible, str(s.position))
+	if not main.phone_layout:
+		await _tap(s.position + Vector2(0, -20))
+		await _wait(0.3)
+		_ok("the left button does not take it", h._menu == null and not h.pet.busy() and not h.pet.mine())
+		await _rest()
+	await _tap(s.position + Vector2(0, -20), MOUSE_BUTTON_RIGHT)
+	await _wait(0.2)
+	_ok("one square", h._menu != null and h._menu.get_child_count() == 1)
+	await _shot("take")
+	var b: Control = h._menu.get_child(0)
+	await _tap(h.world.transform.affine_inverse() * (b.global_position + b.size * 0.5))
+	_ok("we have it", await _until(func(): return h.pet.mine(), 9.0))
+	# not from one frame to the next: down to it and up with it
+	var last: Vector2 = s.position
+	var hop := 0.0
+	while h.me.lifts(h.clock) > 0.0:
+		await process_frame
+		var on: Vector2 = h.me.position + h.me.held.position
+		hop = maxf(hop, on.distance_to(last))
+		last = on
+	_ok("it does not jump into the hands", hop < h.me.d * 0.3, "%.1f" % hop)
+	var there: Vector2 = Sn.where("kitchen", h.pet.state["tt"])["p"]
+	await _moments("takes", func(): return h.me.position - Vector2(0, 20), 16, 0.28, 260, 8)
+	_ok("only one", not s.visible and h.me.held != null)
+	h.go({"k": "go", "zone": "floor", "p": Vector2(960, 650)})
+	await _moments("walks", func(): return h.me.position - Vector2(0, 20), 16, 0.1, 260, 8)
+	await _rest()
+	# to and fro over the shell
+	for i in 14:
+		var e := InputEventMouseMotion.new()
+		e.position = h.world.transform * (h.me.position + h.me.held.position + Vector2(14.0 * (1 if i % 2 else -1), -h.me.d * 0.22))
+		h._input(e)
+		await process_frame
+	_ok("stroked", h.me.limbs.stroke_until > h.clock)
+	await _moments("strokes", func(): return h.me.position - Vector2(0, 30), 16, 0.12, 260, 8)
+	# to the sofa: first it is put down, then we go
+	h.go({"k": "seat", "id": "sofa2"})
+	await _until(func(): return not h.pet.mine(), 3.0)
+	_ok("put down, and we still stand", h.me.held != null and not h.me.moving(h.clock) and h.me.walk.end["seat"] == "")
+	await _until(func(): return h.me.walk.end["seat"] == "sofa2", 3.0)
+	_ok("with empty hands to the sofa", h.me.held == null and s.visible and s.position.distance_to(h.me.base) < 140.0, "%s %s" % [s.position, h.me.base])
+	await _rest()
+	h.go({"k": "go", "zone": "floor", "p": Vector2(960, 650)})
+	await _rest()
+	h.pet._take(h.me)
+	await _wait(1.5)
+	await _tap(h.me.middle(), MOUSE_BUTTON_RIGHT)
+	await _wait(0.2)
+	_ok("three squares", h._menu != null and h._menu.get_child_count() == 3)
+	await _shot("menu")
+	b = h._menu.get_child(1)
+	await _tap(h.world.transform.affine_inverse() * (b.global_position + b.size * 0.5))
+	await _wait(0.9)
+	_ok("down on the floor", not h.pet.mine() and s.visible and s.position.distance_to(h.me.base) < 130.0, str(s.position))
+	await _shot("down")
+	await _wait(6.0)
+	await _shot("crawls")
+	_ok("its clock stands", absf(h.pet.now_()["t"] - h.pet.state["tt"]) < 0.01)
+	h.pet.state["at"] -= h.pet.state["walk"]
+	h.pet.state["pause"] -= h.pet.state["walk"]
+	await _wait(0.1)
+	_ok("then it goes on from there", s.position.distance_to(there) < 45.0, "%s %s" % [s.position, there])
+	# as big as the one who holds it wants, near and far
+	h.pet._take(h.me)
+	for to: Vector2 in [Vector2(960, 590), Vector2(960, 860)]:
+		h.go({"k": "go", "zone": "floor", "p": Walk.nearest("kitchen", "floor", to)})
+		await _wait(1.3)
+		await _rest()
+		_ok("half of us at %s" % to, absf(h.me.held.scale.y * Sn.TALL / h.me.d - 0.5) < 0.01, "%.1f %.1f" % [h.me.held.scale.y * Sn.TALL, h.me.d])
+	# down with both hands and up again
+	h.zoom = 1.5
+	h.cam_hold = true
+	h.cam = h.me.position - Vector2(0, 40)
+	h._apply_camera()
+	h.pet.put()
+	await _moments("lay", func(): return h.me.position - Vector2(0, 35), 16, 0.065, 360, 8)
+	_ok("on the floor", s.visible and h.me.held == null)
+	h.pet.fetch()
+	await _until(func(): return h.me.held != null)
+	await _moments("lift", func(): return h.me.position - Vector2(0, 35), 24, 0.055, 360, 8)
+	h.cam_hold = false
+	h.zoom = 1.0
+	# the squares go away with every choice
+	await _wait(1.0)
+	h._ask_pet()
+	await _wait(0.1)
+	b = h._menu.get_child(0)
+	await _tap(h.world.transform.affine_inverse() * (b.global_position + b.size * 0.5))
+	await _wait(0.1)
+	_ok("stroked, and no squares", h._menu == null and h.me.limbs.stroke_until > h.clock)
+	h.pet.put()
+	await _wait(1.0)
+	# out of the place it is put down
+	h.pet._take(h.me)
+	await _wait(0.3)
+	h.go({"k": "exit", "id": "trunk"})
+	await _until(func(): return h.me.walk.exit != "", 6.0)
+	_ok("nobody takes it away", not h.pet.mine() and h.pet.state["who"] == "" and h.me.held == null and s.visible)
+	await _until(func(): return h.place == "living" and not h.busy)
+	_ok("not two of them", not h.scene.snail.visible)
+	# the ways in and out, in all places
+	for n in 5:
+		var place: String = Sn.CHAIN[n]
+		for up in ([1] if n == 0 else [-1, 1] if n < 4 else [-1]):
+			var gate: Array = Sn._gate(n, n + up)
+			_ok("%s: %s is floor" % [place, gate[0]], Walk.nearest(place, "floor", gate[0]).distance_to(gate[0]) < 14.0, str(Walk.nearest(place, "floor", gate[0])))
+	for x: Array in [["kitchen", "trunk", 2], ["living", "boards", 3], ["store", "door", 1], ["bedroom", "boards", 4], ["street", "door", 0]]:
+		h._change(x[0], x[1])
+		h.pet.state["walk"] = 0.0
+		h.pet.state["at"] = -1.0
+		for second: float in [414.8, 330.0]:
+			_snail_here(second, x[2])
+			await _wait(0.7)
+			_ok("%s %.0f" % [x[0], second], h.scene.snail.visible)
+			await _shot("%s_%.0f" % [x[0], second])
+
+
+## Into the passage: over the far string of lamps, behind the near trunk.
+func _do_passage() -> void:
+	h.night_is = 0.0
+	h._dark(true)
+	h.me.start(Walk.still("kitchen", "floor", Vector2(985, 540)), h.clock)
+	await _wait(0.4)
+	await _shot("day")
+	h.go({"k": "exit", "id": "tree"})
+	await _moments("in", func(): return Vector2(1090, 350), 16, 0.09, 330, 8)
+	await _until(func(): return h.place == "tree")
+	h._change("kitchen", "tree")
+	h.night_is = 1.0
+	h._dark(true)
+	await _moments("out", func(): return Vector2(1090, 350), 16, 0.09, 330, 8)
+	await _shot("night")

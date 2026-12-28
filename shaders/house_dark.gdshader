@@ -8,10 +8,12 @@ uniform vec3 ambient = vec3(0.3);
 uniform vec3 warm = vec3(1.0, 0.8, 0.5);
 uniform vec3 cool = vec3(0.45, 0.6, 0.95);
 uniform float night = 0.0;
+uniform float fear = 0.0;
 varying flat vec2 fire;
 
 void vertex() {
 	fire = vec2(0.93 + 0.045 * sin(TIME * 7.3) + 0.03 * sin(TIME * 12.7 + 1.0), 0.93 + 0.04 * sin(TIME * 6.1 + 2.0) + 0.03 * sin(TIME * 14.9));
+	fire *= 1.0 - fear * (0.66 + 0.1 * sin(TIME * 31.0) + 0.06 * sin(TIME * 47.0));
 }
 
 void fragment() {

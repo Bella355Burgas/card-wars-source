@@ -32,7 +32,7 @@ const ALL := {
 			[Vector2(610, 75), 19.0], [Vector2(631, 69), 24.0], [Vector2(657.4, 86), 20.0], [Vector2(677.8, 118), 18.0]],
 		"panes": [Rect2(1113, 72, 34, 42), Rect2(1098, 220, 56, 74)],
 		"halo": [[Vector2(150, 215), 170.0, 0.5], [Vector2(645, 80), 110.0, 0.45]],
-		"lights": [[Vector2(155, 260), 470.0, 0.75, 0, 0.9], [Vector2(150, 230), 190.0, 0.6, 0, 1.2], [Vector2(650, 130), 400.0, 0.7, 1, 0.9], [Vector2(645, 100), 130.0, 0.6, 1, 1.0], [Vector2(790, 340), 230.0, 0.3, 1, 0.5], [Vector2(1128, 258), 120.0, 0.55, 2, 1.0], [Vector2(1130, 93), 60.0, 0.5, 2, 1.0]]},
+		"lights": [[Vector2(155, 260), 470.0, 0.75, 0, 0.9], [Vector2(150, 230), 190.0, 0.6, 0, 1.2], [Vector2(650, 130), 400.0, 0.7, 1, 0.9], [Vector2(645, 100), 130.0, 0.6, 1, 1.0], [Vector2(790, 340), 230.0, 0.3, 1, 0.5], [Vector2(1050, 300), 170.0, 0.6, 1, 1.4], [Vector2(1140, 320), 170.0, 0.6, 1, 1.4], [Vector2(1110, 140), 150.0, 0.7, 1, 0.8], [Vector2(1128, 258), 120.0, 0.55, 2, 1.0], [Vector2(1130, 93), 60.0, 0.5, 2, 1.0]]},
 	"living": {"ambient": Vector3(0.27, 0.26, 0.38), "stove": true,
 		"panes": [Rect2(826, 158, 128, 170)],
 		"halo": [[Vector2(935, 482), 150.0, 0.55], [Vector2(1151, 313), 60.0, 0.4]],
@@ -48,6 +48,7 @@ const EYES := [[Vector2(1138.3, 311.4), Vector2(5.6, 15.6)], [Vector2(1164.4, 31
 const MOON := Vector2(262, 168)
 
 var amount := 0.0
+var _fear := 0.0
 var _place := ""
 var _hidden: Array = []              # nothing of it is drawn by day
 var _mats: Array = []
@@ -128,6 +129,16 @@ func set_amount(v: float) -> void:
 	for n: Node2D in _hidden:
 		if n.material == null:
 			n.modulate.a = v
+
+
+## The candles and the stove flinch and burn low (0..1), house_marcy.gd.
+func set_fear(v: float) -> void:
+	if v == _fear:
+		return
+	_fear = v
+	for m: ShaderMaterial in _mats:
+		if m.shader != S_PANE:
+			m.set_shader_parameter("fear", v)
 
 
 func _part(z: int, shader: Shader) -> Node2D:

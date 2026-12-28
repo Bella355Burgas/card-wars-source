@@ -34,6 +34,10 @@ func _initialize() -> void:
 		least = 6
 		room.hits_to_break = 2
 		room.fixed = true
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--snail="):
+			var by := int(float(a.get_slice("=", 1)) * 1000.0)
+			room.unix = func() -> int: return int(Time.get_unix_time_from_system() * 1000.0) + by
 	games = int(OS.get_cmdline_user_args()[0])
 	room.avatar = func(_nick): return ""
 	room.send = func(nick: String, d: Dictionary):

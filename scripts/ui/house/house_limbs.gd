@@ -11,6 +11,10 @@ const HALF := BALL * 0.5
 const STAND := 0.64                  # the middle of the ball over the floor
 const WALK := 0.38                   # so much of the speed of rolling
 const RUN := 0.74
+const LIFT := 1.15                   # seconds: it bends down to the snail, takes it with both hands and lifts it
+const LAY := 0.85                    # ... puts it down and stands up again
+const LAID := 0.55                   # ... then it is on the floor
+const CAREFUL := 0.3                 # ... with the snail in its hands
 const FAR := 3.2                     # sizes: a longer way is run
 const INK := Color8(43, 28, 26)
 const THIN := 3.2                    # how thick a leg is when the avatar is 100 wide
@@ -33,6 +37,8 @@ const FELL := 0.8                    # seconds: it stands straight, falls on its
 const LAIN := 1.45                   # ... till it lies still
 const WARM := 2.5                    # seconds on the hot stove till it feels it
 const HOT := 8.0                     # ... till it cannot stand it any more
+const FLOP := 2.35                   # seconds from the moment it hits the floor with its face till it stands again
+const PRONE := 0.85                  # ... so long it lies there
 const RISE := 0.7                    # ... it gets up
 const UP := 1.6                      # seconds till it sits on the head of another one
 const GRIP := 0.6                    # sizes: so near to them it stands to climb up
@@ -45,6 +51,15 @@ var skin := Color.WHITE
 var shoes := false
 var throw_at := -9.0                 # it throws ice since then
 var throw_x := 1.0                   # ... to the right (1) or to the left (-1)
+var snail := false                   # it carries the snail (house_pet.gd)
+var snail_side := 1.0                # ... on this side
+var _snail_turned := -9.0
+var snail_off := Vector2.ZERO        # where it is on the floor from our foot point, in sizes: it is lifted from there, or put there
+var snail_tall := 0.5                # ... how high it is there
+var lift_at := -9.0                  # since then it lifts it
+var lay_at := -9.0                   # since then it puts it down
+var stroke_at := -9.0
+var stroke_until := -9.0
 var one_arm := -1                    # it throws with this one now (0 left, 1 right), -1: not with one
 var idle := ""                       # what it does of boredom, since then
 var idle_at := -99.0
@@ -184,28 +199,39 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 		key = "head"
 	elif kind == "rise":
 		p = _rise(p, (t - l["t"]) / l["s"], 1.0, _lie())
+	elif kind == "flop":
+		if a.carries == null:
+			_flop(p, t - l["t"], l["side"], now)
+	elif kind == "hop" and l.has("flop") and a.carries == null:
+		_jump(p, s, l, t, d)
+		_flop(p, (t - l["t"]) / l["s"] - 1.0, 1.0 if l["b"].x >= l["a"].x else -1.0, now)
 	elif kind == "hop" and l.has("dive"):
 		_dive(p, s, l, t, d)
 	elif s.get("sink", 0.0) > 0.0:
-		# it swims: the arms row, the legs are under the water
-		var row := now * (7.0 if going else 1.8)
+		# it swims, the legs are under the water. On its way it crawls: one straight arm after the other comes over the
+		# water forward and goes back under it. Else it keeps afloat, both arms lie on the water and stroke it
+		var crawls := kind == "roll"
+		var row := now * (5.5 if crawls else 1.6)
+		var ahead: Vector2 = s.get("dir", Vector2.RIGHT)
 		p.merge({"mid": Vector2(0, -HALF + s["sink"] * 0.55), "legs": false, "water": 0.02}, true)
 		for i in 2:
 			var side := i * 2.0 - 1.0
-			var u := row + (PI * i if going else 0.0)
-			p["hand"][i] = p["mid"] + Vector2(side * (0.5 + 0.06 * cos(u)), -0.02 + (0.16 if going else 0.05) * sin(u))
-			p["elbow"][i] = side * -0.1
+			var top: float = p["mid"].y + HALF * 0.1
+			if crawls:
+				var u := row + PI * i
+				var arm := Vector2(side * HALF * 0.92, top)
+				p["hand"][i] = arm + Vector2(sin(u) * ahead.x * 0.36 + side * 0.16 * (1.0 - absf(ahead.x)), -0.36 * cos(u))
+			else:
+				p["hand"][i] = Vector2(side * (0.7 + 0.04 * cos(row)), lerpf(top, 0.0, 0.8) + 0.025 * sin(row))
+			p["elbow"][i] = 0.0
 		key = "swim"
 		if kind == "emerge":
-			# up out of the water: the arms fly up, then it wipes its face
+			# up out of the water with the arms high, they come down at the sides onto the water
 			var u: float = (t - l["t"]) / l["s"]
-			var high := 1.0 - smoothstep(0.25, 0.5, u)
-			var wipe := smoothstep(0.3, 0.5, u) * (1.0 - smoothstep(0.8, 1.0, u))
+			var high := 1.0 - smoothstep(0.3, 0.85, u)
 			for i in 2:
 				var side := i * 2.0 - 1.0
-				p["hand"][i] = (p["hand"][i] as Vector2).lerp(p["mid"] + Vector2(side * 0.42, -0.6), high).lerp(p["mid"] + Vector2(side * (0.14 + 0.05 * sin(u * 40.0)), -0.12), wipe)
-				p["elbow"][i] = lerpf(p["elbow"][i], side * 0.14, wipe)
-			p["fore"] = [0, 1]
+				p["hand"][i] = (p["hand"][i] as Vector2).lerp(p["mid"] + Vector2(side * 0.56, -0.5), high)
 		if not going and not a.deed.is_empty():
 			shift = _do(p, a, now, d)
 			key = "deed"
@@ -224,6 +250,7 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 		_jump(p, s, l, t, d)
 		if l.has("yelp") and w.place != "tree":
 			p["hot"] = 1.0
+			p["flame"] = 1.0
 		if a.off_head and s["leg"] == 0:
 			# down from a head: it leans on that with both hands and lets itself off
 			var u: float = (t - l["t"]) / l["s"]
@@ -333,6 +360,8 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 	if a.hand_to != null and key != "deed" and kind not in ["swing", "ride", "lift"] and key != "climb" and (absf(turn) <= 0.3):
 		_hold(p, (a.hand_to.position + a.hand_to.limbs.back.position - a.position - edge) / d)
 	# from one way to move into the next one softly
+	if (snail or now - lay_at < LAY and not going) and key not in ["climb", "swim", "deed", "mount"] and not p.has("lies"):
+		_carry(p, now, s)
 	if flings:
 		_fling(p, a, now - throw_at, d)
 	if key != _key:
@@ -402,6 +431,11 @@ func _do(p: Dictionary, a, now: float, d: float) -> Vector2:
 	if not is_instance_valid(e["with"]):
 		return Vector2.ZERO
 	var by: Vector2 = (e["with"].base - a.base) / d
+	if e["k"] == "push":
+		# the other one flies off, but it stays where it has pushed
+		if not e.has("by"):
+			e["by"] = by
+		by = e["by"]
 	if absf(by.x) < 0.05:
 		by.x = 0.05 if a.get_index() < e["with"].get_index() else -0.05
 	var side := signf(by.x)
@@ -413,14 +447,14 @@ func _do(p: Dictionary, a, now: float, d: float) -> Vector2:
 	var on := (smoothstep(0.0, 0.28, u) if k != "hug" else smoothstep(0.12, 0.55, u)) * (1.0 - smoothstep(last - (0.3 if k != "hug" else 0.5), last, u))
 	var edge: bool = k == "hug" and not low and e["both"] > 0.0      # both on edge, face to face, nothing between them
 	var far := by.length()
-	var want: float = {"five": 1.02, "hug": 0.66 if low else 0.05 if e["both"] > 0.0 else 0.5, "push": 0.98, "game": 1.55}[k]
+	var want: float = {"five": 1.02, "hug": 0.66 if low else 0.05 if e["both"] > 0.0 else 0.5, "push": 0.68, "game": 1.55}[k]
 	var part := 1.0 - want / far if far < 3.0 else 0.0
 	var shift := by * d * part * float(e["share"]) * on
 	by *= 1.0 - part * float(e["both"]) * on
 	_side = side
 	if not low:
 		# like two coins that turn to each other
-		p["yaw"] = lerpf(p["yaw"], {"five": 0.7, "hug": 1.5 if edge else 0.92, "push": 0.8, "game": 0.6}[k] * side, on)
+		p["yaw"] = lerpf(p["yaw"], {"five": 0.7, "hug": 1.5 if edge else 0.92, "push": 0.68, "game": 0.6}[k] * side, on)
 		if p["legs"] and not p.has("sits"):
 			for n in 2:
 				p["foot"][n].x *= 1.0 - 0.35 * on
@@ -515,29 +549,26 @@ func _do(p: Dictionary, a, now: float, d: float) -> Vector2:
 					else:
 						p["foot"][near].y -= 0.05 * maxf(0.0, rock)
 		"push":
-			var back := smoothstep(0.0, 0.25, u) * (1.0 - smoothstep(0.28, 0.38, u))
-			var out := smoothstep(0.28, 0.38, u) * (1.0 - smoothstep(0.62, 0.9, u))
+			# close behind the other one: both hands on its back, it crouches, then throws itself forward and the arms
+			# go straight; after that they only sink down
+			var put := smoothstep(0.0, 0.2, u) * (1.0 - smoothstep(0.3, 0.42, u))
+			var out := smoothstep(0.3, 0.42, u) * (1.0 - smoothstep(0.6, 1.0, u))
+			var crouch := smoothstep(0.08, 0.28, u) * (1.0 - smoothstep(0.3, 0.4, u))
+			var way := by.normalized()
 			for n in 2:
 				var s := n * 2.0 - 1.0
-				p["hand"][n] = p["hand"][n] * (1.0 - back - out) + (mid + Vector2(side * 0.2, 0.02 + 0.05 * s)) * back + (mid + Vector2(side * 0.68, -0.05 + 0.07 * s)) * out
-				p["elbow"][n] = -side * 0.08 * back
+				var apart := Vector2(0.0, 0.08 * s)
+				p["hand"][n] = p["hand"][n] * (1.0 - put - out) + (mid + way * (by.length() - HALF * 0.8) + apart) * put + (mid + way * 0.8 + apart) * out
+				p["elbow"][n] = 0.0
+			p["drop"] = 0.07 * crouch
 			p["fore"] = [0, 1]
-			# it crouches, throws itself forward, one leg flies up behind it
 			p["foot"][i].x += side * 0.16 * out
 			p["foot"][1 - i] += Vector2(-side * 0.2, -0.16) * out
 			for n in 2:
-				p["knee"][n] = side * (0.09 * back + 0.05 * out)
-			p["mid"].x += side * (0.17 * out - 0.1 * back)
-			p["mid"].y += 0.09 * back
-			p["turn"] += side * (0.28 * out - 0.17 * back)
-			# that is done: it dusts its hands off
-			var dust := smoothstep(0.95, 1.1, u) * (1.0 - smoothstep(1.65, 1.85, u))
-			if dust > 0.0:
-				var rub := sin((u - 1.0) * 20.0)
-				for n in 2:
-					var s := n * 2.0 - 1.0
-					p["hand"][n] = (p["hand"][n] as Vector2).lerp(mid + Vector2(side * 0.24 + s * 0.03, 0.05 + s * 0.09 * rub), dust)
-					p["elbow"][n] = lerpf(p["elbow"][n], s * 0.1, dust)
+				p["knee"][n] = side * (0.09 * crouch + 0.05 * out)
+			p["mid"].x += side * (0.17 * out - 0.05 * crouch)
+			p["mid"].y += 0.08 * crouch
+			p["turn"] += side * (0.28 * out - 0.05 * crouch)
 		"game":
 			_game(p, side, i, now, now - e["go"] if e["go"] >= 0.0 else -1.0, e["won"], on)
 	return shift
@@ -719,6 +750,7 @@ func _warm(p: Dictionary, u: float, now: float) -> void:
 	p["mid"] += Vector2(0.06 * beat * (0.6 + much), -0.13 * much * absf(beat)) * on
 	p["turn"] += 0.14 * beat * (0.5 + much) * on
 	p["hot"] = much
+	p["flame"] = smoothstep(0.7, 1.0, much) * 0.6
 	for i in 2:
 		var side := i * 2.0 - 1.0
 		var down: Vector2 = Vector2(side * 0.42, -0.02)
@@ -738,6 +770,7 @@ func _burn(p: Dictionary, s: Dictionary, now: float) -> void:
 	var x := sin(yaw)
 	var z := cos(yaw)
 	p["own"] = true
+	p["rear"] = Vector2(-x, z)
 	p["yaw"] = yaw if z > 0.0 else signf(x) * 1.2
 	p["mat"] = [Vector2(z, 0.0).rotated(0.1 * x), Vector2.DOWN.rotated(0.1 * x)]
 	p["rim"] = Vector2(-0.13 * x, 0.0)
@@ -745,6 +778,7 @@ func _burn(p: Dictionary, s: Dictionary, now: float) -> void:
 	if z <= 0.0:
 		p["back"] = true
 	p["hot"] = 1.0 - smoothstep(0.35, 1.0, s["cool"])
+	p["flame"] = lerpf(1.0, 0.3, smoothstep(0.25, 1.0, s["cool"]))
 	var elbows: Array = p["joints"][1]
 	for i in 2:
 		var side := i * 2.0 - 1.0
@@ -872,6 +906,58 @@ func _topple(p: Dictionary, u: float, side: float, end: Dictionary) -> Dictionar
 	return p
 
 
+## Down from the loft, flat on its face. `u` < 0: in the air, from -1 on, it tips forward with the arms before it; from 0 on it
+## is on the floor: it bounces once, lies there, plants its hands, pushes itself up on its hands and feet and stands up.
+func _flop(p: Dictionary, u: float, side: float, now: float) -> void:
+	var tip := smoothstep(-0.92, -0.25, u)
+	var push := smoothstep(PRONE, PRONE + 0.7, u)
+	var up := smoothstep(PRONE + 0.72, FLOP, u)
+	var after := maxf(0.0, u)
+	var hop := 0.1 * absf(sin(after * PI / 0.22)) * exp(-after * 8.0)
+	var strain := sin(now * 26.0) * 0.012 * push * (1.0 - up)
+	var turn := (1.5 * tip - 0.62 * push - 0.88 * up) * side
+	var yaw := (1.45 * tip - 0.35 * push - 1.1 * up) * side
+	var mid: Vector2 = (p["mid"] as Vector2).lerp(Vector2(0, -0.45), tip).lerp(Vector2(side * 0.05, -0.1), smoothstep(-0.16, 0.0, u))
+	mid = mid.lerp(Vector2(side * 0.02, -0.4), push).lerp(Vector2(0, -STAND), up) - Vector2(0, hop + strain)
+	_side = side
+	p["own"] = true
+	p["mat"] = [Vector2(cos(yaw), 0).rotated(turn), Vector2.DOWN.rotated(turn)]
+	p["rim"] = Vector2(-0.13 * sin(yaw), 0).rotated(turn)
+	p["yaw"] = yaw
+	p["turn"] = turn
+	p["mid"] = mid
+	p["sits"] = true
+	var down := smoothstep(-0.1, 0.0, u)
+	var feet := []
+	var hands := []
+	var toes := []
+	var knees := []
+	var elbows := []
+	for n in 2:
+		var out := n * 2.0 - 1.0
+		var flail := 0.13 * sin(u * 24.0 + n * PI)
+		# in the air from its middle: the hands before the head, the legs behind; then flat out on the floor
+		var hand := mid + Vector2(out * 0.1, -0.68 + flail).rotated(turn)
+		var foot := mid + Vector2(out * 0.1, 0.7 - flail * 0.8).rotated(turn)
+		var slap := 0.22 * sin(clampf((u - 0.02) / 0.3, 0.0, 1.0) * PI)
+		hand = hand.lerp(Vector2(side * (0.72 + 0.04 * out), 0.05 * out - 0.02 - slap), down)
+		foot = foot.lerp(Vector2(-side * (0.74 - 0.03 * out), 0.05 * out - 0.02 - slap * 1.2), down)
+		# the hands come under the shoulders one after the other, the feet nearer
+		var plant := smoothstep(PRONE - 0.25 + n * 0.12, PRONE + 0.12 + n * 0.12, u)
+		hand = hand.lerp(Vector2(side * (0.42 + 0.05 * out), 0.04 * out - 0.01), plant)
+		foot = foot.lerp(Vector2(-side * (0.42 - 0.05 * out), 0.03 * out), push).lerp(Vector2(out * 0.14 - side * 0.05, 0.0), smoothstep(PRONE + 0.6 + n * 0.14, PRONE + 0.95 + n * 0.14, u))
+		feet.append((p["foot"][n] as Vector2).lerp(foot, tip).lerp(p["foot"][n], up))
+		hands.append((p["hand"][n] as Vector2).lerp(hand, tip).lerp(p["hand"][n], up))
+		toes.append(Vector2(out, 0).lerp(Vector2(side * 0.3, 0.9), tip * (1.0 - push)).lerp(Vector2(side, 0), push * (1.0 - up)))
+		var hip: Vector2 = _on_ball(p, Vector2(out * HIP, HALF * 0.85))
+		var arm: Vector2 = _on_ball(p, Vector2(out * HALF * 0.92, -HALF * 0.1))
+		knees.append(((hip + feet[n]) * 0.5).lerp(_joint(hip, feet[n], 0.46, side), push * (1.0 - up)))
+		elbows.append(((arm + hands[n]) * 0.5).lerp(_joint(arm, hands[n], 0.46, -side), plant * (1.0 - up)))
+	p.merge({"foot": feet, "hand": hands, "toev": toes, "joints": [knees, elbows], "fore": [1] if tip > 0.5 and up < 0.5 else []}, true)
+	if tip > 0.5 and up < 0.5:
+		p["lies"] = true
+
+
 ## Up again: it sits up and leans on its hands, puts its feet under itself and stands up.
 func _rise(p: Dictionary, k: float, side: float, end: Dictionary) -> Dictionary:
 	var sit := smoothstep(0.0, 0.5, k)
@@ -944,7 +1030,7 @@ func _dive(p: Dictionary, s: Dictionary, l: Dictionary, t: float, d: float) -> v
 		p["foot"][n] = foot
 		p["hand"][n] = hand
 		p["toev"].append(Vector2(side * 0.3, 0.9).rotated(turn).lerp(Vector2(side, 0), maxf(tuck, 1.0 - fly)))
-		var hip := _on_ball(p, Vector2(out * HIP, HALF * 0.85))
+		var hip: Vector2 = _on_ball(p, Vector2(out * HIP, HALF * 0.85))
 		var arm := _on_ball(p, Vector2(out * HALF * 0.92, HALF * 0.1))
 		knees.append(((hip + foot) * 0.5).lerp(mid + Vector2(side * 0.42 + out * 0.04, 0.12).rotated(turn), tuck))
 		elbows.append((arm + hand) * 0.5 + Vector2(out * 0.1, 0.0).rotated(turn) * (1.0 if how == 4 and hand.distance_to(mid) < 0.3 else 0.3))
@@ -1005,6 +1091,65 @@ func _fling(p: Dictionary, a, u: float, d: float) -> void:
 	if not i in fore:
 		fore.append(i)
 	p["fore"] = fore
+
+
+## The snail stands before its middle on both hands, they come from behind and from below; one of them strokes the shell.
+func _carry(p: Dictionary, now: float, s: Dictionary) -> void:
+	var i := 1 if snail_side > 0.0 else 0
+	var way := signf((s.get("dir", Vector2.ZERO) as Vector2).x)
+	if way != 0.0 and way != snail_side and now - _snail_turned > 0.4:
+		snail_side = way                 # it carries it before itself
+		_snail_turned = now
+	var under: Vector2 = p["mid"] + Vector2(0.0, 0.31)
+	p["hand"][i] = under + Vector2(snail_side * 0.06, -0.01)
+	p["ej"][i] = p["mid"] + Vector2(snail_side * 0.5, 0.36)
+	var rubs := smoothstep(0.0, 0.2, now - stroke_at) * (1.0 - smoothstep(-0.2, 0.0, now - stroke_until))
+	var shell := under + Vector2(-snail_side * 0.1, -0.27)
+	var at: Vector2 = (under + Vector2(-snail_side * 0.1, -0.01)).lerp(shell + Vector2(0.1 * sin(now * 7.5), 0.05 * absf(sin(now * 7.5))), rubs)
+	p["hand"][1 - i] = at
+	p["ej"][1 - i] = p["mid"] + Vector2(-snail_side * 0.5, 0.36).lerp(Vector2(-snail_side * 0.5, -0.12), rubs)
+	p["fore"] = [0, 1]
+	var up := held_up(now)
+	if up >= 1.0:
+		return
+	# down to it and up again: it bends its knees and leans over, both hands go under the snail and bring it up
+	var on := smoothstep(0.0, 0.38, now - lift_at) if snail else 1.0 - smoothstep(LAID, LAY, now - lay_at)
+	var bend := on * (1.0 - up)
+	p["mid"] += Vector2(snail_side * 0.16, 0.2) * bend
+	p["turn"] += snail_side * 0.28 * bend
+	_shape(p)
+	for n in 2:
+		p["kj"][n] += Vector2((n * 2.0 - 1.0) * 0.07 + snail_side * 0.05, 0.08) * bend
+	var foot := _snail_foot(p["mid"], up)
+	for n in 2:
+		var out := n * 2.0 - 1.0
+		var hang: Vector2 = p["mid"] + Vector2(out * 0.46, 0.34)
+		var hand := foot + Vector2(out * 0.1, -0.03)
+		var arm := _shoulder(p, n)
+		var elbow: Vector2 = (arm + hand) * 0.5 + Vector2(-snail_side * 0.04, 0.05)
+		var free: Vector2 = (arm + hang) * 0.5 + Vector2(out * 0.03, 0.0)
+		p["hand"][n] = hang.lerp(hand.lerp(p["hand"][n] + p["mid"] - (under - Vector2(0.0, 0.31)), smoothstep(0.6, 1.0, up)), on)
+		p["ej"][n] = free.lerp(elbow.lerp(p["ej"][n], smoothstep(0.3, 1.0, up)), on)
+
+
+## How far it is lifted: 0 it is on the floor, 1 in our arms.
+func held_up(now: float) -> float:
+	if snail:
+		return smoothstep(0.42, LIFT, now - lift_at)
+	return 1.0 - smoothstep(0.0, LAID, now - lay_at)
+
+
+func _snail_foot(mid: Vector2, up: float) -> Vector2:
+	return snail_off.lerp(mid + Vector2(-snail_side * 0.02, 0.32), up) + Vector2(snail_side * 0.1, 0.0) * sin(up * PI)
+
+
+## Where the snail stands on it, in the picture, and how high it is.
+func snail_at(now: float) -> Vector2:
+	return _snail_foot(_pose["mid"], held_up(now)) * _d if not _pose.is_empty() else Vector2.ZERO
+
+
+func snail_high(now: float) -> float:
+	return lerpf(snail_tall, 0.5, held_up(now)) * _d
 
 
 ## Where its hands are now, over its foot point: what they hold is there.
@@ -1104,7 +1249,7 @@ func _bored(p: Dictionary, may: Array, now: float, not_now: bool) -> void:
 ## It walks or runs as a man does: the thigh swings to and fro, the knee bends while the leg comes forward, one leg is
 ## before when the other is behind, and the arms go against them. The lower foot is always on the floor.
 func _go(p: Dictionary, s: Dictionary, l: Dictionary, _t: float) -> void:
-	var runs := _runs(l)
+	var runs := _runs(l) and not snail   # with the snail it walks
 	var dir: Vector2 = s["dir"]
 	if absf(dir.x) > 0.15:
 		_side = signf(dir.x)

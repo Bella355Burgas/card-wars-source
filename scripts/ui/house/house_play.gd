@@ -61,6 +61,8 @@ func can(a: HouseAvatar) -> Array:
 	if a.carries == null and a.walk.end["zone"] != "bed":
 		all.append("head")
 	all.append_array(["hug", "game"])
+	if h.scene.tree != null:
+		all.append("snow")
 	if _water(a) != Vector2.INF and not a.moving(h.clock) and h._gap(me, a) < 2.8:
 		all.append("push")
 	return all

@@ -36,7 +36,7 @@ const HOT := 8.0                     # ... till it cannot stand it any more
 const RISE := 0.7                    # ... it gets up
 const UP := 1.6                      # seconds till it sits on the head of another one
 const GRIP := 0.6                    # sizes: so near to them it stands to climb up
-const IDLE := {"head": 2.6, "hips": 3.2, "arms": 3.4, "jump": 2.4, "squat": 3.9, "stretch": 2.4, "legs": 3.0}      # seconds
+const IDLE := {"head": 2.6, "hips": 3.2, "arms": 3.4, "jump": 2.4, "squat": 3.9, "stretch": 2.4, "legs": 3.0, "shake": 3.2}      # seconds
 
 var back := Node2D.new()             # behind the ball: the legs and the far arm
 var front := Node2D.new()            # before it
@@ -210,14 +210,18 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 			key = "deed"
 	elif kind == "roll":
 		_go(p, s, l, t)
+		if a.scared:
+			_flees(p, now)
 	elif kind == "burn":
 		_burn(p, s, now)
+	elif kind == "fire":
+		_blazes(p, now, t - l["t"])
 	elif kind == "hop" and _climbs(l):
 		shift = _climb(p, w, s, l, t, d)
 		key = "climb"
 	elif kind == "hop":
 		_jump(p, s, l, t, d)
-		if l.has("yelp"):
+		if l.has("yelp") and w.place != "tree":
 			p["hot"] = 1.0
 		if a.off_head and s["leg"] == 0:
 			# down from a head: it leans on that with both hands and lets itself off
@@ -263,6 +267,14 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 				p = _topple(_rest(), lies, 1.0, p)
 		else:
 			may = ["head", "hips", "arms", "jump", "squat"]
+			if now - throw_at < THROWN:
+				_throw(p, now - throw_at)
+				may = []
+			elif a.scared:
+				_afraid(p, now, a.get_index())
+				may = []
+		if idle == "shake" and not p.has("lies"):
+			may = may + ["shake"]
 		_bored(p, may, now, a.hand_to != null or now < waves_until or not a.deed.is_empty())
 		key = "end" + seat
 		if not a.deed.is_empty():
@@ -296,7 +308,7 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 			var shin: Vector2 = (_with(p["foot"][i], p["mid"], turn) - p["kj"][i]).normalized()
 			p["toev"][i] = (p["toev"][i] as Vector2).lerp(shin.rotated(-PI * 0.5 * signf(p["toe"][i])), smoothstep(0.03, 0.09, -p["foot"][i].y))
 		var arm := _shoulder(p, i)
-		p["ej"].append((arm + _with(p["hand"][i], p["mid"], turn)) * 0.5 + Vector2(p["elbow"][i] * 1.6, 0.0))
+		p["ej"].append((arm + _with(p["hand"][i], p["mid"], turn)) * 0.5 + Vector2(p["elbow"][i] * 1.6, p.get("drop", 0.0)))
 		if p.has("bow") and p["bow"][0] == i:
 			p["ej"][i] += p["bow"][1]
 		if p.has("joints"):
@@ -735,6 +747,50 @@ func _burn(p: Dictionary, s: Dictionary, now: float) -> void:
 	p["fore"] = []
 
 
+## It runs away from the Ice King: the arms are up and wave.
+func _flees(p: Dictionary, now: float) -> void:
+	var elbows: Array = p["joints"][1]
+	for i in 2:
+		var side := i * 2.0 - 1.0
+		var wave := now * 19.0 + PI * i
+		var from: Vector2 = p["mid"] + Vector2(side * HALF * 0.92 * cos(p["yaw"]), HALF * 0.1)
+		p["hand"][i] = p["mid"] + Vector2(side * 0.38 + 0.1 * sin(wave), -0.6 + 0.07 * cos(wave * 1.3))
+		elbows[i] = (from + p["hand"][i]) * 0.5 + Vector2(side * 0.12, 0.03)
+	p["fore"] = []
+
+
+## It hides: down on its bent knees it trembles with its hands before the mouth, covers its eyes, now and then looks out.
+func _afraid(p: Dictionary, now: float, n: int) -> void:
+	var u := now + n * 1.7
+	var peeks := smoothstep(0.55, 0.75, sin(u * 0.9))
+	var shake := sin(now * 47.0 + n * 2.0) * (1.0 - 0.6 * peeks)
+	p["mid"] += Vector2(0.012 * shake, 0.17 - 0.13 * peeks)
+	p["turn"] += -0.05 + 0.012 * shake
+	p["yaw"] = lerpf(-0.35, -0.75, peeks)
+	_side = -1.0
+	for i in 2:
+		var side := i * 2.0 - 1.0
+		p["foot"][i].x += side * 0.03
+		p["toe"][i] = side
+		p["knee"][i] = side * (0.12 - 0.07 * peeks)
+		p["hand"][i] = p["mid"] + Vector2(side * lerpf(0.12, 0.17, peeks) - 0.05 + 0.006 * shake, lerpf(-0.12 if n % 3 == 0 else 0.06, 0.1, peeks))
+		p["elbow"][i] = side * 0.035
+	p["drop"] = 0.24                     # the elbows hang
+	p["fore"] = [0, 1]
+
+
+## In the flames: from one foot to the other, the arms fly up.
+func _blazes(p: Dictionary, now: float, u: float) -> void:
+	var beat := sin(u * 7.0)
+	p["turn"] = 0.16 * beat
+	for i in 2:
+		var side := i * 2.0 - 1.0
+		p["foot"][i] += Vector2(side * 0.03, -0.17 * maxf(0.0, beat * side))
+		p["knee"][i] = side * 0.1 * maxf(0.0, beat * side)
+		p["hand"][i] = p["mid"] + Vector2(side * (0.42 + 0.08 * sin(now * 23.0 + i)), -0.5 + 0.08 * cos(now * 19.0 + i * 2.0))
+		p["elbow"][i] = -side * 0.05
+
+
 ## Its ball as two arrows, to the right and down on the avatar, and where the thickness of the coin is seen.
 func _shape(p: Dictionary) -> void:
 	if not p.has("own"):
@@ -985,6 +1041,19 @@ func _bored(p: Dictionary, may: Array, now: float, not_now: bool) -> void:
 				p["knee"][i] = side * 0.11 * down
 				p["hand"][i] = (p["hand"][i] as Vector2).lerp(p["mid"] + Vector2(side * 0.68, 0.0), down)
 				p["elbow"][i] = lerpf(p["elbow"][i], 0.0, down)
+		"shake":
+			# like a wet dog, from side to side, then it brushes itself down with both hands
+			var wag := sin(u * 34.0) * (1.0 - smoothstep(1.3, 1.7, u))
+			p["turn"] += 0.2 * wag * on
+			p["yaw"] = lerpf(p["yaw"], 0.55 * wag, on)
+			p["mid"].y += 0.03 * absf(wag) * on
+			for i in 2:
+				var side := i * 2.0 - 1.0
+				var brush := smoothstep(1.4, 1.7, u) * on
+				var rub := fmod(u * 2.6 + i * 0.5, 1.0)
+				p["hand"][i] = (p["hand"][i] as Vector2).lerp(mid + Vector2(side * (0.56 + 0.06 * wag), 0.02 + 0.1 * wag * side), on * (1.0 - brush)).lerp(mid + Vector2(side * 0.2, lerpf(-0.22, 0.3, rub)), brush)
+				p["elbow"][i] = lerpf(p["elbow"][i], side * 0.16, brush)
+			p["fore"] = [0, 1] if u > 1.5 else []
 		"legs":
 			# they dangle
 			for i in 2:

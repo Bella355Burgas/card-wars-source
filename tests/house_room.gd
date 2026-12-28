@@ -11,7 +11,7 @@ extends RefCounted
 ## It knows nothing of the floors: only the names of the places. What a player sends is checked for its type and size
 ## and told to those in the same place; a game drops what does not fit its own map.
 
-const PLACES := ["street", "store", "kitchen", "living", "bedroom"]
+const PLACES := ["street", "store", "kitchen", "living", "bedroom", "tree"]
 const GO := 250                      # ms between two ways of a player that are sent on; the last one waits, it is not lost
 const SAY := 1000                    # ms between two phrases
 const ENTER := 400                   # ms between two places
@@ -39,6 +39,17 @@ var store := {"n": ICE_ALL, "at": -ICE_REST}      # the ice after the last throw
 var threw := {}                      # nick -> [pieces in a row, ms of the last one]; it stays when they leave
 var hands := {}                      # who is led by the hand -> who leads them
 var heads := {}                      # ... those of them who sit on the head of that one
+# the New Year room, "tree"
+const SNOW := 9500                   # ms between two snowballs of a player (the game waits 10 s)
+const HITS := 100                    # snowballs that break its window; nobody is told
+const FLIGHT := 1200                 # ms from the click till one hits it
+const SCENE := 26200                 # ms the window is broken (ny_window.gd END)
+const FIRE := 9000                   # ms between two leaps into the fire
+var hits_to_break := HITS
+var hits := 0
+var broke := -SCENE
+var _breaks_at := -1
+var snowed := {}                     # nick -> ms of its last snowball; it stays when they leave
 const ACT := 600                     # ms between two things one does with others
 const ACTS := ["five", "hug", "push", "game"]
 var games: Array = []                # stone, scissors, paper: {"who": [nick, nick], "v": [0, 0]}
@@ -80,6 +91,9 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 		var hello := {"op": "h_in", "nick": nick, "av": avatar.call(nick), "p": place, "e": str(d.get("e", "")).left(16), "f": players[nick]["f"]}
 		if players[nick]["l"] >= 0:
 			hello["l"] = players[nick]["l"]
+		if place == "tree":
+			room["wear"] = _wear()
+			room["king"] = now - broke if now - broke < SCENE else -1
 		if place == "kitchen":
 			room["ice"] = [store["n"], now - int(store["at"])]
 		var pairs := []
@@ -110,6 +124,10 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			leave(nick)
 		"h_go":
 			var go := _clean(d)
+			if go.get("k", "") == "fire":
+				if p["p"] != "tree" or now - int(p.get("fire", -FIRE)) < FIRE or now - broke < SCENE:
+					return
+				p["fire"] = now
 			if not go.is_empty() and hands.has(nick) and d.get("w") != true:
 				_part(nick)              # their own click: they have pulled the hand away
 			if not go.is_empty() and d.get("w") != true:
@@ -121,6 +139,8 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 				_go(nick, now)
 		"h_ice":
 			_ice(nick, d, now)
+		"h_snow":
+			_snow(nick, d, now)
 		"h_hand":
 			var to := str(d.get("to", ""))
 			_part(nick)
@@ -253,10 +273,12 @@ func _neptr_goes() -> bool:
 	if p[2] == "" and ms % SLOT > SLOT - 20000 and not players.is_empty():
 		var all := []
 		for nick: String in players:
-			if not all.has(players[nick]["p"]):
+			if players[nick]["p"] != "tree" and not all.has(players[nick]["p"]):
 				all.append(players[nick]["p"])
 		if all.size() > 1:
 			all.erase(p[1])
+		if all.is_empty():
+			all = ["street"]
 		p[2] = all.pick_random()
 		return true
 	return false
@@ -274,6 +296,8 @@ func leave(nick: String) -> void:
 
 
 func tick(now: int) -> void:
+	if _breaks_at >= 0 and now >= _breaks_at:
+		_breaks(now)
 	if not players.is_empty() and _neptr_goes():
 		var d := _neptr()
 		for nick: String in players:
@@ -368,9 +392,50 @@ func _ice(nick: String, d: Dictionary, now: int) -> void:
 	_tell(nick, say)
 
 
+## A snowball in the New Year room, at a player or at the window.
+func _snow(nick: String, d: Dictionary, now: int) -> void:
+	if players[nick]["p"] != "tree" or now - int(snowed.get(nick, -SNOW)) < SNOW:
+		return
+	var say := {"op": "h_snow", "nick": nick}
+	if str(d.get("i", "")) == "window":
+		if now - broke < SCENE or _breaks_at >= 0:
+			return
+		hits += 1
+		say["i"] = "window"
+		say["wear"] = _wear()
+		if hits >= hits_to_break:
+			_breaks_at = now + FLIGHT
+	else:
+		var to := str(d.get("to", ""))
+		if to == nick or not players.has(to) or players[to]["p"] != "tree":
+			return
+		say["to"] = to
+	snowed[nick] = now
+	send.call(nick, say)
+	_tell(nick, say)
+
+
+func _wear() -> float:
+	return minf(snappedf(float(hits) / hits_to_break, 0.05), 0.95)
+
+
+## The window breaks: they let go of the hands, all games play the rest by themselves.
+func _breaks(now: int) -> void:
+	_breaks_at = -1
+	hits = 0
+	broke = now
+	for nick: String in players:
+		if players[nick]["p"] == "tree":
+			_part(nick)
+			_stop(nick)
+	for nick: String in players:
+		if players[nick]["p"] == "tree":
+			send.call(nick, {"op": "h_king"})
+
+
 func _clean(d: Dictionary) -> Dictionary:
 	match str(d.get("k", "")):
-		"go", "hit", "burn":
+		"go", "hit", "burn", "fire":
 			if d.get("x") is int and d.get("y") is int:
 				return {"op": "h_go", "k": str(d["k"]), "z": str(d.get("z", "")).left(16), "x": clampi(d["x"], 0, 4000), "y": clampi(d["y"], 0, 4000)}
 		"seat", "exit":

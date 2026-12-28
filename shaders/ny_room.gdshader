@@ -37,5 +37,5 @@ void fragment() {
 		night += exp(-dot(k, k) * 3.0) * cold.z * vec3(0.32, 0.50, 0.85);
 		c *= mix(night, vec3(1.0), hearth);
 	}
-	COLOR = vec4(c, 1.0);
+	COLOR = vec4(c, COLOR.a);
 }

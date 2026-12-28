@@ -20,8 +20,8 @@ func _run() -> void:
 	await h.entered
 	h.me.set_player("Финн", _face(0), true)
 
-	var floor_ := {"walk": "living", "ladder": "living", "trunk": "living", "yard": "street", "swing": "street", "seats": "street", "bored": "living", "ice": "kitchen", "store": "kitchen", "hands": "living", "colors": "living", "settings": "living", "bed": "bedroom", "gait": "living", "stove": "living", "fall": "bedroom", "root": "bedroom", "over": "bedroom", "dive": "street", "many": "living", "try": "living", "five": "living", "head": "living", "game": "living", "push": "street", "off": "kitchen", "pond": "street"}
-	h._change(floor_[part], {"living": "boards", "street": "door", "kitchen": "trunk", "bedroom": "boards"}[floor_[part]])
+	var floor_ := {"walk": "living", "ladder": "living", "trunk": "living", "yard": "street", "swing": "street", "seats": "street", "bored": "living", "ice": "kitchen", "store": "kitchen", "hands": "living", "colors": "living", "settings": "living", "bed": "bedroom", "gait": "living", "stove": "living", "fall": "bedroom", "root": "bedroom", "over": "bedroom", "dive": "street", "many": "living", "try": "living", "five": "living", "head": "living", "game": "living", "push": "street", "off": "kitchen", "pond": "street", "nysign": "kitchen", "tree": "tree", "rug": "tree", "snow": "tree", "fire": "tree", "king": "tree", "crowd": "tree"}
+	h._change(floor_[part], {"living": "boards", "street": "door", "kitchen": "trunk", "bedroom": "boards", "tree": "back"}[floor_[part]])
 	await _wait(0.6)
 	await _rest()
 	await call("_do_" + part)
@@ -729,3 +729,179 @@ func _do_pond() -> void:
 	_close(Vector2(1130, 940))
 	await _wait(0.3)
 	await _shot("ways")
+
+
+# ================================================================ the New Year room (house_tree.gd)
+
+## Through the passage of the kitchen, and back.
+func _do_nysign() -> void:
+	await _shot("kitchen")
+	await _tap(Vector2(1085, 330))
+	_ok("the passage is clicked", h.me.walk.exit == "tree", h.me.walk.exit)
+	await _until(func(): return h.me.base.y < 445.0 and h.me.base.x > 1040.0)
+	await _moments("in", func(): return Vector2(1100, 400), 16, 0.07, 260, 8)
+	_ok("in the New Year room", await _until(func(): return h.place == "tree" and not h.busy, 6.0), h.place)
+	await _moments("enters", func(): return h.me.position - Vector2(0, 60), 16, 0.09, 260, 8)
+	await _rest()
+	await _shot("room")
+	h.go({"k": "exit", "id": "back"})
+	_ok("back in the kitchen", await _until(func(): return h.place == "kitchen" and not h.busy, 9.0), h.place)
+	await _moments("back", func(): return h.me.position - Vector2(0, 30), 16, 0.09, 260, 8)
+	await _rest()
+	_ok("on the floor there", Walk.is_free("kitchen", "floor", h.me.base), str(h.me.base))
+
+
+## All that one sits on, by a click on it; the picture of each side by side.
+func _do_tree() -> void:
+	await _shot("room")
+	_strip.clear()
+	for s: Dictionary in Places.ALL["tree"]["seats"]:
+		var c := Vector2.ZERO
+		for p: Vector2 in s["click"]:
+			c += p / s["click"].size()
+		var goal: Dictionary = h.goal_at(c)
+		_ok("a click on " + s["id"], goal.get("id", "") == s["id"], str(goal))
+		_ok("beside %s is floor" % s["id"], Walk.is_free("tree", "floor", s["from"]), str(s["from"]))
+		h.me.start(Walk.still("tree", "floor", s["from"]), h.clock)
+		await _wait(0.05)
+		h.me.start(Walk.plan("tree", h.me.walk.end, {"k": "seat", "id": s["id"]}), h.clock)
+		await _until(func(): return not h.me.moving(h.clock))
+		await _wait(0.45)
+		await _cut(h.me.position + Vector2(0, -20), 300)
+	_sheet("seats", 8)
+
+
+func _cut(at: Vector2, side: int) -> void:
+	await RenderingServer.frame_post_draw
+	var img := root.get_texture().get_image()
+	var on: Vector2 = h.world.transform * at * Vector2(img.get_size()) / h.root.size
+	var one := Image.create(side, side, false, img.get_format())
+	one.blit_rect(img, Rect2i(int(on.x) - side / 2, int(on.y) - side / 2, side, side), Vector2i.ZERO)
+	_strip.append(one)
+
+
+func _sheet(name: String, wide: int) -> void:
+	var side := _strip[0].get_width()
+	var sheet := Image.create(side * wide, side * ceili(_strip.size() / float(wide)), false, _strip[0].get_format())
+	for i in _strip.size():
+		sheet.blit_rect(_strip[i], Rect2i(0, 0, side, side), Vector2i(i % wide, i / wide) * side)
+	sheet.save_png(out_dir + "/" + name + ".png")
+
+
+func _do_rug() -> void:
+	var at := Vector2(1700, 1080)
+	await _tap(at)
+	await _until(func(): return not h.me.moving(h.clock))
+	_ok("a click on the rug: it runs there and stands", h.me.walk.end["zone"] == "floor" and h.me.base.distance_to(at) < 60.0, str(h.me.walk.end))
+	await _tap(h.me.middle(), MOUSE_BUTTON_RIGHT)
+	await _wait(0.3)
+	_ok("the right button asks", h._menu != null)
+	await _shot("asks")
+	h._menu.get_child(1).picked.emit()
+	await _moments("lies", func(): return h.me.position - Vector2(0, 40), 16, 0.12, 260, 8)
+	_ok("on the rug", h.me.walk.end["zone"] == "bed", str(h.me.walk.end))
+	await _wait(1.0)
+	await _shot("lies_room")
+	h.go({"k": "go", "zone": "floor", "p": Vector2(1300, 1350)})
+	await _moments("rises", func(): return h.me.position - Vector2(0, 40), 16, 0.09, 260, 8)
+	await _rest()
+	_ok("up and away", h.me.walk.end["zone"] == "floor" and h.me.base.distance_to(Vector2(1300, 1350)) < 60.0, str(h.me.base))
+
+
+func _some(n: int) -> void:
+	h.fakes = true
+	h._bots = {"": INF}
+	h._bot_hand = INF
+	var seats: Array = Places.ALL["tree"]["seats"]
+	for i in n:
+		var s: Dictionary = seats[(i * 5) % seats.size()]
+		var at: Vector2 = s["from"] if i % 2 == 0 else Walk.nearest("tree", "floor", Vector2(1000 + i * 110, 1250 + i % 3 * 80))
+		var a = _bot("Гость%d" % i, i % 4, Walk.still("tree", "floor", at))
+		h._enter(a, "tree")
+		h._bots[a.nick] = INF
+		if i % 2 == 0:
+			a.start(Walk.plan("tree", a.walk.end, {"k": "seat", "id": s["id"]}), h.clock)
+	await _wait(2.5)
+
+
+func _do_snow() -> void:
+	await _some(8)
+	await _shot("all")
+	var who = h._here().filter(func(a): return a != h.me and a.walk.end["seat"] == "")[0]
+	await _tap(who.middle())
+	_ok("a click throws", h.scene.tree.cooling() > 8.0, str(h.scene.tree.cooling()))
+	await _moments("throws", func(): return h.me.position - Vector2(0, 40), 16, 0.07, 300, 8)
+	await _moments("hit", func(): return who.position - Vector2(0, 40), 16, 0.2, 300, 8)
+	await _shot("later")
+	h.snow_at = -9.0
+	var hits: int = h.tree_hits
+	await _tap(Vector2(725, 400))
+	await _wait(1.6)
+	_ok("the window is hit", h.tree_hits == hits + 1, str(h.tree_hits))
+	await _shot("window")
+
+
+func _do_fire() -> void:
+	h.go({"k": "go", "zone": "floor", "p": Vector2(1700, 1100)})
+	await _rest()
+	var was: Vector2 = h.me.base
+	await _tap(Vector2(2000, 790))
+	_ok("into the fire", h.me.walk.legs.any(func(l): return l["kind"] == "fire"))
+	await _until(func(): return h.me.burnt_at > 0.0)
+	await _moments("burns", func(): return Vector2(1990, 800), 24, 0.22, 360, 8)
+	await _shot("out")
+	await _moments("falls", func(): return h.me.position - Vector2(0, 40), 32, 0.38, 260, 8)
+	_ok("back where it stood", h.me.base.distance_to(was) < 30.0, "%s %s" % [h.me.base, was])
+	_ok("clean again", await _until(func(): return h.me._crust == null, 8.0))
+
+
+## What a full New Year room costs: 24 of them stand, run, and flee from the king.
+func _do_crowd() -> void:
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
+	var free: PackedVector2Array = Walk._net("tree", "floor")["free"]
+	var measure := func(name: String, each: Callable) -> void:
+		var n := 0
+		var t0 := Time.get_ticks_usec()
+		var end: float = h.clock + 3.0
+		while h.clock < end:
+			each.call()
+			n += 1
+			await process_frame
+		print("CROWD %s: %d frames a second" % [name, n * 1000000.0 / (Time.get_ticks_usec() - t0)])
+	await measure.call("alone", func(): pass)
+	await _some(24)
+	await measure.call("24 still", func(): pass)
+	await measure.call("24 running", func():
+		for a in h.others.values():
+			if not a.moving(h.clock):
+				a.start(Walk.plan("tree", a.walk.end, {"k": "go", "zone": "floor", "p": free[randi() % free.size()]}), h.clock))
+	h.scene.tree.breaks()
+	await measure.call("they flee", func(): pass)
+	await _wait(3.0)
+	await measure.call("they hide", func(): pass)
+	await _until(func(): return h.clock - h.king_at > 22.7, 25.0)
+	await measure.call("they go back", func(): pass)
+
+
+func _do_king() -> void:
+	await _some(14)
+	var home := {}
+	for a in h._here():
+		home[a.nick] = [a.walk.end["seat"], a.walk.end["p"]]
+	h.scene.tree.breaks()
+	for t: float in [0.9, 1.5, 2.2, 3.4, 5.0, 8.0, 12.0, 17.0, 22.0, 23.4, 24.4, 26.5]:
+		await _until(func(): return h.clock - h.king_at >= t, 20.0)
+		await _shot("k%04.1f" % t)
+		if t == 5.0:
+			_ok("all hide", h._here().all(func(a): return a.scared and a.base.x > 2100.0), str(h._here().filter(func(a): return not a.scared or a.base.x <= 2100.0).map(func(a): return [a.nick, a.base, a.scared])))
+			await _tap(Vector2(1300, 1350))
+			_ok("our click does nothing", h.me.scared and h.me.base.x > 2100.0)
+			_strip.clear()
+			for i in 8:
+				await _cut(Vector2(2400, 1280), 420)
+				await _wait(0.4)
+			_sheet("hides", 4)
+	await _wait(5.0)
+	var lost: Array = h._here().filter(func(a): return a.scared or a.walk.end["seat"] != home[a.nick][0] or a.walk.end["p"].distance_to(home[a.nick][1]) > 6.0)
+	_ok("all are back in their places", lost.is_empty(), str(lost.map(func(a): return [a.nick, home[a.nick], a.walk.end])))

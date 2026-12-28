@@ -144,6 +144,31 @@ func _play() -> void:
 		await _wait(3.0)
 		says.call("pulled away")
 		return
+	if OS.get_cmdline_user_args().has("--tree"):
+		# the New Year room: a snowball from a at b, two at the window, it breaks; all run, hide and go back
+		var role := _arg("role")
+		h._change("tree", "back")
+		await _wait(3.4)
+		if role == "a":
+			h.go({"k": "seat", "id": "gold_chair"})
+		elif role in ["b", "c"]:
+			h.go({"k": "go", "zone": "floor", "p": Vector2(1300 if role == "b" else 1500, 1390)})
+		await _wait(3.6)
+		if role == "a":
+			h.scene.tree.throw_at(h.others["боря"])
+		elif role == "b":
+			h.scene.tree._throw(null, Vector2(725, 400))
+		await _wait(1.4)
+		if role == "c":
+			h.scene.tree._throw(null, Vector2(745, 420))
+		await _wait(6.5)
+		var where := {}
+		for a in h._here():
+			where[a.nick] = [a.scared, a.base]
+		print("TREE %s %s: all hide %s" % ["ok  " if h._here().size() >= 3 and h._here().all(func(a): return a.scared and a.base.x > 2100.0) else "FAIL", nick, where])
+		await _wait(22.0)
+		print("TREE %s %s: calm again" % ["ok  " if h._here().all(func(a): return not a.scared) else "FAIL", nick])
+		return
 	if OS.get_cmdline_user_args().has("--acts"):
 		# a does it all with b in the yard; c watches
 		var a = h.me if _arg("role") == "a" else h.others["аня"]

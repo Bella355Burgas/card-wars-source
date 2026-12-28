@@ -13,7 +13,7 @@ static var paper := Color8(253, 247, 230)      # how the squares look (house_try
 static var rim := INK
 static var side := 58.0
 
-var what := ""                       # hold | loose | five | head | hug | game | push | stone | scissors | paper, and parts of them
+var what := ""                       # hold | loose | five | head | hug | game | push | snow | say | lie | stone | scissors | paper, and parts of them
 var bare := false:                   # only the drawing, no square
 	set(v):
 		bare = v
@@ -304,3 +304,37 @@ func _clap() -> void:
 		var to := 42.0 if i % 2 == 0 else 32.0
 		_line(Vector2(50, 50) + d * 18.0, Vector2(50, 50) + d * to, 13.0, INK)
 		_line(Vector2(50, 50) + d * 18.0, Vector2(50, 50) + d * to, 7.0, Color8(255, 176, 60))
+
+
+# ---- the New Year room (house_tree.gd)
+
+## A snowball at them.
+func _snow() -> void:
+	_thin(Vector2(63, 70), Vector2(61, 80), Vector2(61, 90), PINK)
+	_thin(Vector2(75, 70), Vector2(77, 80), Vector2(77, 90), PINK)
+	_ball(Vector2(69, 54), 20.0, PINK, -0.8, false)
+	for i in 3:
+		_line(Vector2(8, 24 + i * 9), Vector2(17 + i * 3, 27 + i * 8), 3.6, Color8(120, 170, 214))
+	draw_circle(Vector2(38, 42) * _k, 15.5 * _k, INK, true, -1.0, true)
+	draw_circle(Vector2(38, 42) * _k, 12.5 * _k, Color8(206, 226, 244), true, -1.0, true)
+	draw_circle(Vector2(36, 39) * _k, 9.0 * _k, Color.WHITE, true, -1.0, true)
+
+
+## To say something.
+func _say() -> void:
+	_shape([Vector2(14, 24), Vector2(22, 16), Vector2(78, 16), Vector2(86, 24), Vector2(86, 58), Vector2(78, 66), Vector2(50, 66), Vector2(32, 84), Vector2(34, 66), Vector2(22, 66), Vector2(14, 58)], Color.WHITE)
+	for i in 3:
+		draw_circle(Vector2(32 + i * 18, 42) * _k, 5.0 * _k, INK, true, -1.0, true)
+
+
+## To lie down on the rug.
+func _lie() -> void:
+	_shape([Vector2(10, 76), Vector2(24, 62), Vector2(92, 62), Vector2(82, 82), Vector2(18, 82)], Color8(226, 96, 80), 3.4)
+	_thin(Vector2(52, 58), Vector2(66, 54), Vector2(80, 60), BLUE)
+	_thin(Vector2(52, 66), Vector2(66, 64), Vector2(80, 69), BLUE)
+	_thin(Vector2(24, 62), Vector2(16, 64), Vector2(14, 72), BLUE)
+	_ball(Vector2(37, 52), 19.0, BLUE)
+	for i in 2:
+		var at := Vector2(64 + i * 16, 34 - i * 12)
+		var r := 5.0 + i * 2.0
+		draw_polyline(_pts([at + Vector2(-r, -r), at + Vector2(r, -r), at + Vector2(-r, r), at + Vector2(r, r)]), INK, 3.6 * _k, true)

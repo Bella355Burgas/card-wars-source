@@ -10,6 +10,8 @@ const Places = preload("res://scripts/ui/house/house_places.gd")
 const Walk = preload("res://scripts/ui/house/house_walk.gd")
 const Limbs = preload("res://scripts/ui/house/house_limbs.gd")
 const SPRITES := preload("res://assets/ny/sprites.png")
+const Art = preload("res://scripts/ui/main/ny_room_art.gd")
+const Hearth = preload("res://scripts/ui/main/ny_hearth.gd")
 const S_IDLE := preload("res://shaders/house_idle.gdshader")
 const R := 50.0                      # it is drawn 100 wide and scaled to its size
 const SAY_SECONDS := 6.0
@@ -53,6 +55,7 @@ var peeks := false:                  # in the fridge while another one holds its
 			peeks = v
 			_still = false
 var _thaw: Tween = null
+var _drops: CPUParticles2D = null    # ... the water that drips off it meanwhile
 var _mat := ShaderMaterial.new()
 var limbs := Limbs.new()             # its arms and legs
 var look := -1                       # their colour and its shoes (house_limbs.gd), -1: by the nick
@@ -66,6 +69,15 @@ var deed := {}                       # what it does with another one (house_play
 var _step := Vector2.ZERO
 var _step_at := -9.0
 var base := Vector2.ZERO             # its foot point by its way alone, without a step to the other one
+var scared := false:                 # the Ice King is here (house_tree.gd)
+	set(v):
+		scared = v
+		_still = false
+var burnt_at := -99.0                # it leapt into the fire of the New Year room then
+var burn_heard := false
+var _crust: Node2D = null
+var _worn := -1                      # the hat, the scarf or the sweater it wears in that room (ny_room_art.gd)
+var _wear: Node2D = null
 var thrown := 0                      # pieces of ice it has thrown from the fridge, the last one then (house.gd)
 var thrown_at := -99.0
 var _bored_at := INF                 # then it does something of boredom
@@ -74,6 +86,8 @@ var _said := ""
 var _said_until := 0.0
 var _hover := false
 var _landed_at := -9.0
+var _clock := 0.0
+var _shook := false                  # the crust off itself
 var _still := false
 var _came := false
 var _thud := false                   # it has fallen on the bed
@@ -247,6 +261,12 @@ func middle() -> Vector2:
 
 ## The transforms for this moment; nothing when it stands still.
 func tick(now: float) -> void:
+	_clock = now
+	if _still and burnt_at > -90.0 and not _shook and now - burnt_at > SHAKES - 0.7 and now - burnt_at < SHAKES + 4.0 and walk.end["zone"] not in ["bed", "pond"]:
+		_shook = true
+		limbs.idle = "shake"
+		limbs.idle_at = now
+		_still = false
 	if _said != "" and now > _said_until:
 		_said = ""
 		_tag.queue_redraw()
@@ -260,7 +280,7 @@ func tick(now: float) -> void:
 		_still = false
 	if DEEDS.has(deed.get("k")) and now - deed["at"] > DEEDS[deed["k"]]:
 		deed = {}
-	if heat > Limbs.WARM:
+	if heat > Limbs.WARM or scared:
 		_still = false
 	if walk == null or _still:
 		return
@@ -381,6 +401,8 @@ var _pied_at := -99.0
 func freeze() -> void:
 	if _thaw != null:
 		_thaw.kill()
+	if _drops != null:
+		_drops.queue_free()              # frozen once more before it has thawed: the old water would drip for ever
 	_frozen_at = Time.get_ticks_msec() * 0.001
 	_ice.visible = true
 	_ice.modulate.a = 1.0
@@ -395,6 +417,7 @@ func freeze() -> void:
 		n.self_modulate = Color(0.62, 0.86, 1.1)
 		_thaw.parallel().tween_property(n, "self_modulate", Color.WHITE, 1.0)
 	var drops := CPUParticles2D.new()
+	_drops = drops
 	drops.amount = 9
 	drops.lifetime = 0.75
 	drops.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
@@ -410,6 +433,7 @@ func freeze() -> void:
 	add_child(drops)
 	_thaw.parallel().tween_callback(func():
 		drops.emitting = false
+		_drops = null
 		get_tree().create_timer(1.0).timeout.connect(drops.queue_free))
 
 
@@ -420,6 +444,107 @@ func pace() -> float:
 	if walk != null and walk.rolls(_t):
 		most = Limbs.pace(walk, _t)
 	return most * minf(lerpf(SLOW, 1.0, smoothstep(THAW * 0.55, THAW * 0.95, now - _frozen_at)), lerpf(SLOW, 1.0, smoothstep(4.0, 6.6, now - _pied_at)))
+
+
+## The New Year thing it wears: a tile of the sheet of ny_room_art.gd, -1 nothing.
+func wear(tile: int) -> void:
+	if tile == _worn:
+		return
+	_worn = tile
+	if _wear != null:
+		_wear.queue_free()
+		_wear = null
+	if tile < 0:
+		return
+	_wear = Node2D.new()
+	_wear.draw.connect(func(): Art.stamp(_wear, tile, Vector2(0, -R * 0.26 if tile < 4 else 0.0), R))
+	_body.add_child(_wear)
+
+
+## A snowball has hit it there (in its sizes, from the middle): the snow bursts, a lump slides down it and is gone.
+func snow(off: Vector2) -> void:
+	bounce(_clock)
+	var at := (off / Limbs.BALL * 100.0).limit_length(R * 0.6)
+	var low := sqrt(maxf(0.0, R * R - at.x * at.x)) * 0.86
+	var trail := Node2D.new()
+	trail.draw.connect(func():
+		trail.draw_line(Vector2.ZERO, Vector2(0, 100), Color(0.74, 0.84, 0.95, 0.5), 13.0)
+		trail.draw_line(Vector2.ZERO, Vector2(0, 100), Color(0.97, 0.99, 1.0, 0.6), 7.0))
+	trail.position = at
+	trail.scale.y = 0.0
+	_body.add_child(trail)
+	var lump := Node2D.new()
+	var turn := randf_range(0.0, 1.8)
+	lump.draw.connect(func():
+		lump.draw_set_transform(Vector2.ZERO, turn)
+		Art.stamp(lump, Art.LUMP, Vector2.ZERO, R * 0.95))
+	lump.position = at
+	lump.scale = Vector2(0.3, 0.3)
+	_body.add_child(lump)
+	var tw := lump.create_tween()
+	tw.tween_property(lump, "scale", Vector2.ONE, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(0.25)
+	tw.tween_property(lump, "position:y", low, 3.3).set_trans(Tween.TRANS_SINE)
+	tw.parallel().tween_property(lump, "scale", Vector2(0.8, 0.62), 3.3)
+	tw.parallel().tween_property(trail, "scale:y", maxf(0.0, low - at.y) / 100.0, 3.3).set_trans(Tween.TRANS_SINE)
+	tw.parallel().tween_property(lump, "modulate:a", 0.0, 1.0).set_delay(2.6)
+	tw.parallel().tween_property(trail, "modulate:a", 0.0, 1.0).set_delay(2.6)
+	tw.tween_callback(lump.queue_free)
+	tw.tween_callback(trail.queue_free)
+	var bits := CPUParticles2D.new()
+	bits.one_shot = true
+	bits.explosiveness = 0.95
+	bits.amount = 18
+	bits.lifetime = 0.65
+	bits.spread = 180.0
+	bits.position = _body.position + off * d
+	bits.gravity = Vector2(0, d * 7.0)
+	bits.initial_velocity_min = d * 0.8
+	bits.initial_velocity_max = d * 2.6
+	bits.texture = preload("res://scripts/ui/house/house_fridge.gd").puff(16, Color(0.97, 0.99, 1.0), 0.7)
+	bits.scale_amount_min = d / 260.0
+	bits.scale_amount_max = d / 110.0
+	add_child(bits)
+	bits.emitting = true
+	bits.finished.connect(bits.queue_free)
+
+
+## In the fire: the crust comes over it, it is black with soot, then it shakes the crust off, piece by piece.
+func burn(now: float) -> void:
+	burnt_at = now
+	_shook = false
+	burn_heard = false
+	if _crust != null:
+		_crust.queue_free()
+	_crust = Node2D.new()
+	var on := _crust
+	var u := [0.0]
+	on.draw.connect(func():
+		var how := burnt(u[0])
+		Hearth.draw_crust(on, Vector2.ZERO, R, how, how.x * clampf(1.0 - (u[0] - Walk.FIRE_SECONDS) / 3.0, 0.0, 1.0) * (0.75 + 0.25 * sin(u[0] * 9.0))))
+	_body.add_child(on)
+	var tw := on.create_tween()
+	tw.tween_method(func(v: float):
+		u[0] = v
+		on.queue_redraw()
+		var how := burnt(v)
+		var soot := Color.WHITE.lerp(Color(0.2, 0.17, 0.16), how.x * (1.0 - smoothstep(0.1, 1.0, how.y)))
+		limbs.back.self_modulate = soot
+		limbs.front.self_modulate = soot
+		if _wear != null:
+			_wear.modulate = soot, 0.0, CRUST, CRUST)
+	tw.tween_callback(func():
+		on.queue_free()
+		_crust = null
+		burnt_at = -99.0)
+
+
+const SHAKES := 7.2                  # seconds after the leap into the fire the crust begins to fall
+const CRUST := 17.0                  # ... nothing of it is left
+
+## How far the crust has come, and how much of it has fallen off, 0..1.
+static func burnt(t: float) -> Vector2:
+	return Vector2(clampf((t - 0.4) / (Walk.FIRE_SECONDS - 0.8), 0.0, 1.0), clampf((t - SHAKES) / (CRUST - SHAKES - 1.0), 0.0, 1.0))
 
 
 ## A pie of НЕПТР right into the face: the crust and the filling slide down it and are gone after a while.

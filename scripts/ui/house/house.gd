@@ -100,6 +100,10 @@ var _calls := -1.0                   # since then we are on our way to push НЕ
 var _trip := {"at": -99.0, "f": 0}   # the last ride on Jake's head: he is in the rooms above by it (house_lift.gd)
 var _tv_tag: Label = null
 var _turns := 0
+var snow_at := -99.0                 # the New Year room (house_tree.gd): then we may throw a snowball again
+var king_at := -99.0                 # ... when its window broke
+var tree_hits := 0                   # ... snowballs on it since it was whole
+var tree_wear := 0.0                 # ... how worn it is, 0..1
 var _snail_in := ""                   # the place where the snail hides this time
 
 
@@ -177,6 +181,10 @@ func open(from_menu := false) -> void:
 	_held = 0.0
 	_said_at = -9.0
 	_sent_at = -9.0
+	snow_at = -99.0
+	king_at = -99.0
+	tree_hits = 0
+	tree_wear = 0.0
 	_hands.clear()
 	_heads.clear()
 	play.games.clear()
@@ -287,6 +295,8 @@ func _show(p: String) -> void:
 	scene = Scene.new()
 	scene.setup(p, _texture(p), menu_shot)
 	world.add_child(scene)
+	if scene.tree != null:
+		scene.tree.over(self, Scene.TOP)
 	scene.neptr.asks = func(): return _here().filter(func(a): return a.visible and not a._hidden and a.walk != null and a.rides == null and not a.sits and a.walk.exit == "" and not _rides(a))
 	scene.neptr.says = _neptr_says
 	scene.neptr.on_door = _open_door
@@ -375,7 +385,7 @@ func _guest() -> void:
 			_shout("ДЖЕЙМС БАКСТЕР!")
 
 
-const WINDOWS := {"store": Vector2(1112, 330), "kitchen": Vector2(1090, 190), "living": Vector2(890, 130), "bedroom": Vector2(560, 210)}
+const WINDOWS := {"store": Vector2(1112, 330), "kitchen": Vector2(1090, 190), "living": Vector2(890, 130), "bedroom": Vector2(560, 210), "tree": Vector2(725, 300)}
 
 func _shout(text: String) -> void:
 	var l := Label.new()
@@ -417,12 +427,21 @@ func _enter(a: HouseAvatar, p: String) -> void:
 	a.place = p
 	a.visible = true
 	a.set_meta("came", clock)
+	a.modulate = Color.WHITE
+	Scene.Tree_.forget(a)
+	a.wear(_worn_by(a.nick) if p == "tree" else -1)
 	a.wake()
 	if p == place and scene != null:
 		if a.get_parent() == null:
 			scene.players.add_child(a)
 		a.scene = scene
 		a.unit = _unit()
+
+
+## What one wears in the New Year room: a hat, a scarf or a sweater, by the nick and the day, so all the games agree.
+static func _worn_by(nick: String) -> int:
+	var h := absi((nick.to_lower() + str(int(Time.get_unix_time_from_system() / 86400.0))).hash())
+	return h % 12
 
 
 func _texture(p: String) -> Texture2D:
@@ -438,10 +457,13 @@ func _texture(p: String) -> Texture2D:
 ## The pictures and the floors of the places next to this one, in threads.
 func _preload_near() -> void:
 	var i: int = Places.ORDER.find(place)
-	for j in [i, i + 1, i - 1]:
-		if j < 0 or j >= Places.ORDER.size():
-			continue
-		var p: String = Places.ORDER[j]
+	var near := [place]
+	for j in [i + 1, i - 1]:
+		if i >= 0 and j >= 0 and j < Places.ORDER.size():
+			near.append(Places.ORDER[j])
+	if place in ["kitchen", "tree"]:
+		near.append("tree" if place == "kitchen" else "kitchen")
+	for p: String in near:
 		if not textures.has(p) and not _loading.has(p) and ResourceLoader.load_threaded_request(Places.ALL[p]["picture"]) == OK:
 			_loading[p] = true
 		_tasks.append(WorkerThreadPool.add_task(Walk.prepare.bind(p)))
@@ -646,7 +668,10 @@ func _input(e: InputEvent) -> void:
 		if who != null and not busy and me.visible:
 			_open_menu(who)
 		elif me.visible and me.hit(at, 44.0 * _unit()):
-			_open_say()
+			if scene.tree != null and scene.tree.on_rug(me) and not busy and not me.scared:
+				_ask_me()
+			else:
+				_open_say()
 		return
 	if e.button_index != MOUSE_BUTTON_LEFT:
 		return
@@ -662,10 +687,14 @@ func _input(e: InputEvent) -> void:
 			_to_floor(scene.choice.hit(at))
 		return
 	if me.hit(at):
+		if TouchInput.finger and scene.tree != null and scene.tree.on_rug(me) and not me.scared:
+			_ask_me()
 		return
 	if _watching():
 		return
 	if _throw(at):
+		return
+	if scene.tree != null and scene.arrow_hit(at) == "" and scene.tree.click(at):
 		return
 	if TouchInput.finger and scene.arrow_hit(at) == "":
 		# a finger does not hover: a tap on a player shows the nick for a while
@@ -726,6 +755,8 @@ func _to_neptr() -> void:
 ## We are on a ladder, or Jake or the swing carry us: nothing can be picked till it is over. On Jake's head, before he
 ## goes, one can still jump off.
 func _watching() -> bool:
+	if me.scared:
+		return true
 	if me.on_head != null and is_instance_valid(me.on_head) and me.on_head.walk != null:
 		return me.on_head.walk.shows(clock - me.on_head.walk_at)
 	return me.walk != null and me.walk.shows(clock - me.walk_at) and not me.sits
@@ -798,6 +829,8 @@ func _ask_way() -> void:
 	elif place == "street" and not busy and me.walk != null and me.walk.exit == "":
 		var y: float = (world.transform * Vector2(0, 930)).y
 		scene.ask_away(_to_picture(Vector2(root.size.x - 58, clampf(y, 90.0, root.size.y - 90.0))), _unit())
+	elif scene.tree != null and not busy and me.walk != null and me.walk.exit == "" and not me.scared:
+		scene.ask_away(_to_picture(root.size - Vector2(70, 50)), _unit(), "back", "На кухню")
 	elif not scene.arrows.is_empty():
 		scene.no_arrows()
 
@@ -931,6 +964,8 @@ func _do_next() -> void:
 	me.floor_no = int(n["goal"].get("f", 0))
 	me.turn = 0 if _joined else _next_turn()
 	me.start(Walk.plan(place, n["from"], _by_jake(n["goal"], me)), clock)
+	if n.has("quiet"):
+		return                           # the Ice King: every game knows it by itself
 	_tell(n["goal"])
 	_pull(me, n["goal"])
 	if fakes and n["goal"]["k"] == "seat":
@@ -976,7 +1011,11 @@ func _point() -> void:
 	var hand := false
 	if top != null and top != me and me.walk != null and me.walk.end["seat"] == "fridge":
 		hand = true                      # ice at them
+	if top != null and top != me and scene.tree != null:
+		hand = true                      # a snowball
 	if top == null:
+		if scene.tree != null and scene.tree.hand(at):
+			hand = true
 		if scene.on_bmo(at) or scene.snail != null and scene.snail.hit(at) or scene.neptr.hit(at):
 			hand = true
 		for e: Dictionary in scene.data["exits"]:
@@ -1018,6 +1057,8 @@ func _landed(leg: Dictionary, a: HouseAvatar) -> void:
 		return
 	if leg.has("into"):
 		match leg["into"]:
+			"fire":
+				a.burn(clock)
 			"pond":
 				scene.splash(leg["b"], a.d, [0.7, 1.9, 1.0, 1.6, 0.8][leg["dive"]] if leg.has("dive") else 1.2)
 				UI.sfx("land", 0.1, quiet)
@@ -1357,7 +1398,7 @@ func _other_at(at: Vector2) -> HouseAvatar:
 ## The right button (a finger: a tap) on another player: what we can do with them.
 func _open_menu(a: HouseAvatar) -> void:
 	_close_menu()
-	if me.nick == "" or me.sits or me.walk == null or me.walk.end["seat"] == "cold" or a.walk == null or a.walk.end["seat"] == "cold":
+	if me.nick == "" or me.sits or me.scared or me.walk == null or me.walk.end["seat"] == "cold" or a.walk == null or a.walk.end["seat"] == "cold":
 		return
 	var can: Array = play.can(a)
 	if can.is_empty():
@@ -1369,11 +1410,30 @@ func _open_menu(a: HouseAvatar) -> void:
 		if what == "loose":
 			_let_go(me, true)
 			return
+		if what == "snow":
+			scene.tree.throw_at(a)
+			return
 		_calls = -1.0
 		play.quit(me, true)
 		_take = {"what": what, "who": a, "at": clock, "asked": 0.0, "tries": 0, "walk": null})
 	root.add_child(_menu)
 	_menu_who = a
+	_menu_at()
+
+
+## The right button on ourselves on the rug of the New Year room: to say something, or to lie down.
+func _ask_me() -> void:
+	_close_menu()
+	_menu = play.row(["say", "lie"], Play.side(), func(what: String):
+		_close_menu()
+		if not is_open() or scene.tree == null:
+			return
+		if what == "say":
+			_open_say()
+		elif scene.tree.on_rug(me) and not me.scared:
+			scene.tree.lie())
+	root.add_child(_menu)
+	_menu_who = me
 	_menu_at()
 
 
@@ -1904,6 +1964,16 @@ func _gone(a: HouseAvatar) -> void:
 ##        of them without such a rest waits as long: all the h_ice that are passed on have "n": the pieces left; one that
 ##        may not be thrown is answered <- {"op": "h_ice", "r": "rest" | "empty", "n", "ms": still to wait}. h_room of
 ##        the kitchen has "ice": [the pieces after the last throw, ms ago].
+##   The New Year room "tree" (house_tree.gd), behind the passage of the kitchen:
+##   -> {"op": "h_snow", "to": nick} | {"op": "h_snow", "i": "window"}   a snowball, one in 10 s
+##        <- to all there, us too: the same with "nick"; at the window with "wear": 0.0..1.0, how near the glass is to
+##           breaking after it (rounded to 0.05: how many it takes, WINDOW_HITS, is a secret of the server).
+##        The last one breaks it when it lands <- to all there {"op": "h_king"}: the storm, the fire goes out, the Ice King
+##           comes (ny_window.gd, END = 26.2 s). All the avatars run behind BMO and back again; each game does it by itself,
+##           nothing is sent for it. The server ends the pairs of "h_hand" there; an h_go that comes meanwhile is where that
+##           one goes when he is gone. h_room of the tree has "wear", and "king": ms ago he came, -1: he is not here.
+##   -> {"op": "h_go", "k": "fire", "z", "x", "y"}: a "go" to that point that is drawn as a leap into the fire before it.
+##        "z": "bed" is the rug there: who goes to it lies on it. The hats and scarves are by the nick and the day.
 ##   The stove of the living room at night: the game of the one who has sat on it for too long sends {"op": "h_go",
 ##        "k": "burn", "z", "x", "y"}: a "go" to that point that is drawn as a run in circles before the stove.
 ##   By the hand: -> {"op": "h_hand", "to": nick}   we have taken them by the hand and lead them (we may be led by them
@@ -1951,7 +2021,7 @@ func _send(op: Dictionary) -> void:
 ## Where we go, not more often than SEND_EVERY; what was sent too early goes later (_flush).
 func _tell(goal: Dictionary) -> void:
 	var op := {"op": "h_go", "k": goal["k"]}
-	if goal["k"] in ["go", "hit", "burn"]:
+	if goal["k"] in ["go", "hit", "burn", "fire"]:
 		op["z"] = goal["zone"]
 		op["x"] = int(goal["p"].x)
 		op["y"] = int(goal["p"].y)
@@ -2009,6 +2079,8 @@ func on_server(d: Dictionary) -> void:
 							# sits on Jake's head and thinks
 							a.start(Walk.still(place, "floor", Places.exit_of(place, "jake")["foot"]), clock)
 							_send_to(a, {"k": "exit", "id": "jake", "n": maxi(1, int(e.get("n", 0)))})
+			if scene.tree != null:
+				scene.tree.on_server(d)
 			_hands.clear()
 			_heads.clear()
 			for p in d.get("hands", []):
@@ -2086,12 +2158,17 @@ func on_server(d: Dictionary) -> void:
 				return
 			var a: HouseAvatar = others.get(nick.to_lower())
 			var goal := _goal(d)
-			if a != null and a.place == place and a.walk != null and not goal.is_empty():
+			if a != null and a.scared and goal.get("k", "") in ["go", "seat"]:
+				a.set_meta("home", goal)     # it goes there when the king is gone
+			elif a != null and a.place == place and a.walk != null and not goal.is_empty():
 				if goal.get("id", "") == "jake" and a.walk.exit == "jake":
 					a.floor_no = goal["f"]
 				else:
 					_send_to(a, goal)
 					_pull(a, goal)
+		"h_snow", "h_king":
+			if scene.tree != null:
+				scene.tree.on_server(d)
 		"h_hand":
 			if str(d.get("to", "")) != "":
 				_join_hands(nick.to_lower(), str(d["to"]).to_lower(), d.get("h") == true)
@@ -2154,7 +2231,7 @@ func on_server(d: Dictionary) -> void:
 ## What a message says about where a player goes; {} when it is not of this place.
 func _goal(d: Dictionary) -> Dictionary:
 	var k := str(d.get("k", ""))
-	if k in ["go", "hit", "burn"]:
+	if k in ["go", "hit", "burn", "fire"]:
 		var zone := str(d.get("z", ""))
 		if scene.data["zones"].has(zone):
 			return {"k": k, "zone": zone, "p": Walk.nearest(place, zone, Vector2(float(d.get("x", 0)), float(d.get("y", 0))))}
@@ -2288,7 +2365,9 @@ func _bot_tick() -> void:
 		var data: Dictionary = Places.ALL[a.place]
 		var luck := randf()
 		if a.place != place:
-			if luck < 0.3:
+			if place == "tree" and luck < 0.35:
+				_bot_in(a, "tree", "back")
+			elif luck < 0.3:
 				var e: Dictionary = data["exits"].filter(func(x): return not x.has("hidden")).pick_random()
 				if a.place == "store" and place in Lift.ROOMS and clock > _trip["at"] + Jake.busy(_trip["f"]) + 2.0:
 					_bot_in(a, "kitchen" if place == "kitchen" else place, "jake", randi_range(Lift.ROOMS.find(place) + 1, 3))
@@ -2299,7 +2378,9 @@ func _bot_tick() -> void:
 			_send_to(a, {"k": "seat", "id": "fridge"})     # it lets us out
 			continue
 		var goal := {}
-		if luck < 0.22 and not busy:
+		if scene.tree != null and scene.tree.bot(a):
+			continue
+		if luck < (0.22 if scene.tree == null else 0.06) and not busy:
 			goal = {"k": "exit", "id": data["exits"].filter(func(e): return not e.has("hidden")).pick_random()["id"]}
 		elif luck < 0.45:
 			var s: Dictionary = data["seats"].filter(func(x): return not x.has("hidden")).pick_random()

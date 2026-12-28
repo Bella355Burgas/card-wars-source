@@ -12,6 +12,9 @@ const Jake = preload("res://scripts/ui/house/house_jake.gd")
 const Swing = preload("res://scripts/ui/house/house_swing.gd")
 const Lift = preload("res://scripts/ui/house/house_lift.gd")
 const Limbs = preload("res://scripts/ui/house/house_limbs.gd")
+const HEARTH := Vector2(1985, 935)   # the New Year room: the floor before the fire, and in it
+const FIRE := Vector2(2000, 806)
+const FIRE_SECONDS := 4.4
 const UNDER := 0.6                   # seconds it is under the water after a jump into the pond
 const LAPS := 4                      # circles before the stove
 const EMERGE := 0.65                 # ... it comes up
@@ -55,6 +58,12 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 		from = w._now
 	if goal["k"] == "hit":
 		w._knocked(goal["zone"], goal["p"])
+		w.end = w._now
+		return w
+	if goal["k"] == "fire":
+		if from.get("seat", "") != "":
+			w._leave_seat(Places.seat_of(p_place, from["seat"]))
+		w._into_fire(goal["zone"], goal["p"], from.get("turn", 0.0), from.get("moving", false))
 		w.end = w._now
 		return w
 	if goal["k"] == "burn":
@@ -123,6 +132,16 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 		"exit":
 			var e := Places.exit_of(p_place, goal["id"])
 			var on: String = w._now["zone"]
+			if e.get("runs", false):
+				# in one run: to the way out and through it
+				if on != e["zone"]:
+					w._go(e["zone"], e["foot"], turn, moving)
+					moving = true
+				w.exit = e["id"]
+				w._roll_to(Vector2(e["out"][0], e["out"][1]), 0.0, moving, true, e["foot"])
+				w.legs[-1]["through"] = true
+				w.end = w._now
+				return w
 			if e.get("also", {}).has(on):
 				w._go(on, nearest(p_place, on, e["also"][on]), turn, moving)
 			else:
@@ -156,7 +175,10 @@ static func arrive(p_place: String, exit_id: String, floor_ := 1, seat := ""):
 		w._climb(rungs[i], e.get("quick", 1.0), e.get("under", ""), 0.16)
 	var zone: String = e.get("land_zone", e["zone"])
 	var zone_lift := Places.lift(p_place, zone)
-	if e.get("door", false):
+	if e.get("runs", false):
+		w._now["lift"] = zone_lift
+		w._roll_to(e["land"], 0.0, true, true, e["foot"])
+	elif e.get("door", false):
 		w._jump(e["foot"], zone_lift, 1.0, e["under"], 0.45, 0.12)
 		w._now["zone"] = e["zone"]
 		w._roll_to(e["land"], 0.0, false)
@@ -316,6 +338,21 @@ func _burnt(s: Dictionary, p: Vector2) -> void:
 	_roll_to(p, 0.0, false)
 
 
+## To the hearth of the New Year room, with a leap into the flames, out of them again and back to where it stood.
+func _into_fire(zone: String, p: Vector2, turn: float, moving: bool) -> void:
+	_go("floor", HEARTH, turn, moving)
+	var first := legs.size()
+	_jump(FIRE, 0.0, 1.0, "", 1.0, 0.9)
+	legs[-1]["into"] = "fire"
+	_add({"kind": "fire"}, FIRE_SECONDS)
+	_jump(HEARTH + Vector2(-60, 30), 0.0, 1.0, "", 1.0, 1.0)
+	for i in range(first, legs.size()):
+		legs[i]["locked"] = true
+		legs[i]["show"] = true
+	legs[-1]["yelp"] = true
+	_go(zone, p)
+
+
 ## How far on the circle, in radians from its near side, and where that is; first fast, then slower.
 static func lap(o: Rect2, k: float) -> Dictionary:
 	var a := TAU * LAPS * (1.0 - pow(1.0 - k, 1.45))
@@ -415,6 +452,16 @@ func _jump(to: Vector2, lift: float, quick: float, z: String, zk: float, clear: 
 func _go(zone: String, to: Vector2, turn := 0.0, moving := false) -> void:
 	for link: Dictionary in _over_it(_route(_now["zone"], zone), to):
 		var b: String = link["b"]
+		if link.has("flat"):
+			# the rug: the same floor
+			if b == zone and _now["zone"] == "floor":
+				_roll_to(to, turn, moving)
+				turn = 0.0
+				moving = false
+			_now["zone"] = b
+			if not legs.is_empty():
+				legs[-1]["end"]["zone"] = b
+			continue
 		var lb := Places.lift(place, b)
 		if link.get("jump", false):
 			# where the way over the edge is short: the floor under the point, then the edge over that floor
@@ -480,6 +527,8 @@ func _route(a: String, b: String) -> Array:
 	var links := []
 	for l: Dictionary in Places.ALL[place].get("links", []):
 		links.append(l)
+		if l.has("flat"):
+			links.append({"a": l["b"], "b": l["a"], "flat": true})
 		if l.get("jump", false) and not Places.ALL[place]["links"].any(func(o): return o["a"] == l["b"] and o["b"] == l["a"]):
 			links.append({"a": l["b"], "b": l["a"], "jump": true})
 	var ways := [[a, []]]
@@ -498,13 +547,21 @@ func _route(a: String, b: String) -> Array:
 
 ## Rolls: the wheel turns as far as it goes and stops upright. `turn`: how it is turned already; `moving`: it does
 ## not start from rest.
-func _roll_to(to: Vector2, turn: float, moving: bool, inside := true) -> void:
+## `via`: only the way between it and the floor is looked for, the rest is a straight line (out of the picture, or in).
+func _roll_to(to: Vector2, turn: float, moving: bool, inside := true, via := Vector2.INF) -> void:
 	var a: Vector2 = _now["p"]
 	if a.distance_to(to) < 2.0:
 		if absf(turn) < 0.01:
 			return
 		to = a + Vector2(2.5, 0)
-	var line := _path(place, _now["zone"], a, to) if inside else PackedVector2Array([a, to])
+	var line := _path(place, _now["zone"], a, to) if inside and via == Vector2.INF else PackedVector2Array([a, to])
+	if via != Vector2.INF:
+		if exit != "":
+			line = _path(place, _now["zone"], a, via)
+			line.append(to)
+		else:
+			line = PackedVector2Array([a])
+			line.append_array(_path(place, _now["zone"], via, to))
 	var lift: float = _now["lift"]
 	var swims := water(place, _now["zone"])
 	# near ones roll faster over the picture than far ones: the time and the turn by the size at each step
@@ -589,6 +646,10 @@ func at(t: float) -> Dictionary:
 		var r := lap(l["round"], k)
 		var wide := Places.diameter(place, r["p"].y)
 		return {"p": r["p"], "g": r["p"].y, "h": 0.0, "d": wide, "turn": 0.0, "squash": 0.0, "z": "", "leg": i, "a": r["a"], "way": r["a"] * l["round"].size.x * 0.42 / wide / 6.2, "dir": Vector2(cos(r["a"]), 0.0), "cool": k}
+	if l["kind"] == "fire":
+		# from one foot to the other, it is hot
+		var hot := absf(sin((t - l["t"]) * 7.0))
+		return {"p": FIRE + Vector2(sin((t - l["t"]) * 3.5) * 14.0, -hot * 14.0), "g": FIRE.y, "h": hot * 14.0, "d": Places.diameter(place, FIRE.y), "turn": 0.0, "squash": 0.0, "z": "", "leg": i}
 	if l["kind"] == "ride":
 		var on := Jake.perch(t - l["t"], l["d"])
 		return {"p": on, "g": Jake.FLOOR, "h": 400.0, "d": l["d"], "turn": 0.0, "squash": 0.05 * sin(minf(k * 5.0, 1.0) * PI), "z": "hatch" if on.x > 1478.0 else "top", "leg": i, "firm": true}
@@ -606,7 +667,9 @@ func at(t: float) -> Dictionary:
 		var s2 := Places.seat_of(place, "cold")
 		return {"p": s2["at"] - Vector2(0, up2), "g": s2["at"].y + s2["lift"], "h": 0.0, "d": 78.0, "turn": 0.0, "squash": 0.12 * sin(k * PI) if l["kind"] == "knock" else 0.0, "z": "face", "leg": i, "bare": true, "hide": l["kind"] == "shut" or lid(t) < 0.04}
 	var e2 := k
-	if l["moving"]:
+	if l.has("through"):
+		e2 = lerpf(k, k * k, 0.0 if l["moving"] else 0.25)
+	elif l["moving"]:
 		e2 = 1.0 - pow(1.0 - k, 1.35)
 	else:
 		e2 = lerpf(k, k * k * (3.0 - 2.0 * k), 0.75)

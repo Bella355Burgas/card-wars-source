@@ -19,6 +19,8 @@ const Neptr = preload("res://scripts/ui/house/house_neptr.gd")
 const James = preload("res://scripts/ui/house/house_james.gd")
 const Night = preload("res://scripts/ui/house/house_night.gd")
 const Choice = preload("res://scripts/ui/house/house_choice.gd")
+const Tree_ = preload("res://scripts/ui/house/house_tree.gd")
+const TreeSign = preload("res://scripts/ui/house/house_tree_sign.gd")
 const MASKS := "res://assets/house/masks/%s.png"
 const S_SCREEN := preload("res://shaders/house_screen.gdshader")
 const BMO := "res://assets/tutorial/characters/bmo_default.png"      # the picture of the game's own art pack
@@ -50,6 +52,7 @@ var james: James = null              # in the yard, now and then
 var james_at := -1.0                 # tests: his visit begins at this moment of the clock
 var night: Night = null              # the dark and the fires, when it is night where the player is
 var choice: Choice = null            # his question to us, while we sit on his head
+var tree: Tree_ = null               # the New Year room
 var _swing_glow: Node2D = null
 var _drop: Texture2D = null
 var arrows := {}                     # "up", "boards" -> the arrow in the corner while we are on the trunk
@@ -81,11 +84,16 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 	data = Places.ALL[place]
 	tex = p_tex
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	var pic := Sprite2D.new()
-	pic.texture = tex
-	pic.centered = false
-	pic.scale = data["size"] / tex.get_size()
-	add_child(pic)
+	if data.has("tree"):
+		tree = Tree_.new()
+		add_child(tree)
+		tree.setup()
+	else:
+		var pic := Sprite2D.new()
+		pic.texture = tex
+		pic.centered = false
+		pic.scale = data["size"] / tex.get_size()
+		add_child(pic)
 	if data.has("door"):
 		_gap = _layer(_draw_gap, 1)
 	for e: Dictionary in data["exits"]:
@@ -125,6 +133,8 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 				node = _layer(_draw_part.bind(PackedVector2Array(f["poly"])), z)
 				if f["id"] == "die":
 					_die = node
+				if tree != null:
+					node.material = tree.art._mats[0]        # it is lit as the picture is
 		_fronts.append({"id": f["id"], "base": f["base"], "z": z, "node": node})
 		z += BAND
 	if data.has("swing"):
@@ -161,7 +171,12 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 	neptr.setup(place)
 	night = Night.new()
 	add_child(night)
-	night.setup(place, tex, data["size"], TOP, _z_of)
+	if Night.ALL.has(place):             # by the tree it is always evening
+		night.setup(place, tex, data["size"], TOP, _z_of)
+	if place == "kitchen":
+		var board := TreeSign.new()
+		add_child(board)
+		board.setup(TOP - 70, TOP + 13)
 	players = Node2D.new()
 	add_child(players)
 	# what is past the edges of the picture is not there: the camera looks over them between two floors
@@ -322,24 +337,25 @@ func ask_way(up: Vector2, down: Vector2, unit: float) -> void:
 
 
 ## The way out of the game, at the right edge of the screen in the yard: an arrow to the side and a word under it.
-func ask_away(at: Vector2, unit: float) -> void:
+func ask_away(at: Vector2, unit: float, id := "away", text := "Уйти") -> void:
 	if arrows.is_empty():
 		var n := _layer(func(on: Node2D): on.draw_rect(Rect2(-70, -52, 140, 104), Color.WHITE), TOP + 40)
 		var look := ShaderMaterial.new()
 		look.shader = S_ARROW
 		look.set_shader_parameter("way", 1.0)
 		n.material = look
-		n.rotation = -PI / 2
+		var down := id != "away"
+		n.rotation = 0.0 if down else -PI / 2
 		n.modulate.a = 0.0
-		var word := WoodUI.label_fixed("Уйти", 26, Color(1.0, 0.95, 0.68), 7)
+		var word := WoodUI.label_fixed(text, 26, Color(1.0, 0.95, 0.68), 7)
 		word.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		word.rotation = PI / 2
+		word.rotation = 0.0 if down else PI / 2
 		n.add_child(word)
 		var wide := word.get_minimum_size()
-		word.position = Vector2(-36.0, -wide.x * 0.5)       # under the arrow, which is turned
-		arrows["away"] = n
+		word.position = Vector2(-wide.x - 42.0, -wide.y * 0.5) if down else Vector2(-36.0, -wide.x * 0.5)       # under the arrow, which is turned
+		arrows[id] = n
 		_arrow_at = -1.0
-	arrows["away"].set_meta("at", at)
+	arrows[id].set_meta("at", at)
 	_arrow_unit = unit
 
 
@@ -609,6 +625,8 @@ func _run_numbers(now: float) -> void:
 
 
 func tick(now: float, delta := 0.0) -> void:
+	if tree != null:
+		tree.tick(now)
 	neptr.tick(now)
 	if jake != null:
 		jake.lend(neptr)
@@ -636,7 +654,7 @@ func tick(now: float, delta := 0.0) -> void:
 			var over := id == _arrow_over
 			n.position = n.get_meta("at")
 			n.scale = Vector2.ONE * _arrow_unit * (1.2 if over else 1.0)
-			var least := 0.45 if id == "away" else 0.6
+			var least := 0.45 if id in ["away", "back"] else 0.6
 			n.modulate.a = smoothstep(0.0, 0.25, t2) * (1.0 if over else lerpf(least, 1.0, 0.5 + 0.5 * cos(t2 * 3.0)))
 	if _running:
 		_run_numbers(now)

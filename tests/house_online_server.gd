@@ -14,6 +14,8 @@ var dumps := [8.3, 8.55, 14.0, 24.0, 27.0]
 var sent := 0
 var bytes := 0
 var fails := 0
+var ends := 28500
+var least := 15
 var seen := 0
 
 
@@ -26,6 +28,11 @@ func _initialize() -> void:
 		dumps = [10.5, 14.6 if OS.get_cmdline_user_args().has("--bat") else 12.5, 15.6, 20.8, 27.0]      # between the ways: nobody can be stopped on a ladder
 	if OS.get_cmdline_user_args().has("--acts"):
 		dumps = [4.0, 13.5, 26.0, 26.5, 27.0]
+	if OS.get_cmdline_user_args().has("--tree"):
+		dumps = [6.5, 39.0]
+		ends = 41000
+		least = 6
+		room.hits_to_break = 2
 	games = int(OS.get_cmdline_user_args()[0])
 	room.avatar = func(_nick): return ""
 	room.send = func(nick: String, d: Dictionary):
@@ -76,8 +83,8 @@ func _process(_delta: float) -> bool:
 		_to_all({"op": "h_test_go"})
 	if began >= 0 and not dumps.is_empty() and now - began >= dumps[0] * 1000.0:
 		_to_all({"op": "h_test_dump", "n": dumps.pop_front()})
-	if began >= 0 and now - began > 28500 or now > 75000:
-		_ok("the games answered", seen >= 15, str(seen))
+	if began >= 0 and now - began > ends or now > 75000:
+		_ok("the games answered", seen >= least, str(seen))
 		print("SERVER sent %d messages, %.1f KB for all" % [sent, bytes / 1024.0])
 		print("HOUSE ONLINE fails=%d" % fails)
 		quit(1 if fails > 0 else 0)

@@ -20,14 +20,13 @@ const SLOT := 170.0                  # seconds in one place
 const STAY := 8.0                    # ... at each of the two spots
 const HOP := 0.6                     # seconds down from a head
 const CHAIN := ["bedroom", "living", "kitchen", "store", "street", "store", "kitchen", "living"]
-## place -> its height, the two spots, and where it hides: [beside it, behind it, x of the edge it goes behind (0: the thing
-## is drawn over it anyway, see "fronts" in house_places.gd)].
+## place -> its height, the two spots, and where it hides: [beside it, ..., where nobody sees it any more], as the snail does.
 const HOME := {
-	"street": {"tall": 36.0, "spots": [Vector2(1010, 1010), Vector2(1290, 1010)], "hides": [[Vector2(850, 962), Vector2(775, 958), 0.0], [Vector2(1060, 890), Vector2(1180, 868), 0.0]]},
-	"store": {"tall": 54.0, "spots": [Vector2(560, 740), Vector2(1000, 770)], "hides": [[Vector2(510, 662), Vector2(690, 652), 617.0], [Vector2(1490, 830), Vector2(1630, 812), 0.0]]},
-	"kitchen": {"tall": 50.0, "spots": [Vector2(620, 690), Vector2(860, 640)], "hides": [[Vector2(450, 562), Vector2(300, 540), 0.0], [Vector2(950, 474), Vector2(1036, 464), 0.0]]},
-	"living": {"tall": 48.0, "spots": [Vector2(620, 706), Vector2(860, 690)], "hides": [[Vector2(970, 640), Vector2(1095, 650), 0.0], [Vector2(440, 640), Vector2(334, 596), 0.0]]},
-	"bedroom": {"tall": 84.0, "spots": [Vector2(720, 1060), Vector2(1000, 1090)], "hides": [[Vector2(600, 1010), Vector2(370, 1000), 0.0], [Vector2(560, 940), Vector2(340, 930), 0.0]]}}
+	"street": {"tall": 36.0, "spots": [Vector2(1010, 1010), Vector2(1290, 1010)], "hides": [[Vector2(850, 962), Vector2(775, 958)], [Vector2(1060, 890), Vector2(1180, 868)]]},
+	"store": {"tall": 54.0, "spots": [Vector2(560, 740), Vector2(1000, 770)], "hides": [[Vector2(75, 905), Vector2(-85, 915)], [Vector2(1597, 905), Vector2(1757, 915)]]},
+	"kitchen": {"tall": 50.0, "spots": [Vector2(620, 690), Vector2(860, 640)], "hides": [[Vector2(1250, 702), Vector2(1420, 706)], Snail.HOLE]},
+	"living": {"tall": 48.0, "spots": [Vector2(620, 706), Vector2(860, 690)], "hides": [[Vector2(920, 702), Vector2(1115, 712)], [Vector2(420, 736), Vector2(190, 742)]]},
+	"bedroom": {"tall": 84.0, "spots": [Vector2(720, 1060), Vector2(1000, 1090)], "hides": [[Vector2(600, 1010), Vector2(310, 1000)], Snail.BED]}}
 
 static var off := false              # tests of other things: it is not there
 static var everywhere := false       # --house-shelby (the .bat): in every place at once, to try it
@@ -88,8 +87,10 @@ static func _plan(p_place: String, n: int) -> Array:
 	if (luck / 4) % 2 == 1:
 		spots.reverse()
 	var road := func(from: Vector2, to: Vector2) -> PackedVector2Array: return Walk._path(p_place, "floor", from, to)
-	var all := [[PackedVector2Array([a[1], a[0]]), "", a[2]], [road.call(a[0], spots[0]), ""], [PackedVector2Array([spots[0]]), ["look", "dance", "stretch"][(luck / 8) % 3]],
-		[road.call(spots[0], spots[1]), ""], [PackedVector2Array([spots[1]]), ["dance", "look", "stretch"][(luck / 24) % 3]], [road.call(spots[1], b[0]), ""], [PackedVector2Array([b[0], b[1]]), "", b[2]]]
+	var comes := PackedVector2Array(a)
+	comes.reverse()
+	var all := [[comes, "", a == Snail.HOLE or a == Snail.BED], [road.call(a[0], spots[0]), ""], [PackedVector2Array([spots[0]]), ["look", "dance", "stretch"][(luck / 8) % 3]],
+		[road.call(spots[0], spots[1]), ""], [PackedVector2Array([spots[1]]), ["dance", "look", "stretch"][(luck / 24) % 3]], [road.call(spots[1], b[0]), ""], [PackedVector2Array(b), "", b == Snail.HOLE or b == Snail.BED]]
 	var long := 0.0
 	for x: Array in all:
 		long += _length(x[0])
@@ -100,7 +101,7 @@ static func _plan(p_place: String, n: int) -> Array:
 	for x: Array in all:
 		var l := _length(x[0])
 		var s: float = STAY if x[1] != "" else l / v
-		plan.append({"line": x[0], "t": t, "s": s, "d": d, "stay": x[1], "cut": x[2] if x.size() > 2 else 0.0, "in": t <= 3.0, "out": x == all[-1]})
+		plan.append({"line": x[0], "t": t, "s": s, "d": d, "stay": x[1], "hides": x[2] if x.size() > 2 else false, "in": t <= 3.0, "out": x == all[-1]})
 		t += s
 		d += l
 	_plans[key] = plan
@@ -126,13 +127,9 @@ static func visit(p_place: String, n: int, s: float) -> Dictionary:
 
 static func _on(line: PackedVector2Array, k: float, d: float, l: Dictionary, s: float) -> Dictionary:
 	var p := Snail._along(line, k)
-	var seen := 1.0
-	if l.get("in", false):
-		seen = smoothstep(0.0, 0.12, k)
-	elif l.get("out", false):
-		seen = 1.0 - smoothstep(0.88, 1.0, k)
+	var free: bool = k > 0.6 if l.get("in", false) else k < 0.4 if l.get("out", false) else true
 	var to := Snail._along(line, minf(1.0, k + 0.02))
-	return {"p": p, "seen": seen, "d": d + _length(line) * k, "stay": l.get("stay", ""), "s": s, "way": signf(to.x - p.x), "cut": l.get("cut", 0.0), "rush": l.get("rush", false)}
+	return {"p": p, "free": free, "d": d + _length(line) * k, "stay": l.get("stay", ""), "s": s, "way": signf(to.x - p.x), "hides": l.get("hides", false), "rush": l.get("rush", false)}
 
 
 ## Off somebody's head: from here behind the thing number `hide`, faster. Seconds: [till it has gone].
@@ -142,18 +139,18 @@ static func flight(p_place: String, from: Vector2, hide: int) -> Dictionary:
 		var b: Array = HOME[p_place]["hides"][hide]
 		var line: PackedVector2Array = Walk._path(p_place, "floor", from, b[0])
 		var v: float = FAST * float(HOME[p_place]["tall"]) * 1.7
-		_plans[key] = {"line": line, "out": PackedVector2Array([b[0], b[1]]), "cut": b[2], "a": maxf(0.05, _length(line) / v), "b": (b[0] as Vector2).distance_to(b[1]) / v}
+		_plans[key] = {"line": line, "out": PackedVector2Array(b), "hides": b == Snail.HOLE or b == Snail.BED, "a": maxf(0.05, _length(line) / v), "b": _length(PackedVector2Array(b)) / v}
 	return _plans[key]
 
 
 static func fleeing(p_place: String, from: Vector2, hide: int, s: float) -> Dictionary:
 	var f := flight(p_place, from, hide)
 	if s < 1.0:
-		return {"p": from, "seen": 1.0, "d": 0.0, "stay": "sit", "s": s, "way": 0.0, "cut": 0.0, "rush": true}
+		return {"p": from, "free": true, "d": 0.0, "stay": "sit", "s": s, "way": 0.0, "hides": false, "rush": true}
 	s -= 1.0
 	if s < f["a"]:
 		return _on(f["line"], s / f["a"], 0.0, {"rush": true}, s)
-	return _on(f["out"], minf(1.0, (s - f["a"]) / f["b"]), _length(f["line"]), {"out": true, "cut": f["cut"], "rush": true}, s)
+	return _on(f["out"], minf(1.0, (s - f["a"]) / f["b"]), _length(f["line"]), {"out": true, "hides": f["hides"], "rush": true}, s)
 
 
 # ---------------------------------------------------------------- made once
@@ -224,11 +221,11 @@ func _make() -> void:
 
 
 func hit(p: Vector2, more := 0.0) -> bool:
-	return visible and p.distance_to(position + Vector2(0, -TALL * _size * 0.4)) < TALL * _size * 0.6 + more
+	return visible and _now.get("free", true) and p.distance_to(position + Vector2(0, -TALL * _size * 0.4)) < TALL * _size * 0.6 + more
 
 
 func ready_() -> bool:
-	return visible and not _now.is_empty() and _now["seen"] > 0.6 and hop_from == Vector2.INF
+	return visible and not _now.is_empty() and _now["free"] and hop_from == Vector2.INF
 
 
 func tall() -> float:
@@ -262,7 +259,6 @@ func tick(now: float, delta: float) -> void:
 	if _now["way"] != 0.0:
 		_way = lerpf(_way, _now["way"], 1.0 - exp(-delta * 9.0))
 	_size = tall() / TALL
-	modulate.a = _now["seen"]
 	_shade.modulate.a = 1.0
 	_duck = move_toward(_duck, 1.0 if now - _shy_at < 1.2 or near and _now["stay"] != "" else 0.0, delta * 5.0)
 	var u := (now - hop_at) / HOP
@@ -361,7 +357,6 @@ func _pose(now: float, how: String, step := 0.0, s := 0.0, ball := 0.0) -> void:
 			var dir := Vector2(cos(turn), -sin(turn))
 			at.append(at[-1] + dir * long / (N - 1.0) * reach)
 			thick.append(1.0 / sqrt(reach))
-	var cut: float = _now.get("cut", 0.0)
 	var in_way := signf(_way) * flip
 	var size_x := _size * (_way if absf(_way) > 0.15 else 0.15 * signf(_way + 0.001)) * (flip if absf(flip) > 0.15 else 0.15)
 	scale = Vector2(size_x, _size)
@@ -375,12 +370,9 @@ func _pose(now: float, how: String, step := 0.0, s := 0.0, ball := 0.0) -> void:
 		_pts[i * 2 + 1] = at[i] + n
 		for j in 2:
 			var seen := 1.0
-			if cut != 0.0:
-				# behind the edge of the thing it goes behind
-				seen = clampf((cut - position.x - _pts[i * 2 + j].x * size_x) / 2.0 + 0.5, 0.0, 1.0)
 			_col[i * 2 + j] = Color(1, 1, 1, seen)
 	_skin.queue_redraw()
-	_shade.visible = ball == 0.0 and cut == 0.0
+	_shade.visible = ball == 0.0
 
 
 ## Not to the same one again so soon: it shakes itself and makes itself small.

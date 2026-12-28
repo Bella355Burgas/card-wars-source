@@ -26,6 +26,40 @@ func _asks(what: String, a) -> void:
 	h._take = {"what": what, "who": a, "at": h.clock, "asked": 0.0, "tries": 0, "walk": null}
 
 
+## The one comes out of BMO and out again while the other one stands in the bedroom: nobody is seen on the floor before the jump.
+func _bmo() -> void:
+	var other := "вторая" if nick == "Первый" else "первый"
+	var first: bool = OS.get_cmdline_user_args().has("--does")
+	h._change("bedroom", "boards")
+	await _until(func(): return h.others.has(other) and h.others[other].place == "bedroom", 20.0)
+	h.me.start(h.Walk.still("bedroom", "floor", Vector2(760, 1080) if first else Vector2(900, 1100)), h.clock)
+	await _wait(1.0)
+	for turn in 2:
+		if (turn == 0) == first:
+			h.close()
+			await _wait(2.0)
+			h.open(true)
+			var own := []
+			while h.busy or h.me.moving(h.clock):
+				await process_frame
+				if h.me.is_visible_in_tree() and (own.is_empty() or h.me.position.distance_to(own[-1]) > 40.0):
+					own.append(h.me.position.round())
+			_ok("%d: we do not see ourselves before the jump" % turn, not own.is_empty() and own[0].x > 1700.0, str(own))
+			await _wait(4.0)
+		else:
+			await _until(func(): return not h.others.has(other), 20.0)
+			await _until(func(): return h.others.has(other), 20.0)
+			var way := []
+			var t0: float = h.clock
+			while h.clock - t0 < 3.0:
+				await process_frame
+				var a = h.others.get(other)
+				if a != null and a.is_visible_in_tree() and (way.is_empty() or a.position.distance_to(way[-1]) > 40.0):
+					way.append(a.position.round())
+			_ok("%d: out of BMO, not from the floor" % turn, not way.is_empty() and way[0].x > 1700.0, str(way))
+			await _wait(2.0)
+
+
 func _run() -> void:
 	await _wait(0.5)
 	h = main.house
@@ -43,6 +77,12 @@ func _run() -> void:
 		quit(1)
 		return
 	h.open()
+	if OS.get_cmdline_user_args().has("--bmo"):
+		await h.entered
+		await _bmo()
+		print("fails=%d" % fails)
+		quit()
+		return
 	_ok("nobody can lead us while we run in", h.busy and h.me.position.x > 1900.0, str(h.me.position))
 	await h.entered
 	_ok("in the middle", absf(h.me.position.x - 930.0) < 150.0 and h.clock < 5.0, "%s %.1f" % [h.me.position, h.clock])

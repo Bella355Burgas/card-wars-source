@@ -76,16 +76,14 @@ func may() -> bool:
 	return unix() - state["mine"] > AGAIN
 
 
-## Can it stay on our head for this? On the floor, on the sofas and to another floor, yes.
+## Can it stay on our head for this? On the floor and on the sofas, yes. To another place we go without it, as without the
+## snail: it is put down before that.
 func rides(goal: Dictionary) -> bool:
 	match goal["k"]:
 		"go":
 			return goal["zone"] == "floor" or goal["zone"] == "table"
 		"seat":
 			return str(goal["id"]).begins_with("sofa")
-		"exit":
-			var e := Places.exit_of(h.place, goal["id"])
-			return Shelby.HOME.has(e.get("to", "")) and e["id"] not in ["jake", "swing"]
 	return false
 
 

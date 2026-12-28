@@ -196,12 +196,16 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 		going = false
 		p = _sit(0.0)
 		p["mid"] = Vector2(0, -HALF)
+		# it looks where the one looks that carries it
+		var looks: float = clampf(a.on_head.limbs._pose.get("yaw", 0.0), -0.85, 0.85)
+		var by := cos(looks)
+		p["yaw"] = looks
 		for i in 2:
 			var side := i * 2.0 - 1.0
-			p["kneeat"][i] = Vector2(side * 0.27, -0.02)
-			p["foot"][i] = Vector2(side * 0.33, 0.25)
-			p["toe"][i] = side
-			p["hand"][i] = Vector2(side * 0.5, -0.72 + 0.05 * sin(now * 9.0 + i)) if now - a.head_at < UP + 1.4 else Vector2(side * 0.27, -0.06)
+			p["kneeat"][i] = Vector2(side * 0.27 * by + sin(looks) * 0.07, -0.02)
+			p["foot"][i] = Vector2(side * 0.33 * by + sin(looks) * 0.09, 0.25)
+			p["toe"][i] = signf(looks) if absf(looks) > 0.4 else side
+			p["hand"][i] = Vector2(side * 0.5, -0.72 + 0.05 * sin(now * 9.0 + i)) if now - a.head_at < UP + 1.4 else Vector2(side * 0.27 * by + sin(looks) * 0.07, -0.06)
 			p["elbow"][i] = side * 0.08
 		key = "head"
 	elif kind == "rise":

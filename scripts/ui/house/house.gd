@@ -45,6 +45,7 @@ const ASKS := 12.0                   # so long Jake waits for the answer, then i
 const STEPS := ["step1", "step2", "step0", "step3"]      # the boards of the trunk one stops on, the best first
 const SEND_EVERY := 0.3              # seconds between two messages about where we go: the last one goes
 const BAND_SECONDS := 0.42           # the black band covers the screen, and so long it leaves it
+const OUT_OF_BMO := 0.98              # seconds from the menu to our jump out of its screen
 const MENU_SHOT := "res://assets/house/menu.jpg"
 const FAKES := [["Марси", "marceline"], ["Бубльгум", "pb"], ["Гантер", "gunter"], ["Лимонхват", "lemongrab"]]
 
@@ -61,6 +62,9 @@ var me: HouseAvatar = null
 var others := {}                     # nick (small letters) -> HouseAvatar; those in other places are not in the scene
 var clock := 0.0
 var busy := false                    # a transition is on: clicks do nothing
+var _door_tw: Tween = null
+var _shed := {}                      # the ladder we want to, with somebody on our head: they get off first
+var _in_bmo := false                  # we come out of the menu and are still in BMO
 var _runs_in := false                # we have just come into the game and run to the middle
 var _run_to := {}                    # where to; empty as soon as the others know it
 var fakes := false
@@ -210,6 +214,8 @@ func open(from_menu := false) -> void:
 	_bot_hand = 50.0
 	busy = true
 	_next = {}
+	_in_bmo = from_menu
+	_shed = {}
 	_runs_in = false
 	_run_to = {}
 	_shake = 0.0
@@ -575,6 +581,7 @@ func _change(to: String, exit_id: String, floor_ := 1) -> void:
 	_show(to)
 	_runs_in = false
 	_run_to = {}
+	_shed = {}
 	_came_by = exit_id
 	_led_out = {}
 	_alone = 0.0
@@ -593,10 +600,10 @@ func _change(to: String, exit_id: String, floor_ := 1) -> void:
 	me.visible = true
 	if e.get("door", false):
 		scene.door = 1.0
-		var tw := root.create_tween()
-		tw.tween_interval(0.95)
-		tw.tween_property(scene, "door", 0.0, 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
-		tw.tween_callback(UI.sfx.bind("place", 0.05, -8.0))
+		_door_tw = root.create_tween()
+		_door_tw.tween_interval(0.95)
+		_door_tw.tween_property(scene, "door", 0.0, 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+		_door_tw.tween_callback(UI.sfx.bind("place", 0.05, -8.0))
 	me.start(Walk.arrive(to, exit_id, floor_, step), clock + 0.3)
 	if exit_id == "jake":
 		_lifts(clock + 0.3, floor_, me)
@@ -737,10 +744,7 @@ func _input(e: InputEvent) -> void:
 		elif who != null and not busy and me.visible:
 			_open_menu(who)
 		elif me.visible and me.hit(at, 44.0 * _unit()):
-			if scene.tree != null and scene.tree.on_rug(me) and not busy and not me.scared:
-				_ask_me()
-			else:
-				_open_say()
+			_ask_me()
 		return
 	if e.button_index != MOUSE_BUTTON_LEFT:
 		return
@@ -769,7 +773,7 @@ func _input(e: InputEvent) -> void:
 		_ask_snail()                     # a finger has no right button: a tap shows the square
 		return
 	if me.hit(at):
-		if TouchInput.finger and scene.tree != null and scene.tree.on_rug(me) and not me.scared:
+		if TouchInput.finger:
 			_ask_me()
 		return
 	if _watching():
@@ -969,8 +973,50 @@ func go(goal: Dictionary, must := false) -> void:
 		return                           # with both hands full one stays on the floor: it is put down before that
 	if worm.first(goal, go.bind(goal, must)):
 		return                           # it does not like climbing and jumping: it is put down before that
+	if _sheds(goal, must):
+		return                           # up and down a ladder nobody goes with another one on the head: they get off before it
+	_shed = {}
 	_next = {"at": clock + maxf(turn["wait"], maxf(me.lifts(clock), me.lays(clock))), "goal": goal, "from": turn["from"], "walk": me.walk}
 	_do_next()
+
+
+## With somebody on our head to a ladder or to the die: we run to its foot, stop, they jump down, and then we go up.
+func _sheds(goal: Dictionary, must: bool) -> bool:
+	if _shed.get("runs", false):
+		return false                     # that is us, on the way to the foot of it
+	var foot := Vector2.INF
+	if goal["k"] == "exit" and Places.exit_of(place, goal["id"])["kind"] in ["up", "down"] and goal["id"] != "jake":
+		foot = Places.exit_of(place, goal["id"])["foot"]
+	elif goal["k"] == "seat" and Places.seat_of(place, goal["id"]).has("step"):
+		foot = Places.exit_of(place, "up")["foot"]
+	elif goal["k"] == "seat" and goal["id"] == "die":
+		foot = Places.seat_of(place, "die")["from"]
+	if foot == Vector2.INF or me.carries == null or not is_instance_valid(me.carries):
+		return false
+	if _shed.get("goal") == goal:
+		return true
+	_shed = {"goal": goal, "must": must, "runs": true}
+	var to := Walk.nearest(place, "floor", foot).round()
+	if me.walk.end["zone"] != "floor" or me.walk.end["seat"] != "" or me.base.distance_to(to) > 6.0:
+		var keep := _shed
+		go({"k": "go", "zone": "floor", "p": to}, must)
+		_shed = keep
+	_shed["runs"] = false
+	return true
+
+
+func _do_shed() -> void:
+	if _shed.is_empty() or not _next.is_empty() or me.moving(clock):
+		return
+	if not _shed.has("off"):
+		_shed["off"] = clock
+		_let_go(me, true)
+		return
+	if clock - float(_shed["off"]) < 0.65:
+		return
+	var s := _shed
+	_shed = {}
+	go(s["goal"], s["must"])
 
 
 ## Nobody stops inside another one: a little to the side of who stands there or is on the way there.
@@ -1500,6 +1546,8 @@ func _hold_hands() -> void:
 			a.hand_to = b
 			a.wake()
 	_step_aside()
+	if not busy and not _shed.is_empty():
+		_do_shed()
 	if not busy and not _heads.is_empty():
 		_alone_there()
 	if _hands.is_empty() or busy:
@@ -1642,16 +1690,20 @@ func _open_menu(a: HouseAvatar) -> void:
 	_menu_at()
 
 
-## The right button on ourselves on the rug of the New Year room: to say something, or to lie down.
+## The right button on ourselves: to say something; on the rug of the New Year room also to lie down, also on the way over it.
 func _ask_me() -> void:
 	_close_menu()
-	_menu = play.row(["say", "lie"], Play.side(), func(what: String):
+	_close_say()
+	var can := ["say"]
+	if scene.tree != null and scene.tree.on_rug(me) and not me.scared:
+		can.append("lie")
+	_menu = play.row(can, Play.side(), func(what: String):
 		_close_menu()
-		if not is_open() or scene.tree == null:
+		if not is_open():
 			return
 		if what == "say":
 			_open_say()
-		elif scene.tree.on_rug(me) and not me.scared:
+		elif scene.tree != null and scene.tree.on_rug(me) and not me.scared:
 			scene.tree.lie())
 	root.add_child(_menu)
 	_menu_who = me
@@ -2018,6 +2070,7 @@ func _doors() -> void:
 		if a.walk != null and a.walk.exit == "door":
 			var left_ : float = a.walk.length - (clock - a.walk_at)
 			open = open or left_ < 0.75
+	open = open or scene.snail != null and scene.snail.visible and scene.snail._now.get("door", false)
 	if open:
 		_open_door()
 
@@ -2025,11 +2078,21 @@ func _doors() -> void:
 func _open_door() -> void:
 	if scene.door <= 0.0:
 		scene.door = 0.001
-		var tw := root.create_tween()
-		tw.tween_property(scene, "door", 1.0, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		tw.tween_interval(1.1)
-		tw.tween_property(scene, "door", 0.0, 0.4)
+		_door_tw = root.create_tween()
+		_door_tw.tween_property(scene, "door", 1.0, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_shuts()
 		UI.sfx("flip", 0.05, -6.0)
+	elif scene.door == 1.0:
+		# another one, or a slow one: it stays open
+		if _door_tw != null:
+			_door_tw.kill()
+		_door_tw = root.create_tween()
+		_shuts()
+
+
+func _shuts() -> void:
+	_door_tw.tween_interval(1.1)
+	_door_tw.tween_property(scene, "door", 0.0, 0.4)
 
 
 # ================================================================ BMO and the menu
@@ -2070,14 +2133,14 @@ func _out_of_bmo() -> void:
 	me.start(Walk.arrive("bedroom", "bmo"), clock + 99.0)
 	var to: Vector2 = _clamped(e["land"].lerp(scene.data["focus"], 0.4), 1.0)
 	cam_hold = true
-	_send({"op": "h_in", "p": "bedroom", "e": "bmo"})
 	var tw := root.create_tween()
 	tw.tween_method(_fly.bind(zoom, cam, 1.0, to), 0.0, 1.0, 1.2).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 	tw.parallel().tween_method(scene.awake, 1.0, 0.0, 0.6).set_delay(0.5)
 	tw.parallel().tween_callback(func():
+		_in_bmo = false
 		me.visible = true
 		me.start(Walk.arrive("bedroom", "bmo"), clock)
-		UI.sfx("floop")).set_delay(0.8)
+		UI.sfx("floop")).set_delay(OUT_OF_BMO - 0.18)
 	tw.tween_callback(func():
 		cam_hold = false
 		busy = false
@@ -2403,6 +2466,19 @@ func _flush() -> void:
 		_to_send = {}
 
 
+## The other one is still in BMO, the camera of that game goes out first: we see the jump when they do.
+func _out_later(a: HouseAvatar) -> void:
+	var w: Walk = Walk.arrive(place, "bmo")
+	a.start(w, clock + 99.0)
+	a.visible = false
+	var tw := a.create_tween()
+	tw.tween_interval(OUT_OF_BMO)
+	tw.tween_callback(func():
+		a.visible = true
+		if a.walk == w:
+			a.start(w, clock))
+
+
 ## The link is up (or came back): we say where we are, the server says who is here.
 func _join() -> void:
 	if not is_open() or fakes:
@@ -2425,7 +2501,9 @@ func _say_here() -> void:
 		_run_to = {}
 		return
 	_run_to = {}
-	if me.walk != null and me.walk.exit == "":
+	if _in_bmo:
+		hello["e"] = "bmo"               # once, and never "we stand on the floor" before it
+	elif me.walk != null and me.walk.exit == "":
 		var e: Dictionary = me.walk.end
 		hello["at"] = {"k": "seat", "i": e["seat"]} if e["seat"] not in ["", "head"] else {"k": "go", "z": e["zone"], "x": int(e["p"].x), "y": int(e["p"].y)}
 		hello["ms"] = clampi(int((clock - me.walk_at - me.walk.length) * 1000.0), 0, 600000)      # so long we stand there
@@ -2507,6 +2585,8 @@ func on_server(d: Dictionary) -> void:
 					a.start(_where(d["at"]), clock - clampf(float(d.get("ms", 0)) * 0.001, 0.0, 600.0), clock)      # its link has come back, it has not moved
 				elif Places.exit_of(place, id).is_empty():
 					a.start(Walk.still(place, "floor", scene.data["start"]), clock)
+				elif id == "bmo":
+					_out_later(a)
 				else:
 					a.floor_no = floor_
 					if id == "jake" and not _lifts(clock, floor_, a):

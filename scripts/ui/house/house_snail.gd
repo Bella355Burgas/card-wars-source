@@ -21,13 +21,24 @@ const SPOTS := {
 	"living": [Vector2(560, 706), Vector2(800, 712), 48.0],
 	"bedroom": [Vector2(620, 1085), Vector2(900, 1130), 88.0]}
 
-## Where it goes out of the place: down (to the one before in Places.ORDER) and up, [on the floor, where it is gone].
+## Where it goes out of the place: down (to the one before in Places.ORDER) and up, a line from the floor to where nobody
+## sees it any more: past the edge of the picture, behind a trunk, in the hole of the trunk ("hole"), under Finn's bed ("bed"):
+## there the parts of COVERS are over it. It never fades but in the door. (From the bedroom both ways go down: in by the first one,
+## out by the other.)
 const GATES := {
-	"street": [[], [Vector2(866, 880), Vector2(862, 852)]],
-	"store": [[Vector2(158, 776), Vector2(112, 742)], [Vector2(1362, 802), Vector2(1392, 700)]],
-	"kitchen": [[Vector2(446, 572), Vector2(408, 590)], [Vector2(560, 540), Vector2(552, 445)]],
-	"living": [[Vector2(975, 693), Vector2(1040, 722)], [Vector2(980, 670), Vector2(1052, 610)]],
-	"bedroom": [[Vector2(1255, 1085), Vector2(1190, 1180)], []]}
+	"street": [[], [Vector2(863, 882), Vector2(857, 857)]],
+	"store": [[Vector2(113, 784), Vector2(97, 712)], [Vector2(1600, 905), Vector2(1745, 915)]],
+	"kitchen": [[Vector2(1250, 702), Vector2(1400, 706)], HOLE],
+	"living": [[Vector2(925, 702), Vector2(1100, 712)], [Vector2(420, 736), Vector2(205, 742)]],
+	"bedroom": [[Vector2(600, 1010), Vector2(330, 1000)], BED]}
+const HOLE := [Vector2(1050, 618), Vector2(1118, 577), Vector2(1225, 576)]
+const BED := [Vector2(1232, 1010), Vector2(1235, 790)]
+## The picture itself once more over the one that is in the hole or under the bed: the right side of the hole and all behind
+## it, the bed with the furs that hang down.
+const COVERS := {
+	"kitchen": [Vector2(1161, 395), Vector2(1157, 440), Vector2(1155, 500), Vector2(1152.5, 540), Vector2(1146, 568), Vector2(1139, 586), Vector2(1148, 598), Vector2(1165, 606), Vector2(1320, 606), Vector2(1320, 395)],
+	"bedroom": [Vector2(900, 690), Vector2(1345, 690), Vector2(1345, 882), Vector2(1334, 900), Vector2(1324, 932), Vector2(1319, 957), Vector2(1300, 959), Vector2(1278, 950), Vector2(1283, 925), Vector2(1291, 892), Vector2(1285, 911), Vector2(1260, 912), Vector2(1245, 908),
+		Vector2(1237, 889), Vector2(1234, 901), Vector2(1215, 913), Vector2(1200, 905), Vector2(1185, 913), Vector2(1172, 900), Vector2(1170, 880), Vector2(1163, 885), Vector2(1158, 905), Vector2(1140, 912), Vector2(1125, 905), Vector2(1121, 878), Vector2(1090, 868), Vector2(1050, 857), Vector2(1010, 848), Vector2(965, 842), Vector2(900, 835)]}
 const SLOT := 420.0                  # seconds in one place
 const CLIMB := 6.0                   # ... of them on the way in and out
 const ROAD := 85.0                   # ... from there to where it crawls to and fro
@@ -72,6 +83,8 @@ static func place_at(n: int) -> String:
 ## The gate between this stay and the one before or after it.
 static func _gate(n: int, to: int) -> Array:
 	var here := place_at(n)
+	if here == "bedroom":
+		return GATES[here][0 if to < n else 1]
 	return GATES[here][1 if Places.ORDER.find(place_at(to)) > Places.ORDER.find(here) else 0]
 
 
@@ -103,6 +116,17 @@ static func _wander(p_place: String, t: float) -> Vector2:
 	return a.lerp(b, pingpong(t * speed(p_place) / a.distance_to(b), 1.0))
 
 
+## On its way in or out, `u` 0..1 from the floor on. "hides": what is over it there; "free": it can be reached.
+static func _in_gate(p_place: String, gate: Array, u: float) -> Dictionary:
+	var p := _along(PackedVector2Array(gate), u)
+	var door := by_door(p_place, gate)
+	return {"p": p, "seen": 1.0 - smoothstep(0.7, 1.0, u) if door else 1.0, "g": p.y, "climb": true, "hides": gate == HOLE or gate == BED, "free": u < 0.4, "door": door}
+
+
+static func by_door(p_place: String, gate: Array) -> bool:
+	return p_place == "street" or p_place == "store" and gate[0].x < 200.0
+
+
 ## Where it is at this second of its clock, if it is in this place: {"p", "seen": 0..1, "g": the ground under it, "climb"}; {} if not.
 static func where(p_place: String, t: float) -> Dictionary:
 	var n := number(t)
@@ -113,15 +137,14 @@ static func where(p_place: String, t: float) -> Dictionary:
 	var last: Array = _gate(n, n + 1)
 	var there := SLOT - CLIMB - ROAD
 	if s < CLIMB:
-		return {"p": first[1].lerp(first[0], s / CLIMB), "seen": smoothstep(0.0, 0.5, s / CLIMB), "g": first[0].y, "climb": true}
+		return _in_gate(p_place, first, 1.0 - s / CLIMB)
 	if s < CLIMB + ROAD:
 		return _on_floor(_along(_road(p_place, first[0], _wander(p_place, 0.0)), (s - CLIMB) / ROAD))
 	if s < there:
 		return _on_floor(_wander(p_place, s - CLIMB - ROAD))
 	if s < SLOT - CLIMB:
-		return _on_floor(_along(_road(p_place, _wander(p_place, there - CLIMB - ROAD), last[0]), (s - there) / ROAD))
-	var u := (s - SLOT + CLIMB) / CLIMB
-	return {"p": last[0].lerp(last[1], u), "seen": 1.0 - smoothstep(0.5, 1.0, u), "g": last[0].y, "climb": true}
+		return _on_floor(_along(_road(p_place, _wander(p_place, there - CLIMB - ROAD), last[0]), (s - there) / ROAD)).merged({"door": s > SLOT - CLIMB - 0.6 and by_door(p_place, last)}, true)
+	return _in_gate(p_place, last, (s - SLOT + CLIMB) / CLIMB)
 
 
 ## Somebody has come into the empty place: it comes out where it has come from the other floor, and so to where it is by its clock.
@@ -131,12 +154,12 @@ static func coming(p_place: String, t: float, s: float, long: float) -> Dictiona
 	if s <= 0.0:
 		return {}
 	if s < 4.0:
-		return {"p": gate[1].lerp(gate[0], s / 4.0), "seen": smoothstep(0.0, 0.5, s / 4.0), "g": gate[0].y, "climb": true}
+		return _in_gate(p_place, gate, 1.0 - s / 4.0)
 	return _on_floor(_along(_road(p_place, gate[0], where(p_place, t)["p"]), clampf((s - 4.0) / (long - 5.0), 0.0, 1.0)))
 
 
 static func _on_floor(p: Vector2) -> Dictionary:
-	return {"p": p, "seen": 1.0, "g": p.y, "climb": false}
+	return {"p": p, "seen": 1.0, "g": p.y, "climb": false, "hides": false, "free": true, "door": false}
 
 
 # ---------------------------------------------------------------- made once
@@ -198,12 +221,12 @@ func _part(shapes: Array, tex: Texture2D) -> Node2D:
 
 
 func hit(p: Vector2, more := 0.0) -> bool:
-	return visible and p.distance_to(position + Vector2(0, -TALL * _size * 0.42)) < TALL * _size * 0.62 + more
+	return visible and _now.get("free", true) and p.distance_to(position + Vector2(0, -TALL * _size * 0.42)) < TALL * _size * 0.62 + more
 
 
 ## Can somebody take it? (Also from a wall, as long as it is seen.)
 func ready_() -> bool:
-	return visible and hop_from == Vector2.INF and not _now.is_empty() and _now["seen"] > 0.3
+	return visible and hop_from == Vector2.INF and not _now.is_empty() and _now["free"]
 
 
 func poke(now: float) -> void:
@@ -296,7 +319,7 @@ func tick(now: float, delta: float) -> void:
 	position = at
 	_size = tall() / TALL
 	modulate.a = _now["seen"]
-	_shade.modulate.a = 0.0 if _now["climb"] else 1.0
+	_shade.modulate.a = 1.0
 	if hops(now):
 		var u := (now - hop_at) / 0.55
 		position = hop_from.lerp(at, u) - Vector2(0, sin(u * PI) * tall() * 0.6)

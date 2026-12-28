@@ -21,6 +21,7 @@ func _run() -> void:
 		h.me.start(Walk.still("living", "floor", Vector2(960, 720)), h.clock)
 		await _wait(0.3)
 		h.pet._take(h.me)
+		h.pet.state["tt"] = (h.Scene.Snail.CHAIN.find("living") + 0.4) * h.Scene.Snail.SLOT      # not by the hour of the day
 		_ok("we have it", h.pet.mine())
 		await _wait(1.6)
 		h.go({"k": "go", "zone": "floor", "p": Vector2(700, 760)})
@@ -49,7 +50,7 @@ func _run() -> void:
 				var p: Vector2 = h.world.transform * h.me.position
 				img.get_region(Rect2i(Vector2i(p * k) - Vector2i(120, 130), Vector2i(240, 180))).save_png("%s/s_%d.png" % [out_dir, n])
 				n += 1
-		_ok("%s: with both hands on the floor, then off" % goal["id"], laid and bad == "" and not h.pet.mine() and h.scene.snail.visible, bad)
+		_ok("%s: with both hands on the floor, then off" % goal["id"], laid and bad == "" and not h.pet.mine() and h.scene.snail.visible, "%s laid %s mine %s seen %s %s" % [bad, laid, h.pet.mine(), h.scene.snail.visible, h.scene.snail._now])
 		_ok("it lies where we stood", h.scene.snail.position.distance_to(h.me.base) < 200.0, str(h.scene.snail.position))
 		_ok("we do go there", h.me.walk.end.get("seat", "") == goal["id"] or h.me.walk.exit == goal["id"], str(h.me.walk.end))
 		await _wait(2.5)

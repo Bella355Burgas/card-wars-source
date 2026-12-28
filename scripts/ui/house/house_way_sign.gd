@@ -1,6 +1,6 @@
 extends Node2D
-## In the store, on two ropes from the beam beside the ladder: a plank cut like an arrow, «Новогодняя ёлка» cut into it with
-## a knife (tests/house_way_bake.gd), and a string of lamps along its edge. It points to the ladder: the tree is a floor up.
+## In the store, on two ropes from the beam beside the ladder: a plank cut like an arrow, «Новогодняя ёлка» on it in
+## the gold letters of the board upstairs (tests/house_way_bake.gd), and a string of lamps along its edge. It points to the ladder: the tree is a floor up.
 
 const Tree_ = preload("res://scripts/ui/house/house_tree_sign.gd")
 const BOARD := preload("res://assets/house/way_board.png")

@@ -441,7 +441,7 @@ func _do_head() -> void:
 	await _moments("down", func(): return h.me.position - Vector2(0, a.d), 16, 0.07, 300, 8)
 	await _rest()
 	_ok("a click of ours: down and there", h.me.on_head == null and a.carries == null and h.me.position.distance_to(Vector2(760, 710)) < 12.0, str(h.me.position))
-	# now they on ours, through the ladder into the bedroom
+	# now they on ours, to the ladder: off before it, and we climb alone
 	h._join_hands(h._key(h.me), "марси", true)
 	await _wait(0.8)
 	_ok("they are on ours", a.on_head == h.me)
@@ -449,14 +449,36 @@ func _do_head() -> void:
 	await _until(func(): return not h.me.moving(h.clock))
 	await _wait(0.5)
 	await _shot("sofa")
-	h.go({"k": "exit", "id": "up"})
-	await _wait(2.6)
-	await _shot("ladder")
-	await _until(func(): return h.place == "bedroom" and not h.busy, 14.0)
-	await _wait(0.8)
-	_ok("they came with us", a.place == "bedroom" and a.on_head == h.me, "%s %s" % [a.place, a.on_head])
-	await _shot("bedroom")
+	# onto the die alone, too
+	h.go({"k": "seat", "id": "die"})
+	var both := false
+	await _until(func():
+		both = both or h.me.walk.end["seat"] == "die" and h.me.carries != null
+		return h.me.walk.end["seat"] == "die", 9.0)
+	_ok("onto the die without them", not both and h.me.walk.end["seat"] == "die" and a.on_head == null)
 	await _rest()
+	await _wait(0.8)
+	h._join_hands(h._key(h.me), "марси", true)
+	await _wait(0.8)
+	h.go({"k": "exit", "id": "up"})
+	var up_with := false
+	var off_at := Vector2.INF
+	while h.place == "living" and not h.busy:
+		await process_frame
+		if h.me.walk.exit != "" and h.me.carries != null:
+			up_with = true
+		if off_at == Vector2.INF and a.on_head == null:
+			off_at = h.me.position
+			await _wait(0.3)
+			await _shot("ladder")
+	_ok("they get off at the foot of it", not up_with and off_at.distance_to(Vector2(930, 690)) < 90.0, "%s %s" % [up_with, off_at])
+	_ok("and stay there", a.place == "living" and a.on_head == null)
+	await _until(func(): return h.place == "bedroom" and not h.busy, 14.0)
+	await _rest()
+	h._enter(a, "bedroom")
+	a.start(Walk.still("bedroom", "floor", h.me.base + Vector2(90, 0)), h.clock)
+	h._join_hands(h._key(h.me), "марси", true)
+	await _wait(0.8)
 	h.go({"k": "go", "zone": "bed", "p": Vector2(1150, 690)})
 	await _wait(0.6)
 	_ok("not into the bed with one on the head", a.on_head == null)
@@ -978,6 +1000,12 @@ func _do_rug() -> void:
 	await _wait(0.3)
 	_ok("the right button asks", h._menu != null)
 	await _shot("asks")
+	# on the run over the rug it asks the same
+	h.go({"k": "go", "zone": "floor", "p": at + Vector2(-420, 60)})
+	await _wait(0.35)
+	await _tap(h.me.middle(), MOUSE_BUTTON_RIGHT)
+	_ok("on the run, too", h.me.moving(h.clock) and h._say == null and h._menu != null and h._menu.get_child_count() == 2)
+	await _wait(0.1)
 	h._menu.get_child(1).picked.emit()
 	await _moments("lies", func(): return h.me.position - Vector2(0, 40), 16, 0.12, 260, 8)
 	_ok("on the rug", h.me.walk.end["zone"] == "bed", str(h.me.walk.end))
@@ -1240,8 +1268,8 @@ func _do_grab() -> void:
 			h._change(x[0], x[1])
 			await _wait(0.8)
 			await _rest()
-		for second: float in [210.0, 330.0, 415.5, 3.0]:
-			if x[2] == 4 and second == 3.0:
+		for second: float in [210.0, 330.0, 415.5, 4.2]:
+			if x[2] == 4 and second == 4.2:
 				continue
 			h.pet.state["walk"] = 0.0
 			h.pet.state["at"] = -1.0

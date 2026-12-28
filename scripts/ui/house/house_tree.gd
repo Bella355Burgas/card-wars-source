@@ -147,7 +147,7 @@ func hand(at: Vector2) -> bool:
 
 
 func on_rug(a) -> bool:
-	return a.walk != null and a.walk.end["zone"] == "floor" and a.walk.end["seat"] == "" and not a.moving(h.clock) and Walk.is_free("tree", "bed", a.base)
+	return a.walk != null and a.walk.end["zone"] == "floor" and a.walk.end["seat"] == "" and a.walk.exit == "" and (not a.moving(h.clock) or a.walk.rolls(h.clock - a.walk_at)) and Walk.is_free("tree", "bed", a.base)
 
 
 ## We lie down where we stand.

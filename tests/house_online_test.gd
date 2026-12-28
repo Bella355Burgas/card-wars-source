@@ -327,7 +327,7 @@ func _play() -> void:
 	match _arg("role"):
 		"a":
 			h.go({"k": "seat", "id": seat})
-			await _wait(8.6)
+			await _wait(10.6)
 			h.go({"k": "exit", "id": "door"})
 			await _wait(8.0)
 			h.go({"k": "exit", "id": "door"})

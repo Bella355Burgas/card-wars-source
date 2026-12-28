@@ -287,7 +287,11 @@ func _seats() -> void:
 			await _rest()
 			_ok("%s: down from %s" % [place, zone], h.me.walk.end["zone"] == "floor", str(h.me.walk.end))
 		await _tap(h.me.middle(), MOUSE_BUTTON_RIGHT)
-		_ok("%s: a right click on ourselves: the phrase" % place, h._say != null)
+		_ok("%s: a right click on ourselves: one square" % place, h._say == null and h._menu != null and h._menu.get_child_count() == 1)
+		await _wait(0.2)
+		var square: Control = h._menu.get_child(0)
+		await _tap(h.world.transform.affine_inverse() * (square.global_position + square.size * 0.5))
+		_ok("%s: a click on it: the phrase" % place, h._say != null and h._menu == null)
 		h._say.text_submitted.emit("Привет, %s" % place)
 		await process_frame
 		_ok("%s: the bubble" % place, h._say == null and h.me._said != "")

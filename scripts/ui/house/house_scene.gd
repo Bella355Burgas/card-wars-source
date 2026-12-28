@@ -211,6 +211,9 @@ func _mask(id: String, z: int) -> Node2D:
 
 
 func add_snail() -> void:
+	if Snail.COVERS.has(place):
+		var part := PackedVector2Array(Snail.COVERS[place])
+		_layer(func(on: Node2D): _draw_part(on, part), _hiding() + 1)
 	snail = Snail.new()
 	snail.setup(place)
 	add_child(snail)
@@ -229,6 +232,8 @@ func _layer(draws: Callable, z: int) -> Node2D:
 
 ## The z of an avatar in this state (Walk.at): over the front parts it stands before, under those it is behind.
 func z_for(s: Dictionary) -> int:
+	if s.get("hides", false):
+		return _hiding()
 	var z: String = s["z"]
 	if z == "top":
 		return TOP
@@ -250,6 +255,11 @@ func z_for(s: Dictionary) -> int:
 	elif z != "":
 		at = _z_of(z) - BAND
 	return at + row
+
+
+## The z of who is in the hole of the trunk or under the bed: right behind the part of Snail.COVERS, all others are before it.
+func _hiding() -> int:
+	return _z_of("trunk_c") if place == "kitchen" else 0
 
 
 func _z_of(id: String) -> int:
@@ -661,11 +671,11 @@ func tick(now: float, delta := 0.0) -> void:
 	if snail != null:
 		snail.tick(now, delta)
 		if snail.visible:
-			snail.z_index = z_for({"p": snail.position, "g": snail._now["g"], "z": ""}) if not snail.hops(now) else TOP
+			snail.z_index = z_for({"p": snail.position, "g": snail._now["g"], "z": "", "hides": snail._now["hides"]}) if not snail.hops(now) else TOP
 	if shelby != null:
 		shelby.tick(now, delta)
 		if shelby.visible:
-			shelby.z_index = z_for({"p": shelby._now["p"], "g": shelby._now["p"].y, "z": ""}) if shelby.hop_from == Vector2.INF else TOP
+			shelby.z_index = z_for({"p": shelby._now["p"], "g": shelby._now["p"].y, "z": "", "hides": shelby._now["hides"]}) if shelby.hop_from == Vector2.INF else TOP
 	if marcy != null:
 		marcy.tick(-1.0 if night.amount < 0.6 else now - marcy.from if marcy.from >= 0.0 else Marcy.visit(Clock.unix(), place))
 		night.set_fear(marcy.fear)

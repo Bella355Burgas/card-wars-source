@@ -214,10 +214,18 @@ func _run() -> void:
 		for i in 3:
 			await _wait(0.5)
 			await _snap("t_%02d" % (13 + i), h.me.position - Vector2(0, 30), 210.0)
-		# to another floor with it
+		# to another floor without it: it is put down before the ladder and stays in this place
 		h.go({"k": "exit", "id": "boards"})
+		var with_it := false
+		while h.place == "living":
+			await process_frame
+			with_it = with_it or h.place == "living" and h.me.walk.exit != "" and h.me.worm != null
+		_ok("put down before the way out", not with_it and not h.worm.mine() and h.worm.state["p"] == "living")
 		await _until(func(): return h.place == "kitchen" and not h.busy and not h.me.moving(h.clock), 12.0)
-		_ok("in the kitchen it is still there", h.worm.mine() and h.me.worm != null)
+		_ok("it has not come with us", h.me.worm == null and not h.scene.shelby.visible)
+		h.worm.state["mine"] = -99.0
+		h.worm._take(h.me)
+		await _wait(1.6)
 		await _snap("t_16", h.me.position - Vector2(0, 30), 210.0)
 		h.go({"k": "seat", "id": "sofa1"})
 		await _wait(1.0)

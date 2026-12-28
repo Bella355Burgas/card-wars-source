@@ -88,11 +88,11 @@ func _process(_delta: float) -> bool:
 			ws.put_packet(l["out"].pop_front()[1])
 	room.tick(now)
 	if began < 0 and room.players.size() >= games:
-		began = now
+		began = now + (3300 if OS.get_cmdline_user_args().has("--acts") else 2200)               # they run in first and are led only then
 		_to_all({"op": "h_test_go"})
 	if began >= 0 and not dumps.is_empty() and now - began >= dumps[0] * 1000.0:
 		_to_all({"op": "h_test_dump", "n": dumps.pop_front()})
-	if began >= 0 and now - began > ends or now > 75000:
+	if began >= 0 and now - began > ends or now > 79000:
 		_ok("the games answered", seen >= least, str(seen))
 		print("SERVER sent %d messages, %.1f KB for all" % [sent, bytes / 1024.0])
 		print("HOUSE ONLINE fails=%d" % fails)

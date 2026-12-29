@@ -185,13 +185,21 @@ func _run() -> void:
 			go = btn
 	ok(go != null, "«Начать»")
 	var switches: Array = main.overlay.find_children("*", "Button", true, false).filter(func(x): return x.text == "С героем" and x.is_visible_in_tree())
-	ok(switches.size() == 2, "a hero switch for every seat")
+	ok(switches.size() == (1 if main.phone_layout else 2), "a hero switch for every seat (a phone: of the one who picks)")
+	if main.phone_layout:
+		var picker = main.overlay.get_children().filter(func(x): return x.has_meta("pick_screen"))[0].get_meta("pick_screen")
+		picker._seats[1].pressed.emit()
+		switches = [null, picker._seats[1].buttons["hero"]]
 	switches[1].pressed.emit()
 	await _wait(0.2)
 	ok(switches[1].text == "Без героя", "the opponent without a hero")
 	await _check("heroes_switch")
 	go.pressed.emit()
-	await _wait(2.0)
+	for i in 80:                 # the heroes meet first
+		await _wait(0.1)
+		if main.board != null and main.board.sandbox != null:
+			break
+	await _wait(1.0)
 	await _idle()
 	var b = main.board
 	var g = main.game

@@ -61,9 +61,8 @@ func show_hero_select(mode: String) -> void:
 	v.add_theme_constant_override("separation", 22)
 	frame.add_child(v)
 	var titles := {"hotseat": "Выбор героев", "ai": "Игра против ИИ", "aivsai": "ИИ против ИИ", "net": "Твой герой",
-		"run": "Бесконечный поезд", "teams": "2 на 2", "three": "На троих",
-		"sandbox": "Песочница", "sandbox_teams": "Песочница 2 на 2", "sandbox_three": "Песочница на троих"}
-	var teams := mode == "teams" or mode == "sandbox_teams"
+		"run": "Бесконечный поезд", "teams": "2 на 2", "three": "На троих"}
+	var teams := mode == "teams"
 	# 2 на 2 and на троих: every seat played by the AI or a person, as main.gd seat_state keeps it.
 	var seated := teams or mode == "three"
 	var ss: Dictionary = m.seat_state(mode) if seated else {}
@@ -105,12 +104,8 @@ func show_hero_select(mode: String) -> void:
 			slot_names = ["ИИ 1", "ИИ 2"]
 		"teams":
 			slot_names = Main.TEAMS_SLOTS
-		"three", "sandbox_three":
+		"three":
 			slot_names = Main.THREE_SLOTS
-		"sandbox_teams":
-			slot_names = Main.TEAMS_SLOTS
-		"sandbox":
-			slot_names = ["Ты", "Соперник"]
 		_:
 			slot_names = ["Ты"]
 	var picks: Array = []
@@ -119,8 +114,6 @@ func show_hero_select(mode: String) -> void:
 		var start_pick: String = m.my_hero if mode == "net" else (ss["heroes"][i] if seated else m._last_heroes[i])
 		if mode == "run":
 			start_pick = m._run_hero()
-		elif SandboxStart.is_mode(mode):
-			start_pick = m.sandbox_start.start_picks(mode)[i]
 		picks.append(_legal_pick(start_pick))
 		randoms.append(ss["random"][i] if seated else false)
 	# hover: the card or deck under the pointer, shown in the text panel ("" = the active seat's).
@@ -497,8 +490,7 @@ func show_hero_select(mode: String) -> void:
 		if mode != "net":
 			m._back_to_play())
 	buttons.add_child(back)
-	var go := WoodUI.button({"net": "Готово", "run": "В путь!", "sandbox": "Начать", "sandbox_teams": "Начать",
-		"sandbox_three": "Начать"}.get(mode, "В бой!"), WoodUI.GO, 32, Vector2(190 if Phone.active else 280, 60))
+	var go := WoodUI.button({"net": "Готово", "run": "В путь!"}.get(mode, "В бой!"), WoodUI.GO, 32, Vector2(190 if Phone.active else 280, 60))
 	buttons.add_child(go)
 	if Phone.active:
 		for b: Button in [back, go]:

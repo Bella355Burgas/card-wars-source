@@ -1,6 +1,6 @@
 extends RefCounted
 ## The choice of heroes and decks before a game (hero_select.gd opens it for the modes of TITLES; the
-## train and the sandbox keep the old window). One window over the menu in the look of the bans
+## train keeps the old window). One window over the menu in the look of the bans
 ## (rank_draft.gd, its parts are draft_parts.gd): the players at the top, under them every hero as a
 ## whole picture or every deck as a fan of cards, then the ability and «В бой!», after which the
 ## heroes meet (meeting.gd). What the picks mean and how a game starts is in hero_select.gd.
@@ -18,11 +18,14 @@ const Phone = preload("res://scripts/ui/phone.gd")
 const Parts = preload("res://scripts/ui/main/draft_parts.gd")
 
 const TITLES := {"ai": "Против ИИ", "hotseat": "На одном устройстве", "aivsai": "ИИ против ИИ",
-	"teams": "2 на 2", "three": "На троих", "net": "Твой герой"}
+	"teams": "2 на 2", "three": "На троих", "net": "Твой герой",
+	"sandbox": "Песочница", "sandbox_teams": "Песочница 2 на 2", "sandbox_three": "Песочница на троих"}
 const NAMES := {"ai": ["Ты", "ИИ"], "hotseat": ["Игрок 1", "Игрок 2"], "aivsai": ["ИИ 1", "ИИ 2"],
-	"teams": Main.TEAMS_SLOTS, "three": Main.THREE_SLOTS, "net": ["Ты"]}
+	"teams": Main.TEAMS_SLOTS, "three": Main.THREE_SLOTS, "net": ["Ты"],
+	"sandbox": ["Ты", "Соперник"], "sandbox_teams": Main.TEAMS_SLOTS, "sandbox_three": Main.THREE_SLOTS}
 const SHORT := {"ai": ["Ты", "ИИ"], "hotseat": ["1", "2"], "aivsai": ["ИИ 1", "ИИ 2"],
-	"teams": ["Ты", "Соп. 1", "Друг", "Соп. 2"], "three": ["Ты", "Соп. 1", "Соп. 2"], "net": ["Ты"]}
+	"teams": ["Ты", "Соп. 1", "Друг", "Соп. 2"], "three": ["Ты", "Соп. 1", "Соп. 2"], "net": ["Ты"],
+	"sandbox": ["Ты", "Соп."], "sandbox_teams": ["Ты", "Соп. 1", "Друг", "Соп. 2"], "sandbox_three": ["Ты", "Соп. 1", "Соп. 2"]}
 const AI_SEATS := {"ai": [1], "aivsai": [0, 1], "teams": [1, 2, 3], "three": [1, 2]}
 const SIZE := Vector2(1680, 1000)     # the window on a PC (a phone gives it the whole screen)
 
@@ -35,6 +38,7 @@ var picks: Array = []
 var randoms: Array = []
 var active := 0
 var step := "hero"
+var _sand := false                    # the sandbox: every seat is played from here, nothing of it counts
 var _names: Array
 var _ss := {}                         # seats of 2 на 2 and на троих (main.gd seat_state), {} in other modes
 var _levels: Array
@@ -69,6 +73,7 @@ func _init(select: HeroSelect, kind: String) -> void:
 	h = select
 	m = select.m
 	mode = kind
+	_sand = HeroSelect.SandboxStart.is_mode(kind)
 
 
 # ================================================================ a player
@@ -260,8 +265,13 @@ func open() -> void:
 	_ss = m.seat_state(mode) if mode in ["teams", "three"] else {}
 	_levels = _ss["levels"] if not _ss.is_empty() else m._ai_levels
 	_nick = m.account.nick if m.account.logged_in() and mode in ["ai", "teams", "three", "net"] else ""
+	var before: Array = m.sandbox_start.start_picks(mode) if _sand else []
 	for i in _names.size():
-		var pick: String = m.my_hero if mode == "net" else (_ss["heroes"][i] if not _ss.is_empty() else m._last_heroes[i])
+		var pick: String
+		if _sand:
+			pick = before[i]
+		else:
+			pick = m.my_hero if mode == "net" else (_ss["heroes"][i] if not _ss.is_empty() else m._last_heroes[i])
 		picks.append(h._legal_pick(pick))
 		randoms.append(_ss["random"][i] if not _ss.is_empty() else false)
 	root = m._overlay_root(Color(0.03, 0.02, 0.07, 0.8))
@@ -277,7 +287,7 @@ func open() -> void:
 	if _names.size() % 2 == 0 and not ph:
 		_vs = Parts.Versus.new()
 		win.add_child(_vs)
-	if mode == "teams" and not ph:
+	if _two_teams() and not ph:
 		for s in ["Твоя команда", "Соперники"]:
 			var l := WoodUI.label(s, 24, Color.WHITE, 8, null, false)
 			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -300,7 +310,7 @@ func open() -> void:
 	_back = WoodUI.button("Назад", WoodUI.BACK, 20 if ph else 26, Vector2(110, 58), false)
 	_back.pressed.connect(_leave)
 	win.add_child(_back)
-	_go = WoodUI.button("Готово" if mode == "net" else "В бой!", WoodUI.GO, 26 if ph else 38, Vector2(200, 58), false)
+	_go = WoodUI.button("Готово" if mode == "net" else ("Начать" if _sand else "В бой!"), WoodUI.GO, 26 if ph else 38, Vector2(200, 58), false)
 	_go.set_meta("kn_primary", true)              # E presses it (key_nav.gd)
 	_go.pressed.connect(_done)
 	win.add_child(_go)
@@ -316,12 +326,16 @@ func open() -> void:
 	_build_decks()
 
 
+func _two_teams() -> bool:
+	return mode == "teams" or mode == "sandbox_teams"
+
+
 ## The colours of the background: the players' own.
 static func ground(kind: String) -> Array:
 	match kind:
-		"three":
+		"three", "sandbox_three":
 			return [Main.SLOT_COLORS[0], Main.SLOT_COLORS[1], Color(0.3, 0.85, 0.6)]
-		"teams":
+		"teams", "sandbox_teams":
 			return [Main.SLOT_COLORS[0], Main.SLOT_COLORS[3]]
 		"net":                          # only the player's own hero
 			return [Main.SLOT_COLORS[0]]
@@ -491,7 +505,7 @@ func _place() -> void:
 	var w := (sz.x - pad * 2.0 - gap * (n - 1) - (mid - gap)) / n
 	if n == 1:
 		w = minf(w, 460.0 if ph else 860.0)
-	var order: Array = [0, 2, 1, 3] if mode == "teams" else range(n)
+	var order: Array = [0, 2, 1, 3] if _two_teams() else range(n)
 	for slot in n:
 		var s: Seat = _seats[order[slot]]
 		s.size = Vector2(w, head).floor()
@@ -773,7 +787,9 @@ func _leave() -> void:
 	m._close_overlay(root)
 	if root == h._net_root:
 		h._net_root = null
-	if mode != "net":
+	if _sand:
+		m.sandbox_start.show_tables()
+	elif mode != "net":
 		m._back_to_play()
 
 

@@ -419,7 +419,7 @@ func _p_social() -> void:
 ## The heroes with the longest names and texts under the pointer: the note, the seats and the
 ## buttons keep their places.
 func _p_select() -> void:
-	for mode in ["ai", "teams"]:
+	for mode in ["ai", "teams", "sandbox_three"]:
 		main.show_title()
 		await _wait(0.3)
 		main.show_hero_select(mode)

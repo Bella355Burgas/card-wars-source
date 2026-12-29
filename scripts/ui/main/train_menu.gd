@@ -63,7 +63,9 @@ func open_run() -> void:
 			if going[0]:
 				return
 			going[0] = true
-			m._save_setting("train", "no_" + face.kind, face.no + 1)
+			# The ticket that lies on top now: the one of yesterday tears off by itself and is freed.
+			var top: TrainParts.Face = t.shown.face
+			m._save_setting("train", "no_" + top.kind, top.no + 1)
 			root.create_tween().tween_callback(func():
 				m._close_overlay(root)
 				what.call()).set_delay(maxf(t.tear(), 0.3)))

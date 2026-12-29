@@ -554,7 +554,7 @@ func _menus() -> void:
 
 
 func _selects() -> void:
-	for mode in ["ai", "hotseat", "teams", "three", "run", "aivsai"]:
+	for mode in ["ai", "hotseat", "teams", "three", "run", "aivsai", "sandbox", "sandbox_teams", "sandbox_three"]:
 		main.show_title()
 		await _wait(0.3)
 		main.show_hero_select(mode)

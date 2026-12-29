@@ -30,6 +30,7 @@ const S_SCREEN := preload("res://shaders/house_screen.gdshader")
 const BMO := "res://assets/tutorial/characters/bmo_default.png"      # the picture of the game's own art pack
 const BAND := 200                    # z of the front parts: BAND, 2 * BAND...; the avatars between them
 const TOP := 3900
+const NUMBER := Vector2(349, 505)    # the middle of the number over the die
 ## He faces the one who comes from the left: his picture is drawn mirrored, the letters and the buttons are not
 ## (_draw_bmo). His screen on the picture as it is in the pack (768×768): the line round it.
 const SCREEN := [Vector2(330, 172), Vector2(335, 157), Vector2(346, 149), Vector2(400, 138), Vector2(480, 129), Vector2(560, 124), Vector2(608, 121), Vector2(621, 125), Vector2(628, 135), Vector2(632, 190), Vector2(635, 260),
@@ -39,6 +40,7 @@ const SCREEN_AT := Vector2(287, 258)      # its middle, mirrored
 const SCREEN_SIZE := Vector2(302, 238)
 
 signal settled(number: int)          # the die has stopped
+signal bumped                        # ... it has come down on the floor
 
 var place := ""
 var data: Dictionary = {}
@@ -76,7 +78,10 @@ var _fronts := []                    # {"id", "base", "z", "node"}
 var _glows := {}                     # exit id -> [ShaderMaterial, ...]
 var _leaf: Node2D = null
 var _gap: Node2D = null
+const Die = preload("res://scripts/ui/house/house_die.gd")
 var _die: Node2D = null
+var _die_floor: Node2D = null
+var _bumped := true                  # it has come down again
 var _toy_at := -9.0
 var _number: Label = null
 var _result := 0
@@ -137,10 +142,15 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 				node.material = m
 			_:
 				if f["id"] == "die":
-					_layer(_draw_die_floor.bind(PackedVector2Array(f["poly"])), 1)
-				node = _layer(_draw_part.bind(PackedVector2Array(f["poly"])), z)
-				if f["id"] == "die":
-					_die = node
+					_die = Die.new()
+					_die.setup(tex, data["size"])
+					_die.z_index = z
+					_die_floor = _layer(_draw_die_floor, 1)
+					_die_floor.visible = false
+					add_child(_die)
+					node = _die
+				else:
+					node = _layer(_draw_part.bind(PackedVector2Array(f["poly"])), z)
 				if tree != null:
 					node.material = tree.art._mats[0]        # it is lit as the picture is
 		_fronts.append({"id": f["id"], "base": f["base"], "past": f.get("past", INF), "z": z, "node": node})
@@ -556,22 +566,36 @@ func _draw_leaf(on: Node2D) -> void:
 
 # ---------------------------------------------------------------- the die
 
-## The floor where the die stands, from the floor beside it: seen only while the die rocks.
-func _draw_die_floor(on: Node2D, poly: PackedVector2Array) -> void:
-	var size: Vector2 = data["size"]
-	var uv := PackedVector2Array()
-	for p in poly:
-		uv.append((p + Vector2(118, 6)) / size)
-	on.draw_colored_polygon(poly, Color.WHITE, uv, tex)
+## The floor under the die and its shadow, from the floor beside it, with a soft edge: seen only while the die moves.
+func _draw_die_floor(on: Node2D) -> void:
+	var pts: PackedVector2Array = _die.outline()
+	pts.append_array([Vector2(384, 709), Vector2(368, 721), Vector2(351, 727), Vector2(322, 720)])
+	pts = Geometry2D.convex_hull(pts)
+	pts.remove_at(pts.size() - 1)
+	var mid := Vector2(349, 676)
+	var n := pts.size()
+	for i in n:
+		var a := pts[i]
+		var b := pts[(i + 1) % n]
+		var far := [mid, a + mid.direction_to(a) * 1.5, b + mid.direction_to(b) * 1.5, a + mid.direction_to(a) * 6.0, b + mid.direction_to(b) * 6.0]
+		var clear := Color(1, 1, 1, 0)
+		for t: Array in [[0, 1, 2, Color.WHITE, Color.WHITE], [1, 2, 4, Color.WHITE, clear], [1, 4, 3, clear, clear]]:
+			var p := PackedVector2Array([far[t[0]], far[t[1]], far[t[2]]])
+			var uv := PackedVector2Array()
+			for q in p:
+				uv.append((q + Vector2(90, -8)) / data["size"])
+			on.draw_primitive(p, PackedColorArray([Color.WHITE, t[3], t[4]]), uv, tex)
 
 
-## Somebody has jumped on the die (D100): it rocks, the numbers run and stop at `number`; 0: it is not known yet, it
+## Somebody has jumped on the die (D100): it leaps and turns over with them, the numbers run and stop at `number`; 0: it is not known yet, it
 ## comes by result().
 func rock(now: float, number: int, waits := false) -> void:
 	if _die == null:
 		return
 	_waits = waits
 	_toy_at = now
+	_bumped = false
+	_die.leap(rolled.size())
 	_result = number
 	_run_at = now
 	_running = true
@@ -586,10 +610,19 @@ func rock(now: float, number: int, waits := false) -> void:
 	_number.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_number.size = Vector2(160, 70)
 	_number.pivot_offset = _number.size * 0.5
-	_number.position = Vector2(349, 505) - _number.size * 0.5
+	_number.position = NUMBER - _number.size * 0.5
 	_number.z_index = TOP
 	add_child(_number)
 	_show_number(randi_range(1, 100), Color(0.62, 0.74, 0.95))
+
+
+## How high the one on it is thrown; is it still moving?
+func toss(now: float) -> float:
+	return Die.toss(now - _toy_at)
+
+
+func tosses(now: float) -> bool:
+	return now - _toy_at < Die.ENDS
 
 
 func result(number: int) -> void:
@@ -621,6 +654,7 @@ static func _coin() -> Texture2D:
 
 func _run_numbers(now: float) -> void:
 	var t := now - _toy_at
+	_number.position.y = NUMBER.y - _number.size.y * 0.5 - maxf(0.0, Die.toss(t)) * 0.8
 	if _result == 0 and _waits and t > 6.0:
 		_running = false                 # the link is dead: no number at all
 		_number.queue_free()
@@ -714,11 +748,14 @@ func tick(now: float, delta := 0.0) -> void:
 	if _running:
 		_run_numbers(now)
 	var t := now - _toy_at
-	if _die != null and t < 1.4:
-		var base := Vector2(349, 716)
-		var a := exp(-t * 3.2) * sin(t * 17.0) * 0.13 if t < 1.3 else 0.0
-		var s := exp(-t * 6.0) * cos(t * 26.0) * 0.12 if t < 1.3 else 0.0
-		_die.transform = Transform2D(a, Vector2(1.0 + s * 0.5, 1.0 - s), 0.0, base) * Transform2D(0.0, -base)
+	if _die != null:
+		_die.tick(t)
+		_die_floor.visible = t < Die.ENDS
+		_die_floor.modulate.a = Die.stays(t)
+		if not _bumped and t >= Die.DOWN:
+			_bumped = true
+			dust(Die.FOOT, 72.0)
+			bumped.emit()
 	if bmo != null:
 		bmo.rotation = sin(now * 1.15) * 0.014
 		bmo.scale.y = bmo.scale.x * (1.0 + sin(now * 2.3) * 0.006)

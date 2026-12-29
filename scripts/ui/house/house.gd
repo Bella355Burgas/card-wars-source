@@ -320,6 +320,7 @@ func _show(p: String) -> void:
 	_take = {}
 	_close_menu()
 	scene = Scene.new()
+	scene.bumped.connect(func(): UI.sfx("land", 0.06, -5.0))
 	scene.setup(p, _texture(p), menu_shot)
 	world.add_child(scene)
 	if scene.tree != null:

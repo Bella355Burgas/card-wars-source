@@ -190,6 +190,16 @@ func _soar(p: Dictionary, s: Dictionary, now: float) -> void:
 		p["knee"][i] = lerpf(p["knee"][i], 0.03 * side, w)
 
 
+## Thrown up by the die: the arms fly up, the legs run in the air.
+func _tossed(p: Dictionary, k: float, now: float) -> void:
+	for i in 2:
+		var side := i * 2.0 - 1.0
+		p["hand"][i] = (p["hand"][i] as Vector2).lerp(p["mid"] + Vector2(side * 0.52, -0.4 + 0.06 * sin(now * 31.0 + i * 2.0)), k)
+		p["elbow"][i] = lerpf(p["elbow"][i], side * 0.07, k)
+		p["foot"][i] = (p["foot"][i] as Vector2).lerp(Vector2(side * 0.15 + 0.1 * sin(now * 26.0 + i * PI), -0.05 + 0.05 * cos(now * 26.0 + i * PI)), k)
+		p["knee"][i] = lerpf(p["knee"][i], 0.06 * side, k)
+
+
 ## Under the cloud: bent, the arms hang; the lightning (`zap` seconds ago) makes it start and throws its hands up.
 func _sad(p: Dictionary, zap: float, now: float) -> void:
 	var way := signf(p["yaw"]) if absf(p["yaw"]) > 0.05 else 1.0
@@ -363,6 +373,8 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 		p["turn"] = lerpf(p["turn"], p["turn"] * 0.5 + throw_x * _lean(now - throw_at), w_)
 	if a.rains(now) and key not in ["climb", "swim", "deed", "mount"] and kind != "swing" and not p.has("lies"):
 		_sad(p, a.zap(now), now)
+	if a.toss > 1.0:
+		_tossed(p, smoothstep(2.0, 34.0, a.toss), now)
 	var half := HALF
 	# it gives in the knees, the ball itself only a little
 	p["mid"].y += squash * 0.55

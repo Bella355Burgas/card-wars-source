@@ -49,6 +49,7 @@ var _smoke: CPUParticles2D = null
 var _fire: Node2D = null             # on its behind
 var _rear := Vector2.INF              # ... its behind: to the side in the picture, and away from us (1) or to us (-1)
 var _cools := -99.0                  # ... it has stopped running then
+var toss := 0.0                      # the die throws it up (house_die.gd)
 var held = null                      # the snail (house_pet.gd)
 var worm = null                      # Shelby on its head (house_worm.gd)
 var rain_at := -99.0                 # the die has brought it a cloud then (house_fate.gd)
@@ -148,6 +149,8 @@ func set_player(p_nick: String, p_tex: Texture2D, p_mine: bool) -> void:
 	limbs.gold = mine and nick != ""
 	limbs.colors(nick, look)
 	_body.queue_redraw()
+	if _wings != null:
+		_wings.armor.again()
 	_tag.queue_redraw()
 
 
@@ -433,12 +436,28 @@ func _weather(now: float, s: Dictionary, pose: Dictionary) -> void:
 			_wings = Wings.new()
 			add_child(_wings)
 			move_child(_wings, limbs.back.get_index())
-			add_child(_wings.ring())
-			move_child(_wings.ring(), _tag.get_index())
+			add_child(_wings.dress(self))
+			move_child(_wings.armor, _tag.get_index())
 		_wings.tick(now, d, s, pose)
+		_dressed(s["wings"])
 	elif _wings != null:
 		_wings.gone()
 		_wings = null
+		_dressed(0.0)
+
+
+## The armour falls on it: it shrinks into its chest, then it is seen only in there.
+func _dressed(much: float) -> void:
+	var out := Wings.Armor.outside(much)
+	var small := smoothstep(0.12, Wings.Armor.ON, much)
+	var to := Transform2D(0.0, Vector2.ONE * lerpf(1.0, 0.62, small), 0.0, Vector2(0, -0.45 * d * small))
+	_body.visible = _body.visible and out
+	_body.transform = to * _body.transform
+	for n: Node2D in [limbs.back, limbs.front, limbs.far]:
+		n.transform = to
+		n.modulate.a = 1.0 if out else 0.0
+	if much > 0.5:
+		_tag.position.y -= d * 0.45
 
 
 ## Smoke comes from under it.
@@ -548,6 +567,7 @@ func tick(now: float) -> void:
 		squash += exp(-after * 8.0) * cos(after * 24.0) * (0.05 if s.has("firm") else 0.16)
 	# in a crowd the arms and legs of the others are drawn anew some 40 times a second, not on every frame; the way itself
 	# is as smooth as ever
+	toss = scene.toss(now) if scene != null and walk.rocked and on_head == null and t >= walk.length else 0.0
 	var pose: Dictionary = limbs._pose
 	if crowd < 8 or mine or pose.is_empty() or t < 0.05 or s["leg"] != _leg or (Engine.get_process_frames() + get_index()) % clampi(roundi(0.025 / maxf(0.001, get_process_delta_time())), 1, 5) == 0:
 		pose = limbs.tick(self, s, t, now, squash)
@@ -588,7 +608,7 @@ func tick(now: float) -> void:
 	elif _step != Vector2.ZERO:
 		_step = _step if now - _step_at < 0.25 else Vector2.ZERO
 		s["p"] += _step * (1.0 - smoothstep(0.0, 0.24, now - _step_at))
-	s["p"] += pose["shift"]
+	s["p"] += pose["shift"] - Vector2(0, toss)
 	var h: float = s["h"]
 	position = s["p"] - Vector2(0, 30.0 if peeks else 0.0)
 	var going := t < walk.length and on_head == null
@@ -635,7 +655,7 @@ func tick(now: float) -> void:
 			landed.emit(was)
 		if walk.legs.size() > _leg and walk.legs[_leg]["kind"] == "emerge":
 			landed.emit(walk.legs[_leg])
-	if not going and after >= 0.6 and now - _landed_at >= 0.6 and not limbs.busy(now) and deed.is_empty() and (on_head == null or on_head._still and now - head_at > Limbs.UP + 1.6) and (hand_to == null or not hand_to.moving(now)):
+	if not going and not (walk.rocked and scene != null and scene.tosses(now)) and after >= 0.6 and now - _landed_at >= 0.6 and not limbs.busy(now) and deed.is_empty() and (on_head == null or on_head._still and now - head_at > Limbs.UP + 1.6) and (hand_to == null or not hand_to.moving(now)):
 		_still = true
 		_bored_at = _next_bored(now) if limbs.bores(walk) and carries == null and on_head == null else INF
 	if not going and Places.lies(walk.end["zone"]) and walk.length > 0.0 and t - walk.length < Limbs.LAIN and on_head == null:

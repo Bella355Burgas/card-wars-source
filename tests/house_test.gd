@@ -428,6 +428,27 @@ func _die() -> void:
 	h.me.rain_at = -99.0
 	h.go({"k": "seat", "id": "die"})
 	_ok("the cloud is gone: we jump", h.me.walk.end["seat"] == "die")
+	# the die leaps and turns over with us, and is as it was after it
+	await _until(func(): return h.scene.rolling(), 6.0)
+	var floor_y: float = h.me.position.y
+	var high := 0.0
+	while h.scene.rolling():
+		await process_frame
+		high = maxf(high, floor_y - h.me.position.y)
+	_ok("it throws us up", high > 50.0, str(high))
+	await _wait(1.0)
+	_ok("... and all is at rest again", absf(h.me.position.y - floor_y) < 0.5 and not h.scene._die_floor.visible, str(h.me.position.y - floor_y))
+	# 100: the armour with wings; it looks where it flies, and it is off again on the die
+	h.fate.roll = 100
+	h.go({"k": "seat", "id": "die"})
+	await _until(func(): return h.me._wings != null and h.me._wings.armor.visible and h.me._wings.armor._face.visible, 8.0)
+	_ok("in the armour", not h.me._body.visible and h.me.limbs.front.modulate.a == 0.0)
+	await _wait(1.2)
+	_ok("it looks where it flies", h.me._wings.armor.visible and absf(h.me._wings.armor._turn) == 1.0)
+	h.fate._may = true
+	h.fate.click()
+	await _until(func(): return h.me._wings == null, 8.0)
+	_ok("... out of it again", h.me._body.visible and h.me.limbs.front.modulate.a == 1.0 and h.me.limbs.front.transform.get_scale().is_equal_approx(Vector2.ONE))
 
 
 ## Into the pond and out of it by clicks; the ways round it never touch the water.

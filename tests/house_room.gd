@@ -124,7 +124,7 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 		# a board of the trunk, the first one that is free
 		var seat := ""
 		if d.get("i") is Array:
-			for s in d["i"].slice(0, 4):
+			for s in d["i"].slice(0, 8):
 				if seat == "" and s is String and not players.values().any(func(o): return o["p"] == place and o["at"].get("k", "") == "seat" and o["at"]["i"] == s):
 					seat = s.left(16)
 			if seat != "":

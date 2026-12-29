@@ -42,7 +42,9 @@ const HAND_NEAR := 1.45              # sizes: from so near one takes another one
 const CALLS := 9.0                   # so long we roll after НЕПТР
 const KNOCKS := 3                    # so often one knocks at the lid of the fridge from inside before it opens
 const ASKS := 12.0                   # so long Jake waits for the answer, then it is the second floor
-const STEPS := ["step1", "step2", "step0", "step3"]      # the boards of the trunk one stops on, the best first
+const STEPS := ["step1", "step2", "step0", "step3", "step4"]      # the boards of the trunk one stops on, the best first; one player on each
+var _by_trunk := false              # all of them are taken: we stand on the floor before the trunk, the arrows ask up or down there
+var _lands := false                  # ... and have just come: aside from those who stand there
 const SEND_EVERY := 0.3              # seconds between two messages about where we go: the last one goes
 const BAND_SECONDS := 0.42           # the black band covers the screen, and so long it leaves it
 const OUT_OF_BMO := 0.98              # seconds from the menu to our jump out of its screen
@@ -616,6 +618,8 @@ func _change(to: String, exit_id: String, floor_ := 1, stops := false) -> void:
 		_door_tw.tween_property(scene, "door", 0.0, 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
 		_door_tw.tween_callback(UI.sfx.bind("place", 0.05, -8.0))
 	me.start(Walk.arrive(to, exit_id, floor_, step), clock + (0.3 if not exit_id.begins_with("fly") else 0.05))
+	_by_trunk = hello.has("i") and step == ""
+	_lands = _by_trunk
 	if exit_id == "jake":
 		_lifts(clock + 0.3, floor_, me)
 	cam = _wish()
@@ -625,9 +629,9 @@ func _change(to: String, exit_id: String, floor_ := 1, stops := false) -> void:
 
 
 ## Down from the bedroom and up from the kitchen one stops on the trunk and thinks where to: on this board, or on one that is free.
-func _free_step(who: HouseAvatar) -> String:
+func _free_step(who: HouseAvatar, but := "") -> String:
 	for id: String in STEPS:
-		if not _here().any(func(a): return a != who and a.walk != null and a.walk.end["seat"] == id):
+		if id != but and not _here().any(func(a): return a != who and a.walk != null and a.walk.end["seat"] == id):
 			return id
 	return ""
 
@@ -974,15 +978,30 @@ func _on_trunk(at: Vector2) -> Dictionary:
 		if me.moving(clock):
 			return {"k": "seat", "id": seat}
 		return {"k": "exit", "id": "up" if at.y < me.middle().y else "boards"}
-	for s: Dictionary in scene.data["seats"]:
-		if s.has("step") and _taken(s["id"]) == null:
-			return {"k": "seat", "id": s["id"]}
-	return {"k": "go", "zone": "floor", "p": Places.exit_of(place, "up")["foot"]}
+	var free := _free_step(me)
+	if free != "":
+		return {"k": "seat", "id": free}
+	if _by_trunk and not me.moving(clock):
+		return {"k": "exit", "id": "up" if at.y < me.middle().y else "boards"}
+	return _before_trunk()
 
 
-## The arrows are there while we stand on a board of the trunk.
+## All its boards are taken: nobody sits down on somebody. We stand before it, and the arrows ask there; the way up and
+## down leads over those who sit.
+func _before_trunk() -> Dictionary:
+	return {"k": "go", "zone": "floor", "p": Places.exit_of(place, "up")["foot"], "trunk": true}
+
+
+## The arrows are there while we stand on a board of the trunk, or before it when all of them are taken.
 func _ask_way() -> void:
 	var on: bool = not busy and me.walk != null and me.walk.end["seat"] != "" and not me.moving(clock) and Places.seat_of(place, me.walk.end["seat"]).has("step")
+	if _by_trunk and not busy and me.walk != null and me.walk.exit == "" and me.walk.end["seat"] == "" and not me.moving(clock) and _next.is_empty():
+		on = me.on_head == null and not me.scared and not play.locked(me)
+		if _lands:
+			_lands = false
+			var to := _own_spot({"k": "go", "zone": "floor", "p": me.walk.end["p"], "trunk": true}, me)
+			if to["p"] != me.walk.end["p"]:
+				go(to)
 	if on:
 		var by := Vector2(62, 38)
 		scene.ask_way(_to_picture(Vector2(root.size.x - by.x, by.y)), _to_picture(root.size - by), _unit())
@@ -1052,6 +1071,7 @@ func go(goal: Dictionary, must := false) -> void:
 	if _sheds(goal, must):
 		return                           # up and down a ladder nobody goes with another one on the head: they get off before it
 	_shed = {}
+	_by_trunk = goal.has("trunk")
 	_next = {"at": clock + maxf(turn["wait"], maxf(me.lifts(clock), me.lays(clock))), "goal": goal, "from": turn["from"], "walk": me.walk}
 	_do_next()
 
@@ -1107,9 +1127,18 @@ func _own_spot(goal: Dictionary, who: HouseAvatar) -> Dictionary:
 	var d := Places.diameter(place, at.y + Places.lift(place, zone))
 	var there := []
 	for a: HouseAvatar in _here():
-		if a != who and a.walk != null and a.walk.exit == "" and a.on_head == null and a.walk.end["seat"] == "" and a.walk.end["zone"] == zone and a.walk.end["p"].distance_to(at) < d * 3.0:
+		if a != who and a.walk != null and a.walk.exit == "" and a.on_head == null and a.walk.end["seat"] == "" and a.walk.end["zone"] == zone and a.walk.end["p"].distance_to(at) < d * 6.0:
 			there.append(a.walk.end["p"])
 	var free := func(p: Vector2) -> bool: return there.all(func(o): return absf(o.x - p.x) > d * 0.5 or absf(o.y - p.y) > d * 0.4)
+	if goal.has("trunk"):
+		# many may wait before the trunk: side by side, none of them covers another one
+		for far: float in [0.0, 1.05, 2.1, 3.15, 4.2, 5.2]:
+			for by: Vector2 in [Vector2(-1, 0), Vector2(1, 0), Vector2(-1, 0.45), Vector2(1, 0.45), Vector2(-0.6, 0.75), Vector2(0.4, 0.75)]:
+				var p := Walk.nearest(place, zone, at + by * d * far).round()
+				if there.all(func(o): return absf(o.x - p.x) > d * 0.9 or absf(o.y - p.y) > d * 0.8):
+					goal = goal.duplicate()
+					goal["p"] = p
+					return goal
 	if free.call(at):
 		return goal
 	var best := at
@@ -1134,18 +1163,21 @@ func _own_spot(goal: Dictionary, who: HouseAvatar) -> Dictionary:
 
 
 ## Two have come to the same spot at once: is it this one that steps aside?
-func _inside(a: HouseAvatar) -> bool:
+func _inside(a: HouseAvatar, near := 0.35) -> bool:
 	if a.walk == null or a.moving(clock) or a.has_meta("next") or a.on_head != null or a.scared or a.walk.exit != "" or a.walk.end["seat"] != "" or play.busy(a):
 		return false
-	return _here().any(func(b): return b != a and (_key(b) < _key(a) or play.busy(b)) and b.walk != null and not b.moving(clock) and b.on_head == null and b.walk.exit == "" and b.walk.end["seat"] == "" and b.walk.end["zone"] == a.walk.end["zone"] and b.base.distance_to(a.base) < a.d * 0.35)
+	return _here().any(func(b): return b != a and (_key(b) < _key(a) or play.busy(b)) and b.walk != null and not b.moving(clock) and b.on_head == null and b.walk.exit == "" and b.walk.end["seat"] == "" and b.walk.end["zone"] == a.walk.end["zone"] and b.base.distance_to(a.base) < a.d * near)
 
 
 func _step_aside() -> void:
 	if clock < _aside_at or busy or not _next.is_empty():
 		return
 	_aside_at = clock + 0.6
-	if me.nick != "" and _inside(me):
-		go({"k": "go", "zone": me.walk.end["zone"], "p": me.walk.end["p"], "w": true})
+	if me.nick != "" and _inside(me, 0.7 if _by_trunk else 0.35):
+		var to := {"k": "go", "zone": me.walk.end["zone"], "p": me.walk.end["p"], "w": true}
+		if _by_trunk:
+			to["trunk"] = true
+		go(to)
 
 
 ## A click on the thing we sit on: one more jump on the spot.
@@ -2425,7 +2457,8 @@ func _gone(a: HouseAvatar) -> void:
 ##        <- to us:     {"op": "h_room", "p", "all": [{"nick", "av", "k", "z", "x", "y", "i"}, ...]}   who is here, where they went last
 ##        <- to the others there: {"op": "h_in", "nick", "av", "p", "e"}
 ##        Down from the bedroom and up from the kitchen one stops on a board of the trunk: h_in has "i": [seats, the best first], the server puts
-##        us on the first that is free and says it in "i" of h_room and of that h_in ("" = none is: down to the floor).
+##        us on the first that is free and says it in "i" of h_room and of that h_in ("" = none is: down to the floor). There are five
+##        boards, one player on each ("taken" to a second one): the others stand on the floor and climb over those who sit.
 ##        h_room has "jake": [floor, ms ago] while Jake is upstairs with somebody (from the h_go with "f" on, AWAY ms).
 ##        <- to those in the place we left: {"op": "h_out", "nick"}
 ##   -> {"op": "h_go", "k": "go", "z": zone, "x": int, "y": int}   we roll there
@@ -2707,6 +2740,8 @@ func on_server(d: Dictionary) -> void:
 			# the board of the trunk that the server found free for us
 			if d.has("i") and me.walk != null and me.walk.exit == "" and _watching() and str(d["i"]) != me.walk.end["seat"]:
 				me.start(Walk.arrive(place, _came_by if _came_by == "boards" else "up", 1, _step(str(d["i"]))), me.walk_at)
+				_by_trunk = _step(str(d["i"])) == ""
+				_lands = _by_trunk
 			_faces()
 		"h_in":
 			var a := _other(nick, str(d.get("av", "")))
@@ -2754,7 +2789,8 @@ func on_server(d: Dictionary) -> void:
 				if me.walk != null and me.walk.end["seat"] == "die" and str(d.get("i", "")) == "die" and me.walk.roll == 0 and not me.walk.flies:
 					fate.refuse()
 				elif me.walk != null and me.walk.end["seat"] == str(d.get("i", "")) and not fate.makes_room():
-					go(_off(str(d["i"])), true)
+					var other_ := _free_step(me, str(d["i"])) if _step(str(d["i"])) != "" else ""
+					go({"k": "seat", "id": other_} if other_ != "" else _before_trunk() if _step(str(d["i"])) != "" else _off(str(d["i"])), true)
 				return
 			if str(d.get("r", "")) == "busy":
 				# another one was the first at Jake: we stop beside him

@@ -272,12 +272,16 @@ func z_for(s: Dictionary) -> int:
 	if z == "ladder":
 		# Jake goes up past those who are on it, before them
 		z = "jake" if jake != null and jake.moving(jake._now) else ""
-	var p: Vector2 = s["p"]
-	var row := clampi(int(s["g"] / data["size"].y * 150.0), 0, BAND - 4) + 2
+	var on: Vector2 = s.get("row", Vector2(s["p"].x, s["g"]))      # the floor under it; in a jump over things that of one of its ends
+	var keeps: Dictionary = s.get("keeps", {})
+	var row := clampi(int(on.y / data["size"].y * 150.0), 0, BAND - 4) + 2
 	var at := 0
 	for f: Dictionary in _fronts:
-		if s["g"] >= Places.base_at(f["base"], p.x) or p.x > f["past"]:
+		if keeps[f["id"]] if keeps.has(f["id"]) else on.y >= Places.base_at(f["base"], on.x) or on.x > f["past"]:
 			at = f["z"]
+	for f: Dictionary in _fronts:
+		if keeps.get(f["id"], true) == false:
+			at = mini(at, f["z"] - BAND)
 	if z.begins_with("over:"):
 		at = maxi(at, _z_of(z.trim_prefix("over:")))
 	elif z != "":

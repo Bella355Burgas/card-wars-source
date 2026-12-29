@@ -184,7 +184,7 @@ const LIVING := {
 				[Vector2(302, 690), Vector2(310, 672), Vector2(385, 672), Vector2(395, 695), Vector2(372, 720), Vector2(325, 724)]]},
 		"loft": {"lift": 245.0, "poly": [Vector2(226, 271), Vector2(262, 254), Vector2(332, 246), Vector2(322, 270), Vector2(300, 280), Vector2(240, 278)]}},
 	"links": [
-		{"a": "floor", "b": "loft", "foot": Vector2(276, 580), "rungs": [[250, 462, 556], [248, 413, 550], [260, 368, 544], [282, 338, 536], [304, 309, 528]], "land": Vector2(296, 272), "quick": 1.3},
+		{"a": "floor", "b": "loft", "foot": Vector2(262, 580), "round": Vector2(262, 612), "rungs": [[250, 462, 556], [248, 413, 550], [260, 368, 544], [282, 338, 536], [304, 309, 528]], "land": Vector2(296, 272), "quick": 1.3},
 		{"a": "loft", "b": "floor", "leap": true, "foot": Vector2(300, 274), "land": Vector2(452, 672)}],
 	"seats": [
 		{"id": "sofa1", "at": Vector2(472, 516), "look": 0.55, "edge": Vector2(8, 8), "lift": 62.0, "zone": "floor", "from": Vector2(500, 628), "on": "sofa", "round": 40.0},
@@ -199,7 +199,8 @@ const LIVING := {
 		{"id": "step1", "step": 1, "at": Vector2(1141, 536), "look": -0.45, "edge": Vector2(0, 3), "lift": 464.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r", "rungs": [[1095, 672, 985]]},
 		{"id": "step2", "step": 2, "at": Vector2(1249, 400), "look": -0.45, "edge": Vector2(0, 3), "lift": 615.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r", "rungs": [[1095, 672, 985], [1141, 536, 1000]]},
 		{"id": "step0", "step": 0, "at": Vector2(1095, 672), "look": -0.45, "edge": Vector2(0, 3), "lift": 313.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r"},
-		{"id": "step3", "step": 3, "at": Vector2(1264, 244), "look": -0.45, "edge": Vector2(0, 3), "lift": 786.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r", "rungs": [[1095, 672, 985], [1141, 536, 1000], [1249, 400, 1015]]}],
+		{"id": "step3", "step": 3, "at": Vector2(1264, 244), "look": -0.45, "edge": Vector2(0, 3), "lift": 786.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r", "rungs": [[1095, 672, 985], [1141, 536, 1000], [1249, 400, 1015]]},
+		{"id": "step4", "step": 4, "at": Vector2(1190, 113), "look": -0.45, "edge": Vector2(0, 3), "lift": 932.0, "zone": "floor", "from": Vector2(930, 690), "on": "wall_r", "rungs": [[1095, 672, 985], [1141, 536, 1000], [1249, 400, 1015], [1264, 244, 1030]]}],
 	"exits": [
 		{"id": "up", "to": "bedroom", "at": "boards", "kind": "up", "zone": "floor", "foot": Vector2(930, 690), "under": "top", "quick": 1.15,
 			"rungs": [[1095, 672, 985], [1141, 536, 1000], [1249, 400, 1015], [1264, 244, 1030], [1190, 113, 1045]], "out": [1235, -190, 1060],
@@ -234,8 +235,8 @@ const BEDROOM := {
 		"floor": {"poly": [Vector2(470, 985), Vector2(520, 948), Vector2(640, 940), Vector2(870, 972), Vector2(1290, 985), Vector2(1380, 958), Vector2(1450, 930), Vector2(1420, 962), Vector2(1370, 1005), Vector2(1290, 1078), Vector2(1225, 1160),
 			Vector2(1200, 1214), Vector2(860, 1158), Vector2(530, 1096)]},
 		# the root of the tree, a step higher than the floor
-		"root": {"lift": 55.0, "poly": [Vector2(1350, 592), Vector2(1500, 606), Vector2(1640, 600), Vector2(1725, 665), Vector2(1748, 760), Vector2(1740, 870), Vector2(1695, 970), Vector2(1620, 1030), Vector2(1540, 1000), Vector2(1500, 945), Vector2(1560, 860),
-			Vector2(1580, 740), Vector2(1540, 680), Vector2(1430, 628)]},
+		"root": {"lift": 55.0, "poly": [Vector2(1350, 592), Vector2(1500, 606), Vector2(1640, 600), Vector2(1725, 665), Vector2(1748, 760), Vector2(1740, 870), Vector2(1695, 970), Vector2(1620, 1030), Vector2(1540, 1000), Vector2(1500, 945), Vector2(1585, 870),
+			Vector2(1612, 745), Vector2(1560, 690), Vector2(1430, 628)]},
 		# on Finn's bed and on the sheets of Jake's one stands; by the buttons «lie» and «sit» of the square on oneself one lies
 		# down there ("lie": the zone of those who lie, "lie_at": where) or sits on its edge ("sit"). "hidden": no click leads there
 		"mat": {"lift": 185.0, "lie": "bed", "on": "bed", "poly": [Vector2(790, 650), Vector2(880, 610), Vector2(1230, 640), Vector2(1420, 690), Vector2(1440, 740), Vector2(1280, 750), Vector2(1000, 740), Vector2(810, 730)]},

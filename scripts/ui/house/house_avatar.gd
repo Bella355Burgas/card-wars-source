@@ -662,6 +662,8 @@ func tick(now: float) -> void:
 	_mat.set_shader_parameter("calm", 0.0 if going else 1.0)
 	if scene != null:
 		z_index = scene.z_for(s) if on_head == null else on_head.z_index + 1
+		if going and s["z"] == "top" and on_head == null:
+			z_index += 1                 # on the trunk: before those who sit on its boards
 	if going and walk.legs[s["leg"]].get("fade", false):
 		var l: Dictionary = walk.legs[s["leg"]]
 		var dark := clampf((t - l["t"]) / l["s"], 0.0, 1.0) * 0.8

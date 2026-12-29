@@ -130,6 +130,20 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 		w._leave(Places.exit_of(p_place, goal["id"]), way)
 		w.end = w._now
 		return w
+	if goal["k"] == "seat" and from.get("seat", "") not in ["", goal["id"]] and Places.seat_of(p_place, from["seat"]).has("step") and Places.seat_of(p_place, goal["id"]).has("step"):
+		# from board to board along the trunk
+		var to := Places.seat_of(p_place, goal["id"])
+		var here: int = Places.seat_of(p_place, from["seat"])["step"]
+		var up := signi(to["step"] - here)
+		w._now["zone"] = to["zone"]
+		while here + up != to["step"]:
+			here += up
+			w._climb(Places.exit_of(p_place, "up")["rungs"][here], 1.2, "top", 0.2)
+		w._jump(to["at"], to["lift"], 1.0, "top", 1.0, 0.2)
+		w._now["seat"] = to["id"]
+		w.legs[-1].merge({"end": w._now.duplicate(), "seat": to["id"], "show": true, "rung": true}, true)
+		w.end = w._now
+		return w
 	if goal["k"] == "seat" and from.get("seat", "") != "" and Places.seat_of(p_place, from["seat"]).has("top") and (Places.seat_of(p_place, goal["id"]).has("top")):
 		w._over_desk(from["seat"], Places.seat_of(p_place, goal["id"]))
 		w.end = w._now
@@ -330,6 +344,9 @@ func _take_seat(s: Dictionary) -> void:
 	for r: Array in s.get("rungs", []):
 		_climb(r, 1.2, _over(s), 0.2)
 	_jump(s["at"], s["lift"], 1.0, _over(s), 1.0, CLEAR if not s.has("step") else 0.2)
+	var off: String = Places.ALL[place]["zones"][s["zone"]].get("on", "")
+	if off != "" and off != s.get("on", ""):
+		_behind(legs[-1], off, true)
 	if s.has("rungs"):
 		legs[-1]["rung"] = true
 	if s.has("step") or s.has("rungs"):
@@ -339,6 +356,27 @@ func _take_seat(s: Dictionary) -> void:
 	_now["seat"] = s["id"]
 	legs[-1]["end"] = _now.duplicate()
 	legs[-1]["seat"] = s["id"]
+
+
+## A jump from the top of the front `id` (the table of the kitchen) to a seat behind it, or from there onto it: it changes
+## sides where it is not over that thing in the picture, or the least. Else it is under the table in one frame, on it in the next.
+func _behind(leg: Dictionary, id: String, leaves: bool) -> void:
+	var poly := PackedVector2Array()
+	for f: Dictionary in Places.fronts(place):
+		if f["id"] == id:
+			poly = PackedVector2Array(f["poly"])
+	var best := 0.0
+	var least := INF
+	for n in 21:
+		var k: float = n / 20.0 if leaves else 1.0 - n / 20.0
+		var over := _over_poly(leg, k, poly)
+		if over < least:
+			least = over
+			best = k
+	leg.erase("flips")
+	leg["zk"] = best
+	leg["z"] = "over:" + id if leaves else ""
+	leg["z2"] = "" if leaves else "over:" + id
 
 
 ## A jump to the next rung of a ladder. On a ladder nobody changes their mind: it would leave them in the air.
@@ -355,6 +393,9 @@ func _leave_seat(s: Dictionary) -> void:
 	for r: Array in rungs:
 		_climb(r, 1.2, over, 0.2)
 	_jump(s["from"], Places.lift(place, s["zone"]), 1.0, over, 1.0 if not rungs.is_empty() else 0.7, CLEAR * 0.7)
+	var onto: String = Places.ALL[place]["zones"][s["zone"]].get("on", "")
+	if onto != "" and onto != s.get("on", ""):
+		_behind(legs[-1], onto, false)
 	if s.has("step") or not rungs.is_empty():
 		legs[-1]["show"] = true
 	if s["id"] == "fridge":
@@ -581,7 +622,51 @@ func _jump(to: Vector2, lift: float, quick: float, z: String, zk: float, clear: 
 	var seconds := (sqrt(2.0 * rise / d) + sqrt(2.0 * fall / d)) / sqrt(GRAVITY) / quick
 	var leg := {"kind": "hop", "a": a, "b": b, "la": float(_now["lift"]), "lb": lift, "arc": arc, "z": z, "zk": zk, "spin": spin * (1.0 if b.x >= a.x else -1.0)}
 	_now = {"zone": _now["zone"], "p": to, "lift": lift, "seat": ""}
+	if z == "" and absf(b.y - a.y) > 1.0:
+		_changes(leg)
 	_add(leg, seconds)
+
+
+## A jump over things that stand between its ends: before them or behind them is where it was till here, then where it comes to.
+## That changes where it is the least over them in the picture.
+func _changes(leg: Dictionary) -> void:
+	var polys := []
+	for f: Dictionary in Places.fronts(place):
+		if f.get("poly", []).size() > 2:
+			var before := []
+			for p: Vector2 in [leg["a"], leg["b"]]:
+				before.append(p.y >= Places.base_at(f["base"], p.x) or p.x > f.get("past", INF))
+			if before[0] != before[1]:
+				polys.append(PackedVector2Array(f["poly"]))
+	if polys.is_empty():
+		return
+	var best := 0.5
+	var least := INF
+	for n in 21:
+		var k: float = 0.5 + ceili(n / 2.0) * 0.05 * (1.0 if n % 2 == 0 else -1.0)
+		var over := 0
+		for poly: PackedVector2Array in polys:
+			over += _over_poly(leg, k, poly)
+		if over < least:
+			least = over
+			best = k
+	leg["flips"] = best
+
+
+## How many of 37 points of the ball are over that thing at this moment of the jump.
+func _over_poly(leg: Dictionary, k: float, poly: PackedVector2Array) -> int:
+	var g: Vector2 = (leg["a"] as Vector2).lerp(leg["b"], k)
+	return _on_poly(g, lerpf(leg["la"], leg["lb"], k) + 4.0 * leg["arc"] * k * (1.0 - k), poly)
+
+
+func _on_poly(g: Vector2, high: float, poly: PackedVector2Array) -> int:
+	var r := Places.diameter(place, g.y) * 0.5
+	var c := g - Vector2(0, high + r)
+	var over := 0
+	for i in 49:
+		var q := Vector2(i % 7 - 3, i / 7 - 3) / 3.0
+		over += int(q.length() <= 1.05 and Geometry2D.is_point_in_polygon(c + q * r, poly))
+	return over
 
 
 ## Over the floors to a point of a zone, by the links between the zones.
@@ -616,7 +701,7 @@ func _go(zone: String, to: Vector2, turn := 0.0, moving := false) -> void:
 			if water(place, link["a"]):
 				legs[-1]["from"] = "pond"
 		else:
-			_roll_to(link["foot"], turn, moving)
+			_roll_to(link["foot"], turn, moving, true, link.get("round", Vector2.INF), link.has("round"))
 			for r: Array in link.get("rungs", []):
 				_climb(r, link.get("quick", 1.0), link.get("z", ""), 0.16)
 			_jump(link["land"], lb, 1.0, "top" if link.get("leap", false) else link.get("z", ""), 1.0, 0.2)
@@ -690,7 +775,7 @@ func _route(a: String, b: String) -> Array:
 ## Rolls: the wheel turns as far as it goes and stops upright. `turn`: how it is turned already; `moving`: it does
 ## not start from rest.
 ## `via`: only the way between it and the floor is looked for, the rest is a straight line (out of the picture, or in).
-func _roll_to(to: Vector2, turn: float, moving: bool, inside := true, via := Vector2.INF) -> void:
+func _roll_to(to: Vector2, turn: float, moving: bool, inside := true, via := Vector2.INF, round_ := false) -> void:
 	var a: Vector2 = _now["p"]
 	if a.distance_to(to) < 2.0:
 		if absf(turn) < 0.01:
@@ -698,8 +783,10 @@ func _roll_to(to: Vector2, turn: float, moving: bool, inside := true, via := Vec
 		to = a + Vector2(2.5, 0)
 	var line := _path(place, _now["zone"], a, to) if inside and via == Vector2.INF else PackedVector2Array([a, to])
 	if via != Vector2.INF:
-		if exit != "":
-			line = _path(place, _now["zone"], a, via)
+		if exit != "" or round_:
+			line = _path(place, _now["zone"], a, nearest(place, _now["zone"], via) if round_ else via)
+			if round_:
+				line.append(via)             # past the thing, not through its edge
 			line.append(to)
 		else:
 			line = PackedVector2Array([a])
@@ -728,7 +815,47 @@ func _roll_to(to: Vector2, turn: float, moving: bool, inside := true, via := Vec
 	for i in turns.size():
 		turns[i] += turn + more * times[i]
 	_now = {"zone": _now["zone"], "p": to, "lift": lift, "seat": ""}
-	_add({"kind": "roll", "pts": pts, "times": times, "turns": turns, "lift": lift, "moving": moving}, clampf(times[-1], 0.16, 6.0) * (1.0 if moving else 1.12))
+	var leg := {"kind": "roll", "pts": pts, "times": times, "turns": turns, "lift": lift, "moving": moving}
+	if inside and not swims and Places.ALL[place]["zones"][_now["zone"]].get("on", "") == "":
+		_passes(leg)
+	_add(leg, clampf(times[-1], 0.16, 6.0) * (1.0 if moving else 1.12))
+
+
+## Round the corner of a thing: it changes from before it to behind it (and back) a few steps sooner or later, where it is
+## the least over it in the picture, not in the middle of it. "keeps": [the thing, from this point of the way, to this one, before it?].
+func _passes(leg: Dictionary) -> void:
+	var pts: PackedVector2Array = leg["pts"]
+	var lift := Vector2(0, leg["lift"])
+	var keeps := []
+	for f: Dictionary in Places.fronts(place):
+		if f.get("poly", []).size() < 3:
+			continue
+		var past: float = f.get("past", INF)
+		var last := 0
+		var was := false
+		var poly := PackedVector2Array()
+		for i in pts.size():
+			var g := pts[i] + lift
+			var before: bool = g.y >= Places.base_at(f["base"], g.x) or g.x > past
+			if i > 0 and before != was:
+				if poly.is_empty():
+					poly = PackedVector2Array(f["poly"])
+				var best := i
+				var least := INF
+				for n in 31:
+					var k: int = i + ceili(n / 2.0) * (1 if n % 2 == 0 else -1)
+					if k <= last or k >= pts.size():
+						continue
+					var over := _on_poly(pts[k] + lift, 0.0, poly)
+					if over < least:
+						least = over
+						best = k
+				if best != i:
+					keeps.append([f["id"], mini(i - 1, best), maxi(i, best), was if best > i else before])
+				last = maxi(i, best)
+			was = before
+	if not keeps.is_empty():
+		leg["keeps"] = keeps
 
 
 # ---------------------------------------------------------------- playing it
@@ -779,7 +906,7 @@ func at(t: float) -> Dictionary:
 			squash = minf(squash, 0.0)
 		if l.has("dive") and k > 0.4:
 			return {"pool": l["b"].y, "p": g - Vector2(0, h), "g": g.y, "h": maxf(0.0, h - under), "d": d, "turn": 0.0, "squash": 0.0, "z": z, "leg": i}
-		return {"sink": sink, "cut": l["cut"] if l.has("cut") and (k > 0.6 if l.has("into") else k < 0.42) else INF, "p": g - Vector2(0, h), "g": g.y, "h": maxf(0.0, h - under), "d": d, "turn": l["spin"] * TAU * k + l.get("turn0", 0.0) * (1.0 - k), "squash": squash, "z": z, "leg": i}
+		return {"sink": sink, "cut": l["cut"] if l.has("cut") and (k > 0.6 if l.has("into") else k < 0.42) else INF, "p": g - Vector2(0, h), "g": g.y, "h": maxf(0.0, h - under), "d": d, "turn": l["spin"] * TAU * k + l.get("turn0", 0.0) * (1.0 - k), "squash": squash, "z": z, "leg": i, "row": g if not l.has("flips") else l["a"] if k < l["flips"] else l["b"]}
 	if l["kind"] == "fly":
 		var here: Vector3 = Flight.at(l["stage"], k)
 		var was: Vector3 = Flight.at(l["stage"], maxf(0.0, k - 0.02))
@@ -836,7 +963,11 @@ func at(t: float) -> Dictionary:
 	var p := pts[j - 1].lerp(pts[j], f)
 	var on2: String = Places.ALL[place]["zones"][l["end"]["zone"]].get("on", "")
 	var g2: float = p.y + l["lift"]
-	return {"sink": SINK if water(place, l["end"]["zone"]) else 0.0, "p": p, "g": g2, "h": 0.0, "d": Places.diameter(place, g2), "turn": lerpf(l["turns"][j - 1], l["turns"][j], f), "squash": 0.0, "z": "over:" + on2 if on2 != "" else "", "leg": i, "way": at_time, "dir": pts[j - 1].direction_to(pts[j])}
+	var keeps := {}
+	for x: Array in l.get("keeps", []):
+		if j > x[1] and j <= x[2]:
+			keeps[x[0]] = x[3]
+	return {"keeps": keeps, "sink": SINK if water(place, l["end"]["zone"]) else 0.0, "p": p, "g": g2, "h": 0.0, "d": Places.diameter(place, g2), "turn": lerpf(l["turns"][j - 1], l["turns"][j], f), "squash": 0.0, "z": "over:" + on2 if on2 != "" else "", "leg": i, "way": at_time, "dir": pts[j - 1].direction_to(pts[j])}
 
 
 ## How far the lid of the fridge is open for the one on this way; -1: it has nothing to do with it.
@@ -881,6 +1012,11 @@ func turn_off(t: float) -> Dictionary:
 	if legs[i]["kind"] == "roll":
 		var s := at(t)
 		return {"wait": 0.0, "from": {"zone": legs[i]["end"]["zone"], "p": s["p"], "lift": legs[i]["lift"], "seat": "", "turn": fposmod(s["turn"] + PI, TAU) - PI, "moving": true}}
+	if exit == "" and legs[i].get("locked", false) and legs[i].has("rung") and legs[i].get("z", "") == "top":
+		# on the trunk it can turn on the very next board
+		for s: Dictionary in Places.ALL[place]["seats"]:
+			if s.has("step") and s["at"].distance_to(legs[i]["end"]["p"]) < 2.0:
+				return {"wait": maxf(0.0, legs[i]["t"] + legs[i]["s"] - t), "from": legs[i]["end"].merged({"seat": s["id"]}, true)}
 	while i < legs.size() and legs[i].get("locked", false):
 		i += 1
 	if i >= legs.size():

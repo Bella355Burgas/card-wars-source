@@ -492,6 +492,55 @@ func _again() -> void:
 	await _wait(0.6)
 
 
+## Skins: our grid is in ours; at the meeting everybody sees each hero in the skin of who plays it.
+func _skins() -> void:
+	var HeroSkins = load("res://scripts/ui/hero_skins.gd")
+	var ours: String = HeroSkins.thumb("Bella", "prismo")
+	var plain: String = CardDB.hero_thumb("prismo")
+	_say(ours != plain, "Bella has a skin for Prismo: " + ours)
+	for seat in 2:                          # we have the skin; then the opponent has it
+		main.net.is_host = true
+		_open(["Bella", foe] if seat == 0 else [foe, "Bella"])
+		await _wait(0.9)
+		var grid: String = d._tiles["prismo"]._art._tex.resource_path
+		_say(grid == (ours if seat == 0 else plain), "the grid: " + grid)
+		d._hover(d._tiles["prismo"], true)
+		await _wait(0.3)
+		_say(d._info._art._tex.resource_path == grid, "the strip with the ability is the same")
+		await _shot("skin_%d_grid" % seat)
+		d._hover(d._tiles["prismo"], false)
+		r["phase"] = "pick"
+		r["bans"] = [["lich"], ["bmo"]]
+		d.update()
+		await _wait(1.4)
+		r["phase"] = "play"
+		main.net.tour["heroes"] = ["prismo", "prismo"]
+		d.update()
+		await _wait(1.4)
+		var want := [HeroSkins.image("Bella", "prismo"), CardDB.hero_image("prismo")]
+		for i in 2:
+			var got: String = d._vs[i]._art._tex.resource_path
+			_say(got == want[i if seat == 0 else 1 - i], "the meeting, %s: %s" % [d._vs[i].nick, got])
+		await _shot("skin_%d_vs" % seat)
+		await _close()
+	# A banned hero in our skin, and a deck played with another hero card that has a skin.
+	_open(["Bella", "F2F"])
+	r["phase"] = "pick"
+	r["bans"] = [["prismo"], ["prismo"]]
+	d.update()
+	await _wait(1.4)
+	_say(d._sides[0]._slots[0]._art._tex.resource_path == ours, "our ban is in our skin")
+	await _shot("skin_2_ban")
+	r["phase"] = "play"
+	main.net.tour["heroes"] = ["jake", "finn@billy"]
+	d.update()
+	await _wait(1.4)
+	_say(d._vs[1]._art._tex.resource_path == HeroSkins.image("F2F", "billy") and d._vs[1]._art._tex.resource_path != CardDB.hero_image("billy"),
+		"F2F plays Billy in their skin: " + d._vs[1].title)
+	await _shot("skin_2_vs")
+	await _close()
+
+
 ## The same ban and the same pick of both, moment by moment.
 func _same() -> void:
 	_open()

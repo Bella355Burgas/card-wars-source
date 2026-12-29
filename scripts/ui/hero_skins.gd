@@ -10,6 +10,10 @@ const CardDB = preload("res://scripts/core/card_db.gd")
 ## Nick in lower case -> {hero card -> the scan of its skin}.
 const SKINS := {
 	"f2f": {"billy": "res://assets/heroes/skins/billy_f2f.webp"},
+	"bella": {
+		"prismo": "res://assets/heroes/skins/prismo_bella.webp",
+		"prismo_classic": "res://assets/heroes/skins/prismo_classic_bella.webp",
+	},
 }
 
 
@@ -17,7 +21,8 @@ const SKINS := {
 static func scan(nick: String, card: String) -> String:
 	if nick == "":
 		return ""
-	return String(SKINS.get(nick.to_lower(), {}).get(card, ""))
+	var s := String(SKINS.get(nick.to_lower(), {}).get(card, ""))
+	return s if s != "" and ResourceLoader.exists(CardDB.sharp_path(s)) else ""      # an older game has no picture of it
 
 
 static func all_scans() -> Array:

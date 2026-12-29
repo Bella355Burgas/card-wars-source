@@ -254,10 +254,12 @@ func update() -> void:
 	var t: Dictionary = m.net.tour
 	var me := _mine()
 	if _tiles.is_empty():
-		_make_tiles(r.get("decks", []))
 		var names: Array = t.get("names", ["", ""])
+		_info.nick = String(names[me])
+		_make_tiles(r.get("decks", []), _info.nick)
 		for i in 2:
 			_sides[i].set_nick(String(names[me if i == 0 else 1 - me]))
+			_sides[i].set_skins(_info.nick)
 			_faces(i)
 	_waiting = false
 	var phase := String(r.get("phase", ""))
@@ -276,12 +278,14 @@ func update() -> void:
 	_tick()
 
 
-func _make_tiles(decks: Array) -> void:
+## The heroes to choose, each in the skin that `nick` (we) has for it.
+func _make_tiles(decks: Array, nick: String) -> void:
 	for deck: String in decks:
 		if not CardDB.has_hero(deck) or not CardDB.has_hero_card(deck):
 			continue
 		var tile := Parts.Tile.new()
 		tile.deck = deck
+		tile.nick = nick
 		tile.title = hero_name(deck)
 		win.add_child(tile)
 		win.move_child(tile, _info.get_index())
@@ -425,6 +429,7 @@ func _fly(deck: String, side: int, delay: float, loud: bool) -> void:
 	var from := tile.position + tile.size * 0.5
 	var pic := Parts.Mini.new()
 	pic.deck = deck
+	pic.nick = _info.nick
 	pic.state = "ban"
 	var to: Rect2 = _sides[side].slot_rect(_bans[side].find(deck))
 	to.position += _sides[side].position
@@ -539,6 +544,7 @@ func _send_choice() -> void:
 
 ## Both heroes step out in the middle of the window.
 ## Each hero flies out of its place in the grid to its player; the same hero of both flies to both.
+## Both players see each hero in the skin of who plays it (HeroSkins, by the nick, as at the table).
 func _meet() -> void:
 	var heroes: Array = m.net.tour.get("heroes", [])
 	if heroes.size() < 2:
@@ -550,12 +556,20 @@ func _meet() -> void:
 		c.create_tween().tween_property(c, "modulate:a", 0.0 if c != _back else 1.0, 0.15)
 	for i in 2:
 		var card := Parts.Tile.new()
-		card.deck = CardDB.loadout_deck(String(heroes[me if i == 0 else 1 - me]))
+		var pick := String(heroes[me if i == 0 else 1 - me])
+		var from := CardDB.loadout_deck(pick)
+		card.deck = CardDB.loadout_card(pick)
+		card.title = hero_name(from)
+		if card.deck != from and CardDB.has_hero_card(card.deck):
+			card.title = String(CardDB.hero_card(card.deck)["name"])       # the deck with another hero card
+		else:
+			card.deck = from
+		card.nick = _sides[i].nick
+		card.set_meta("from", from)
 		if not CardDB.has_hero_card(card.deck):
 			card.free()
 			_vs = []
 			return
-		card.title = hero_name(card.deck)
 		card.big = true
 		card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		win.add_child(card)
@@ -571,8 +585,8 @@ func _meet() -> void:
 		var at := card.position
 		var way := -1.0 if i == 0 else 1.0
 		var tw := card.create_tween().set_parallel()
-		if _tiles.has(card.deck):
-			var tile: Control = _tiles[card.deck]
+		if _tiles.has(card.get_meta("from")):
+			var tile: Control = _tiles[card.get_meta("from")]
 			card.position = tile.position + tile.size * 0.5 - card.size * 0.5
 			card.scale = Vector2.ONE * tile.size.x / card.size.x
 			tw.tween_property(card, "scale", Vector2.ONE, 0.5).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)

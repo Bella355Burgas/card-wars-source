@@ -5,6 +5,7 @@ extends RefCounted
 ## All pictures are the game's own hero cards: a new hero needs nothing here.
 
 const CardDB = preload("res://scripts/core/card_db.gd")
+const HeroSkins = preload("res://scripts/ui/hero_skins.gd")
 const UI = preload("res://scripts/ui/ui_kit.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 const Self = preload("res://scripts/ui/main/draft_parts.gd")      # the inner classes read the static functions through it
@@ -14,9 +15,9 @@ const AvatarView = preload("res://scripts/ui/avatar_view.gd")
 const NickStyle = preload("res://scripts/ui/nick_style.gd")
 const Social = preload("res://scripts/net/social.gd")
 
-## The picture on a hero card without the frame and the text, as parts of the card (Avatar.HERO_ART).
-const ART := Rect2(17.0 / 500.0, 94.0 / 688.0, 466.0 / 500.0, 417.0 / 688.0)
-const ASPECT := 466.0 / 417.0
+## The picture on a hero card without the frame and the text, as parts of the card: all of it.
+const ART := Rect2(17.0 / 500.0, 84.0 / 688.0, 466.0 / 500.0, 441.0 / 688.0)
+const ASPECT := 466.0 / 441.0
 const NO := Color(0.86, 0.22, 0.18)
 const YES := Color(0.3, 0.68, 0.3)
 const GOLD := Color(1.0, 0.86, 0.36)
@@ -176,6 +177,7 @@ class Ground extends Control:
 ## The whole picture of a hero card, its corners round. `big`: the full scan, when it has been read.
 class Art extends Control:
 	var deck := ""
+	var nick := ""                  # whose skin of the hero it shows (HeroSkins)
 	var radius := 9.0
 	var big := false
 	var _tex: Texture2D = null
@@ -186,13 +188,14 @@ class Art extends Control:
 		set_process(false)
 		resized.connect(queue_redraw)
 
-	func show_hero(id: String) -> void:
-		if id == deck and _tex != null:
+	func show_hero(id: String, owner_nick := "") -> void:
+		if id == deck and owner_nick == nick and _tex != null:
 			return
 		deck = id
-		_tex = load(CardDB.hero_thumb(id)) if CardDB.has_hero_card(id) else null
+		nick = owner_nick
+		_tex = load(HeroSkins.thumb(nick, id)) if CardDB.has_hero_card(id) else null
 		if big and _tex != null:
-			_path = CardDB.hero_image(id)
+			_path = HeroSkins.image(nick, id)
 			set_process(ResourceLoader.has_cached(_path) or ResourceLoader.load_threaded_request(_path) == OK)
 		queue_redraw()
 
@@ -227,6 +230,7 @@ class Art extends Control:
 ## want to play it), "ban" (banned): each has a sign of its own, not only a colour.
 class Tile extends Button:
 	var deck := ""
+	var nick := ""                  # whose skin of the hero it shows
 	var title := ""
 	var big := false
 	var _state := ""
@@ -260,7 +264,7 @@ class Tile extends Button:
 		_art.position = Vector2(edge, edge)
 		_art.size = Vector2(size.x - edge * 2.0, size.y - edge - strip)
 		_art.radius = clampf(size.x * 0.045, 5.0, 16.0)
-		_art.show_hero(deck)
+		_art.show_hero(deck, nick)
 		_paper.size = size
 		_mark.size = _art.size
 		_mark.position = _art.position
@@ -395,6 +399,7 @@ class Tile extends Button:
 ## A place for a ban: "" (free), "mark" (we are about to), "ban", "none" (nobody was banned).
 class Mini extends Control:
 	var deck := ""
+	var nick := ""                  # whose skin of the hero it shows
 	var state := "":
 		set(v):
 			state = v
@@ -417,7 +422,7 @@ class Mini extends Control:
 		_art.size = size - Vector2(6, 6)
 		_art.radius = 7.0
 		if _art.visible and deck != "":
-			_art.show_hero(deck)
+			_art.show_hero(deck, nick)
 		_art.material = Self.gray() if state == "ban" else null
 		_over.size = size
 		_over.queue_redraw()
@@ -574,6 +579,11 @@ class Side extends Control:
 		_sign.queue_redraw()
 		face.modulate = Color(0.55, 0.52, 0.58) if away else Color.WHITE
 
+	## The bans are shown as `nick`, who looks at the window, has the heroes.
+	func set_skins(nick: String) -> void:
+		for s: Mini in _slots:
+			s.nick = nick
+
 	func set_slots(bans: Array, marked: Array, closed: bool) -> void:
 		for i in 2:
 			var s: Mini = _slots[i]
@@ -661,6 +671,7 @@ class Clock extends Control:
 
 ## A paper strip: the picture, the name and the ability of a hero, or a line of text.
 class Info extends Control:
+	var nick := ""                  # whose skin of the hero it shows
 	var _art := Art.new()
 	var _name: Label
 	var _text: Label
@@ -730,7 +741,7 @@ class Info extends Control:
 		_line.visible = false
 		for c: Control in [_art, _name, _text]:
 			c.visible = true
-		_art.show_hero(deck)
+		_art.show_hero(deck, nick)
 		_art.material = Self.gray() if banned else null
 		_name.text = String(card["name"]) + (" · в бане" if banned else "")
 		_text.text = String(card.get("text", ""))

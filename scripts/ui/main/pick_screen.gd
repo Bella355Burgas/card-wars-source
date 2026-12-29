@@ -323,6 +323,8 @@ static func ground(kind: String) -> Array:
 			return [Main.SLOT_COLORS[0], Main.SLOT_COLORS[1], Color(0.3, 0.85, 0.6)]
 		"teams":
 			return [Main.SLOT_COLORS[0], Main.SLOT_COLORS[3]]
+		"net":                          # only the player's own hero
+			return [Main.SLOT_COLORS[0]]
 	return [Main.SLOT_COLORS[0], Main.SLOT_COLORS[1]]
 
 

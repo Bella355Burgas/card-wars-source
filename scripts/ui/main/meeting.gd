@@ -21,7 +21,7 @@ var _cards: Array = []                # Parts.Tile, seat by seat
 var _names: Array = []                # the plates with the players' names
 var _stars: Array = []                # «VS»
 var _teams: Array = []                # 2 на 2: what each side is
-var _until := 0
+var _left := 0.0                      # seconds until it ends by itself
 
 
 func _init(main: Main) -> void:
@@ -51,7 +51,7 @@ func open(mode: String, picks: Array, nicks: Array, names: Array) -> void:
 	root.add_child(win)
 	_bg = Parts.Ground.new()
 	win.add_child(_bg)
-	_bg.sides(load("res://scripts/ui/main/pick_screen.gd").ground({3: "three", 4: "teams"}.get(n, mode)))
+	_bg.sides(load("res://scripts/ui/main/pick_screen.gd").ground({3: "three", 4: "teams"}.get(n, "duel")))
 	for i in n:
 		var pick: String = picks[i]
 		var card := Parts.Tile.new()
@@ -84,10 +84,10 @@ func open(mode: String, picks: Array, nicks: Array, names: Array) -> void:
 		_stars.append(vs)
 	_place()
 	root.resized.connect(_place)
-	_until = Time.get_ticks_msec() + int(SEC * 1000.0)
+	_left = SEC
 	var skip := Skip.new()
 	root.add_child(skip)
-	skip.pressed.connect(func(): _until = 0)
+	skip.pressed.connect(func(): _left = 0.0)
 	UI.sfx("place")
 	for i in n:
 		var card: Control = _cards[i]
@@ -169,8 +169,9 @@ func _place() -> void:
 
 ## Waits for the end and closes the window.
 func over() -> void:
-	while is_instance_valid(root) and Time.get_ticks_msec() < _until:
+	while is_instance_valid(root) and _left > 0.0:
 		await m.get_tree().process_frame
+		_left -= m.get_process_delta_time()
 	if is_instance_valid(root):
 		m._close_overlay(root)
 	root = null

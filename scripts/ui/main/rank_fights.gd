@@ -4,7 +4,7 @@ extends Control
 ## from their own bubble beside the window (rank_bubbles.gd) and back after it; the others come out of the
 ## gate and leave by it. The winner jumps in paper rain, the one who lost goes flat.
 ##   set_games([{"id": "7", "p": [row, row], "win": -2}, ...])   win: -2 it goes on, 0 or 1 who won, -1 nobody
-##   wait_for(row)   we look for an opponent: our bubble waits on the sand; {} no more
+## Only those who play stand here: nobody comes to the sand while they look for an opponent.
 ## This control lies over the window and is as big as the bubbles' one: the same places in both.
 ## No class_name: preload it (a new global class would change the patch fingerprint).
 
@@ -18,8 +18,6 @@ const TURN := 16.0                     # seconds till a fight gives its place to
 const CLASH := 2.3                     # seconds from one hit to the next
 const FLY := 1.0                       # seconds of the way to the sand and back
 const PAPERS := 26
-const WAIT := "wait"                   # the id of our own waiting
-const WAITER := {"nick": "?", "av": ""}
 
 var bubbles: RankBubbles
 var arena: RankArena
@@ -69,7 +67,7 @@ static func most() -> int:
 func set_games(games: Array) -> void:
 	_games = games.filter(func(g: Dictionary) -> bool: return not _ended.has(g["id"]))
 	for f: Dictionary in _fights:
-		if f["id"] == WAIT or f["phase"] == "out":
+		if f["phase"] == "out":
 			continue
 		var now := {}
 		for g: Dictionary in games:
@@ -80,16 +78,6 @@ func set_games(games: Array) -> void:
 		elif int(now["win"]) != -2:
 			_end(f, int(now["win"]))
 	_games = _games.filter(func(g: Dictionary) -> bool: return int(g["win"]) == -2)
-
-
-func wait_for(row: Dictionary) -> void:
-	for f: Dictionary in _fights:
-		if f["id"] == WAIT and f["phase"] != "out":
-			if row.is_empty():
-				_leave(f)
-			return
-	if not row.is_empty():
-		_start({"id": WAIT, "p": [row, WAITER], "win": -2})
 
 
 func empty() -> bool:
@@ -233,7 +221,7 @@ func _choose() -> void:
 		_start(g)
 		return
 	for f: Dictionary in on:
-		if f["phase"] == "fight" and f["id"] != WAIT and _t - f["since"] > TURN:
+		if f["phase"] == "fight" and _t - f["since"] > TURN:
 			_leave(f)
 			return
 
@@ -287,12 +275,11 @@ func _come(f: Dictionary, r: float, dt: float) -> void:
 
 ## They hop on their places, swing back, rush together and bounce off.
 func _fight(f: Dictionary, r: float, dt: float) -> void:
-	var waiting: bool = f["id"] == WAIT
 	if f["t"] > CLASH + f["next"]:
 		f["t"] = 0.0
 		f["hit"] = false
 		f["next"] = randf_range(-0.35, 0.7)
-	var u: float = 0.0 if waiting else clampf(f["t"] / CLASH, 0.0, 1.0)
+	var u: float = clampf(f["t"] / CLASH, 0.0, 1.0)
 	var back := smoothstep(0.42, 0.62, u) * (1.0 - smoothstep(0.62, 0.70, u))
 	var rush := smoothstep(0.62, 0.70, u) * (1.0 - smoothstep(0.70, 0.86, u))
 	if u >= 0.70 and not f["hit"]:
@@ -311,12 +298,10 @@ func _fight(f: Dictionary, r: float, dt: float) -> void:
 		var way := -1.0 if i == 0 else 1.0
 		var push: float = f["push"][i]
 		var x := way * r * (0.42 * back - 0.57 * rush + 0.75 * push * sin(fly * PI) * (1.0 - fly * 0.4))
-		var hop := absf(sin((_t + i * 0.37) * 5.2)) * 0.13 * (1.0 - back) * (1.0 - rush) + (absf(sin(_t * 3.4 + i * 1.4)) * 0.28 if waiting else 0.0)
+		var hop := absf(sin((_t + i * 0.37) * 5.2)) * 0.13 * (1.0 - back) * (1.0 - rush)
 		var up := r * (hop + 0.55 * push * sin(fly * PI))
 		_put(b, _stand(f, i, r) + Vector2(x, 0.0), up, r, dt, Vector2(0.09 * back - 0.05 * rush, 0.0))
 		b["node"].rotation = way * (0.16 * back - 0.13 * rush + 0.2 * push * sin(fly * PI))
-		if waiting and i == 1:
-			b["node"].modulate.a = 0.62 + 0.2 * sin(_t * 3.0)
 
 
 func _finish(f: Dictionary, r: float, dt: float) -> void:

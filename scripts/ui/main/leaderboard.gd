@@ -26,7 +26,9 @@ const PlaceBadge = preload("res://scripts/ui/place_badge.gd")
 const ASK := {"op": "r_top", "n": 100}
 const MIN_GAMES := 2                 # «more than one game»
 const SIZE := Vector2(1030, 790)      # of the window on a PC; on a phone it is the whole screen
-const MINE := Color("#2f6b3f")          # our own row
+## The tint of the rows of the first three places (gold, silver, bronze) and of our own row.
+const PODIUM := [Color(0.55, 0.42, 0.08), Color(0.36, 0.4, 0.46), Color(0.46, 0.27, 0.12)]
+const MINE := Color(0.2, 0.42, 0.24)
 const RANK_COLORS := [Color(0.85, 0.55, 0.32), Color(0.78, 0.82, 0.88), Color(1.0, 0.8, 0.3), Color(0.5, 0.88, 1.0)]
 const NO_SERVER := "Лидерборд заработает после обновления сервера"
 
@@ -227,21 +229,24 @@ func _row(r: Dictionary, mine: bool) -> Control:
 	var place: int = r["place"]
 	var podium := place <= 3
 	var panel := PanelContainer.new()
-	var sb := WoodUI.paper(MINE if mine else Color("#47286a"), 0.0, place * 7, 3.0)
-	sb.radius = 12.0
-	sb.content_margin_left = 12.0
-	sb.content_margin_right = 20.0
+	var sb := WoodUI.inset(place * 7, 12, 4)
+	if podium:
+		sb.fill = PODIUM[place - 1]
+	if mine:
+		sb.fill = MINE if not podium else sb.fill
+		sb.line = Color(0.6, 1.0, 0.65)
+		sb.line_width = 4.0
 	panel.add_theme_stylebox_override("panel", sb)
 	panel.custom_minimum_size.y = 60.0
 	panel.set_meta("nick", r["nick"])
 	panel.set_meta("av", r["av"])
 	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 10)
+	h.add_theme_constant_override("separation", 14)
 	panel.add_child(h)
 	var badge := PlaceBadge.make(place, 48.0 if podium else 42.0)
-	badge.custom_minimum_size.x = 50.0         # the avatars of all rows in one column
+	badge.custom_minimum_size.x = 56.0         # the avatars of all rows in one column
 	h.add_child(badge)
-	var face := AvatarView.make(r["nick"], Avatar.cached(r["nick"], r["av"]), 46,
+	var face := AvatarView.make(r["nick"], Avatar.cached(r["nick"], r["av"]), 50,
 		Color(1, 1, 1, 0.85) if not podium else PlaceBadge.METALS[place - 1][1])
 	face.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	panel.set_meta("face", face)
@@ -256,7 +261,7 @@ func _row(r: Dictionary, mine: bool) -> Control:
 	right.add_theme_constant_override("separation", -4)
 	right.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	h.add_child(right)
-	var stage := WoodUI.label_fixed(Main.Social.stage_name(r["st"]), 20, stage_color(r["st"]).lightened(0.15), 6)
+	var stage := WoodUI.label_fixed(Main.Social.stage_name(r["st"]), 20, stage_color(r["st"]), 6)
 	stage.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	right.add_child(stage)
 	var games := WoodUI.label_fixed("%d · %d" % [r["w"], r["l"]], 16, UI.CREAM, 4, UI.UI_FONT)

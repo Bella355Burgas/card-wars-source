@@ -23,6 +23,7 @@ const GREY := Color(0.5, 0.5, 0.52)
 const ALL_RANKS := "Игра со всеми рангами"
 const ALL_RANKS_HINT := "Соперник найдётся быстрее, но может быть сильнее.
 Победа над старшим рангом даёт больше очков, поражение отнимает меньше."
+const ALL_RANKS_HINT_PHONE := "Соперник найдётся быстрее, но может быть сильнее. За победу над ним очков больше."
 const BUBBLES_ASK := {"op": "r_top", "n": 20}   # the top for the bubbles (rows of one game drop out)
 const BUBBLES_EVERY := 60.0           # seconds between two asks while the rank window is open
 const BUBBLES_RETRY := 5.0            # seconds to the next ask while none has been answered
@@ -183,12 +184,21 @@ func show_rank() -> void:
 	var soon := RankBanner.make("Свои колоды", "Свои колоды", "Скоро", false)
 	win.add_child(soon)
 
-	# A note on a paper over the sand's lower edge: the hint of the box.
+	# The hint of the box comes on the board with the rank, in the place of its words: there it
+	# covers neither the sand nor a button.
 	var note := PanelContainer.new()
-	note.add_theme_stylebox_override("panel", WoodUI.card(WoodUI.PAPER, 12.0, 9))
+	var note_sb := WoodUI.paper(Color("#47286a"), 0.0, 9, 3.0)
+	note_sb.radius = 14.0
+	for side in [SIDE_LEFT, SIDE_RIGHT]:
+		note_sb.set_content_margin(side, 14.0)
+	for side in [SIDE_TOP, SIDE_BOTTOM]:
+		note_sb.set_content_margin(side, 8.0)
+	note.add_theme_stylebox_override("panel", note_sb)
 	note.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var note_l := WoodUI.label_fixed("", 17 if ph else 20, WoodUI.INK, 0, UI.UI_FONT)
+	var note_l := WoodUI.label_fixed("", 17 if ph else 22, UI.CREAM, 5, UI.UI_FONT)
 	note_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	note_l.label_settings.line_spacing = -6 if ph else 0
+	note_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	note_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.add_child(note_l)
 	note.hide()
@@ -198,7 +208,8 @@ func show_rank() -> void:
 		if t == "":
 			return
 		note_l.text = t
-		note_l.custom_minimum_size.x = minf(560.0, WoodUI.text_width(note_l, t) + 4.0)
+		note_l.custom_minimum_size.x = board.size.x - 28.0
+		note.custom_minimum_size = board.size
 		# The label knows its height only when it has got its width: a frame later.
 		note.modulate.a = 0.0
 		await m.get_tree().process_frame
@@ -206,8 +217,7 @@ func show_rank() -> void:
 			return
 		note.reset_size()
 		note.modulate.a = 1.0
-		var foot: Vector2 = note.get_meta("foot", Vector2.ZERO)
-		note.position = (foot - Vector2(note.size.x * 0.5, note.size.y)).floor()
+		note.position = board.position
 		var t0: int = note.get_meta("t0")
 		await m.get_tree().create_timer(6.0).timeout
 		if is_instance_valid(note) and int(note.get_meta("t0")) == t0:
@@ -225,8 +235,8 @@ func show_rank() -> void:
 	win.add_child(all_box)
 	all_ranks.toggled.connect(func(on: bool):
 		m._save_setting("rank", "all", on)
-		tell.call(ALL_RANKS_HINT))
-	all_ranks.mouse_entered.connect(func(): tell.call(ALL_RANKS_HINT))
+		tell.call(ALL_RANKS_HINT_PHONE if ph else ALL_RANKS_HINT))
+	all_ranks.mouse_entered.connect(func(): tell.call(ALL_RANKS_HINT_PHONE if ph else ALL_RANKS_HINT))
 	all_ranks.mouse_exited.connect(func(): tell.call(""))
 	# «Лидерборд»: every player of the season by place (leaderboard.gd), over this window.
 	var top := WoodUI.button("Лидерборд", UI.ORANGE, 22 if ph else 28, Vector2(200, 58), false)
@@ -279,7 +289,6 @@ func show_rank() -> void:
 			TrainParts.put(all_box, x - 326.0, sz.y - 76.0, 326.0, 60.0)
 			TrainParts.put(top, x + 14.0, sz.y - 76.0, 298.0, 58.0)
 			TrainParts.put(middle, x - 358.0, 0.0, 716.0, sz.y)
-			note.set_meta("foot", Vector2(x, sz.y - 96.0))
 		else:
 			arena.lay(sz, Vector2(x, 505.0))
 			TrainParts.put(board, x - 206.0, 58.0, 412.0, 192.0)
@@ -293,7 +302,6 @@ func show_rank() -> void:
 			TrainParts.put(all_box, x - 388.0, 646.0, 380.0, 58.0)
 			TrainParts.put(top, x + 12.0, 646.0, 340.0, 58.0)
 			TrainParts.put(back, x - 120.0, 722.0, 240.0, 56.0)
-			note.set_meta("foot", Vector2(x, 618.0))
 		TrainParts.put(idle, x - 200.0, arena.middle().y - 22.0, 400.0, 44.0)
 		for c: Control in [name_l, pts, rec, season]:
 			WoodUI.fit_text(c))
@@ -311,7 +319,7 @@ func show_rank() -> void:
 ##   -> {"op": "r_live"}
 ##   <- {"op": "r_live", "games": [{"id", "p": [{"nick", "av", "rb", "col"}, {...}], "win"}, ...]}
 ## "win": absent while the game goes on; 0 or 1 (who of "p" won), -1 (nobody) for some seconds after its
-## end. A server without r_live does not answer: the arena is empty then, asked again once a minute.
+## end. Only games that are played: who looks for an opponent is not in the answer. A server without r_live does not answer: the arena is empty then, asked again once a minute.
 func _live_loop(root: Control) -> void:
 	while root == _root and is_instance_valid(root):
 		var pause := LIVE_EVERY
@@ -620,8 +628,6 @@ func _start_search(kind: String) -> bool:
 	_search_found = false
 	_plate = _root.get_meta("search").call(kind)
 	_lock(true)
-	if kind == "rank" and _fights != null:
-		_fights.wait_for({"nick": m.account.nick, "av": m.account.av, "rb": m.account.rainbow, "col": m.account.color})
 	_search_tick(_search_no)
 	return true
 
@@ -661,8 +667,6 @@ func _close_search() -> void:
 	if _plate != null and is_instance_valid(_plate):
 		_plate.take_off()
 	_plate = null
-	if _fights != null and is_instance_valid(_fights):
-		_fights.wait_for({})
 	_search_kind = ""
 
 

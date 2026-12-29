@@ -201,6 +201,23 @@ func _checks() -> void:
 	_ok(f.empty() and not bs._all().any(func(b): return b["nick"] == first) and bs._bubbles.size() == 10, "out of the top: it leaves by the gate (%d)" % bs._bubbles.size())
 	main.ranked.bubbles_from(Leaderboard.table({"op": "r_top", "players": _top()}))
 	await _wait(2.0)
+	# The hint of the box is on the board: not on the sand nor on a button.
+	var box: Button = main.ranked._rank_ui["all"]
+	box.mouse_entered.emit()
+	await _wait(0.4)
+	await _shot("hint")
+	var paper: Control = null
+	for c in box.get_parent().get_parent().get_children():
+		if c is PanelContainer and c.has_meta("t0"):
+			paper = c
+	var sand: float = f.arena.middle().y - f.arena.shape["r"].y
+	_ok(paper.visible and paper.position.y + paper.size.y < sand, "the hint is over the sand: %s, %s" % [paper.position.y + paper.size.y, sand])
+	for key: String in ["find", "soon"]:
+		var fl: Control = main.ranked._rank_ui[key]
+		_ok(not Rect2(paper.position, paper.size).intersects(Rect2(fl.position, fl.size)), "the hint leaves %s free" % key)
+	box.mouse_exited.emit()
+	await _wait(0.1)
+	_ok(not paper.visible, "the hint is gone")
 	# The search on the banner.
 	var find: Button = main.ranked._rank_ui["find"]
 	var soon: Button = main.ranked._rank_ui["soon"]
@@ -235,7 +252,7 @@ func _checks() -> void:
 	await _mouse(find.go.get_global_transform_with_canvas() * (find.go.size * 0.5), false)
 	await _wait(2.0)
 	_ok(main.ranked._search_kind == "rank" and find._clock.visible and find._clock.text != "", "the search on the banner: " + find._clock.text)
-	_ok(_on_sand() == ["Bella", "?"], "we wait on the sand: %s" % [_on_sand()])
+	_ok(f.empty() and bs._bubbles.size() == 10, "who searches is not on the sand: %s" % [_on_sand()])
 	_ok(main.ranked._rank_ui["all"].disabled, "the box waits")
 	find.roll(false)
 	await _wait(0.6)

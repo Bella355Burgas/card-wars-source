@@ -2563,11 +2563,12 @@ func _draw_table_bg() -> void:
 		_draw_tri_bg()
 		return
 	# The square cut along its diagonals: the triangle of each seat in its team's colour,
-	# as on the playmat of the rulebook.
+	# as on the playmat of the rulebook: blue is the viewer's team, red the other one, like the
+	# frames of the panels on the right and the two halves of the window with the heroes.
 	var h := T_HALF
 	var corners := [T_CENTER + Vector2(-h, h), T_CENTER + Vector2(-h, -h), T_CENTER + Vector2(h, -h), T_CENTER + Vector2(h, h)]
 	var mine := Color(0.2, 0.42, 0.85, 0.55)
-	var theirs := Color(0.35, 0.62, 0.25, 0.55)
+	var theirs := Color(0.82, 0.2, 0.2, 0.52)
 	for k in 4:
 		# Triangle k: the side of the seat k quarter turns from the viewer (0 = bottom).
 		var tri := PackedVector2Array([T_CENTER, corners[k], corners[(k + 3) % 4]])
@@ -2588,17 +2589,25 @@ func _draw_table_bg() -> void:
 			# The teammate's name over their open hand.
 			at = T_HAND[2]
 			y = T_HAND[2].y - 86.0
-		var col: Color = UI.hero_color(ps.hero)
-		_draw_seat_name(font, Vector2(at.x, y), ps.name, col)
+		var friend: bool = rel == 2
+		_draw_seat_name(font, Vector2(at.x, y), ps.name, Color(0.62, 0.86, 1.0) if friend else Color(1.0, 0.68, 0.64),
+			"" if local_player < 0 else ("Напарник" if friend else "Соперник"))
 
 
 ## The name of a seat over its hand, its middle at `at`: a long one moves off the right column.
-func _draw_seat_name(font: Font, at: Vector2, s: String, col: Color) -> void:
+## `tag` (2 на 2): friend or foe, on a pill over the name.
+func _draw_seat_name(font: Font, at: Vector2, s: String, col: Color, tag := "") -> void:
 	var px := WoodUI.fit_px(font, s, 280.0, 24, 18)
 	var w := font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
 	var x := clampf(at.x - w * 0.5, 8.0, maxf(8.0, (P_X if _ph else HUD_X) - 22.0 - w))
 	_table_bg.draw_string_outline(font, Vector2(x, at.y), s, HORIZONTAL_ALIGNMENT_LEFT, -1, px, 6, Color(0, 0, 0, 0.8))
 	_table_bg.draw_string(font, Vector2(x, at.y), s, HORIZONTAL_ALIGNMENT_LEFT, -1, px, col)
+	if tag == "":
+		return
+	var tw := font.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x + 24.0
+	var pill := Rect2(clampf(x + w * 0.5 - tw * 0.5, 8.0, maxf(8.0, (P_X if _ph else HUD_X) - 22.0 - tw)), maxf(4.0, at.y - px - 32.0), tw, 28.0)
+	_table_bg.draw_style_box(UI.box(Color(0.16, 0.42, 0.8) if tag == "Напарник" else Color(0.78, 0.2, 0.2), 12, 0), pill)
+	_table_bg.draw_string(font, pill.position + Vector2(12.0, 21.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color.WHITE)
 
 
 ## На троих: the hexagon cut from the middle to the three corners the lanes run across, the

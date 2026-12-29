@@ -384,9 +384,10 @@ func is_banned(deck: String) -> bool:
 	return _bans[0].has(deck) or _bans[1].has(deck)
 
 
-## The bans the server shows. New ones are stamped on their heroes and fly to who made them.
+## The bans the server shows. New ones are stamped on their heroes and fly to who made them;
+## a hero banned by both is stamped once and flies to both at the same moment.
 func _show_bans(bans: Array, me: int) -> void:
-	var delay := 0.0
+	var fresh := {}                  # deck: the sides that banned it
 	for i in 2:
 		var s := me if i == 0 else 1 - me
 		var list: Array = bans[s] if bans.size() > s and bans[s] is Array else []
@@ -396,19 +397,36 @@ func _show_bans(bans: Array, me: int) -> void:
 			_bans[i].append(deck)
 			if _first or not _tiles.has(deck):
 				continue
-			_stamp(deck, i, delay)
-			delay += 0.22
+			if not fresh.has(deck):
+				fresh[deck] = []
+			fresh[deck].append(i)
+	var delay := 0.0
+	for deck: String in fresh:
+		_stamp(deck, fresh[deck], delay)
+		delay += 0.22
 
 
-func _stamp(deck: String, side: int, delay: float) -> void:
+func _stamp(deck: String, sides: Array, delay: float) -> void:
 	var tile: Parts.Tile = _tiles[deck]
 	tile.slap(delay)
+	for side: int in sides:
+		_fly(deck, side, delay, side == sides[0])
+	var hit := win.create_tween()
+	hit.tween_interval(delay + 0.12)
+	hit.tween_callback(func():
+		UI.sfx("big_hit", 0.05, -4.0)
+		_bg.hit())
+
+
+## A small picture of the banned hero goes from its place to the player's plate.
+func _fly(deck: String, side: int, delay: float, loud: bool) -> void:
+	var tile: Parts.Tile = _tiles[deck]
 	_sides[side].hide_slot(deck, delay + 0.62)
 	var from := tile.position + tile.size * 0.5
 	var pic := Parts.Mini.new()
 	pic.deck = deck
 	pic.state = "ban"
-	var to: Rect2 = _sides[side].slot_rect(_bans[side].size() - 1)
+	var to: Rect2 = _sides[side].slot_rect(_bans[side].find(deck))
 	to.position += _sides[side].position
 	pic.size = to.size
 	pic.pivot_offset = to.size * 0.5
@@ -420,16 +438,12 @@ func _stamp(deck: String, side: int, delay: float) -> void:
 	tw.tween_interval(delay + 0.22)
 	tw.tween_callback(func():
 		pic.visible = true
-		UI.sfx("card"))
+		if loud:
+			UI.sfx("card"))
 	tw.tween_property(pic, "position", to.position, 0.4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 	tw.parallel().tween_property(pic, "scale", Vector2.ONE, 0.4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 	tw.parallel().tween_property(pic, "rotation", 0.0, 0.4).from(-0.35 if side == 0 else 0.35)
 	tw.tween_callback(pic.queue_free)
-	var hit := win.create_tween()
-	hit.tween_interval(delay + 0.12)
-	hit.tween_callback(func():
-		UI.sfx("big_hit", 0.05, -4.0)
-		_bg.hit())
 
 
 # ================================================================ the clock
@@ -524,6 +538,7 @@ func _send_choice() -> void:
 # ================================================================ the meeting
 
 ## Both heroes step out in the middle of the window.
+## Each hero flies out of its place in the grid to its player; the same hero of both flies to both.
 func _meet() -> void:
 	var heroes: Array = m.net.tour.get("heroes", [])
 	if heroes.size() < 2:
@@ -555,16 +570,22 @@ func _meet() -> void:
 		var card: Control = _vs[i]
 		var at := card.position
 		var way := -1.0 if i == 0 else 1.0
-		card.position.x += way * win.size.x * 0.35
-		card.modulate.a = 0.0
 		var tw := card.create_tween().set_parallel()
-		tw.tween_property(card, "position", at, 0.42).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		tw.tween_property(card, "modulate:a", 1.0, 0.15)
+		if _tiles.has(card.deck):
+			var tile: Control = _tiles[card.deck]
+			card.position = tile.position + tile.size * 0.5 - card.size * 0.5
+			card.scale = Vector2.ONE * tile.size.x / card.size.x
+			tw.tween_property(card, "scale", Vector2.ONE, 0.5).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+		else:
+			card.position.x += way * win.size.x * 0.35
+		card.modulate.a = 0.0
+		tw.tween_property(card, "position", at, 0.5).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+		tw.tween_property(card, "modulate:a", 1.0, 0.06)
 		tw.chain().tween_property(card, "position:x", at.x - way * 10.0, VS_SEC)
 	vs.scale = Vector2.ONE * 3.0
 	vs.modulate.a = 0.0
 	var pop := vs.create_tween()
-	pop.tween_interval(0.36)
+	pop.tween_interval(0.46)
 	pop.tween_property(vs, "modulate:a", 1.0, 0.05)
 	pop.parallel().tween_property(vs, "scale", Vector2.ONE, 0.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	pop.tween_callback(func():

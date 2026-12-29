@@ -329,6 +329,31 @@ func _test() -> void:
 	_say(Time.get_ticks_msec() - t0 < 400, "a click ends the meeting (%d ms)" % (Time.get_ticks_msec() - t0))
 	await _wait(0.4)
 
+	# Both ban the same hero and both play the same one.
+	main.net.is_host = true
+	_open()
+	await _wait(0.5)
+	r["phase"] = "pick"
+	r["bans"] = [["lich", "gunter"], ["bmo", "lich"]]
+	d.update()
+	_say(d._fx.get_child_count() == 4, "a hero banned by both flies to both")
+	await _wait(1.6)
+	_say(d._sides[0]._slots[0].deck == "lich" and d._sides[1]._slots[1].deck == "lich" \
+		and d._sides[0]._slots[0].state == "ban" and d._sides[1]._slots[1].state == "ban", "... and stands at both")
+	await _click(d._tiles["prismo"])
+	await _click(d._ready_btn)
+	r["done"] = [false, true]
+	d.update()
+	_say(d._sent == ["prismo"], "the pick is sent")
+	r["done"] = [true, true]
+	r["phase"] = "play"
+	main.net.tour["heroes"] = ["prismo", "prismo"]
+	d.update()
+	_say(d._vs.size() == 3 and d._vs[0].deck == "prismo" and d._vs[1].deck == "prismo", "the same hero for both")
+	await _wait(0.8)
+	_say(d._vs[0].position.x + d._vs[0].size.x < d._vs[1].position.x + 30.0, "... one at each side")
+	await _close()
+
 	# Back in a match whose bans are made: they are shown at once, nothing flies.
 	main.net.is_host = true
 	_tour()
@@ -397,7 +422,9 @@ func _time() -> void:
 
 ## The opponent thinks, bans and picks by itself; the draft goes round again after the meeting.
 func _play() -> void:
+	var same := false
 	while true:
+		same = not same                 # every other time the opponent bans and picks the same as the player
 		_open()
 		var foe_ban := randf_range(4.0, 14.0)
 		var t := 30.0
@@ -419,6 +446,8 @@ func _play() -> void:
 			continue
 		await _wait(0.5)
 		bans[1] = free.slice(0, 2)
+		if same and not bans[0].is_empty():
+			bans[1] = [bans[0][0], free.filter(func(x): return x != bans[0][0])[0]]
 		r["bans"] = bans
 		r["phase"] = "pick"
 		r["done"] = [false, false]
@@ -443,6 +472,8 @@ func _play() -> void:
 		await _wait(0.5)
 		free = free.filter(func(x): return not bans[0].has(x) and not bans[1].has(x))
 		main.net.tour["heroes"] = [mine if mine != "" else free[0], free[1]]
+		if same:
+			main.net.tour["heroes"][1] = main.net.tour["heroes"][0]
 		r["phase"] = "play"
 		d.update()
 		await _wait(3.6)
@@ -459,6 +490,26 @@ func _state(t: float, who: int) -> void:
 func _again() -> void:
 	main.show_title()
 	await _wait(0.6)
+
+
+## The same ban and the same pick of both, moment by moment.
+func _same() -> void:
+	_open()
+	await _wait(0.9)
+	r["phase"] = "pick"
+	r["bans"] = [["lich", "gunter"], ["lich", "bmo"]]
+	d.update()
+	for i in 4:
+		await _wait([0.3, 0.12, 0.15, 1.2][i])
+		await _shot("ban_%d" % i)
+	d._tap("prismo")
+	await _wait(0.4)
+	r["phase"] = "play"
+	main.net.tour["heroes"] = ["prismo", "prismo"]
+	d.update()
+	for i in 4:
+		await _wait([0.12, 0.02, 0.02, 1.0][i])
+		await _shot("vs_%d" % i)
 
 
 func _movie() -> void:

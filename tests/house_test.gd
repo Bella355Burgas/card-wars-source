@@ -1238,11 +1238,11 @@ func _neptr() -> void:
 		_ok(place + ": he laughs", await _until(func(): return h.scene.neptr._done.has("laugh"), 2.0) and h._voices.has("res://assets/house/neptr_laugh.wav"))
 		_ok(place + ": nobody was moved by it", a.walk.end["p"] == Places.ALL[place]["start"])
 		var ne = h.scene.neptr
-		await _until(func(): return not ne.visible, 6.0)
+		await _until(func(): return not ne.visible, 16.0)
 		_ok(place + ": then he is not there at all", not ne.visible and not ne.can())
 		# a click on him: the pie is for us, however we run
-		await _until(func(): return ne.can(), 12.0)
-		await _wait(0.8)
+		await _until(func(): return ne.can(), 45.0)
+		await _wait(4.0)
 		await _until(func(): return h.me.position.distance_to(ne.position) > h.me.d * 1.3, 3.0)      # past us, else the click is on us
 		var at_him: Vector2 = ne.position + Vector2(0, -300.0 * ne.k)
 		h.cam_hold = false
@@ -1265,7 +1265,7 @@ func _neptr() -> void:
 		await _until(func(): return ne._done.has("thrown") and ne._done.has("hit"), 4.0)
 		_ok(place + ": it has found us", h.me._cake != null and h.me.pace() < 0.5, str(h.me.pace()))
 		await _shot("neptr_%s_ours" % place)
-		await _until(func(): return not ne.visible, 8.0)
+		await _until(func(): return not ne.visible, 18.0)
 		_ok(place + ": and he is gone", not ne.visible and not ne._order.is_empty())
 		await _rest()
 		# the whole stay with players on three of his five spots: he stands on nobody and drives in front of nobody
@@ -1284,10 +1284,15 @@ func _neptr() -> void:
 		var steps := 0
 		var seen := ""
 		var now: float = h.clock
+		var fast := 0.0
+		var last := Vector2.INF
 		for step in 3600:
 			now += 0.05
 			_at_stay(8000 + i, 6.0 + step * 0.05)
 			ne.tick(now)
+			if ne.visible and last != Vector2.INF:
+				fast = maxf(fast, last.distance_to(ne.position) / 0.05 / (ne.k * N.WIDE / N.BIG))
+			last = ne.position if ne.visible else Vector2.INF
 			if not ne.visible or ne.position.distance_to(N.WAYS[place]["hide"]) < 200.0 or ne.position.distance_to(N.WAYS[place]["gate"]) < 60.0:
 				continue
 			steps += 1
@@ -1301,6 +1306,7 @@ func _neptr() -> void:
 					if dy < 0.0:
 						before += 1
 		_ok(place + ": he bakes beside them, not on them", on_them == 0, "%d of %d %s" % [on_them, steps, seen])
+		_ok(place + ": he is never quick, never jumps", fast < 2.6, str(fast))
 		_ok(place + ": he drives behind them", before < steps * 0.04, "%d of %d" % [before, steps])
 		h.cam_hold = false
 

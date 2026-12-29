@@ -14,8 +14,8 @@ const Walk = preload("res://scripts/ui/house/house_walk.gd")
 const Places = preload("res://scripts/ui/house/house_places.gd")
 const CHAIN := ["street", "store", "kitchen", "living", "bedroom", "living", "kitchen", "store"]
 const LEVEL := {"street": 0, "store": 1, "kitchen": 2, "living": 3, "bedroom": 4}
-const ROUND := 24.0                  # seconds from one time he drives about to the next
-const PIES := 5                      # ... every so many of them he throws a pie: once in two minutes
+const ROUND := 40.0                  # seconds from one time he drives about to the next
+const PIES := 3                      # ... every so many of them he throws a pie: once in two minutes
 const PIC := Vector2(620, 720)
 const FOOT := Vector2(310, 662)      # he stands on this point of his picture
 const WIDE := 590.0
@@ -23,7 +23,13 @@ const BIG := 0.9                     # so many times as wide as an avatar there
 const PIVOT := Vector2(458, 471)     # of the fork, when he looks to the right
 const FRONT := Vector2(356, 476)     # ... to us
 const BACK := Vector2(198, 482)      # ... to the left
-const TURN := 0.42                   # seconds to turn round
+# he is a small oven on tracks: he gathers way, rolls evenly, brakes, and turns round only where he stands
+const CRUISE := 0.85                 # his own widths in a second
+const HURRY := 1.35                  # ... when he runs away from the one he has hit
+const RAMP := 0.9                    # seconds till he has his speed, and to stop
+const TURNS := 0.85                  # he stops so long to turn round before he goes the other way
+const CATCH := 32.0                  # nobody can push him in the last seconds of a stay: he must be home before he leaves
+const TURN := 0.7                   # seconds to turn round
 const PRONGS := Vector2(130, -182)   # from there to where the pie lies
 const OVEN := [Vector2(108, 336), Vector2(122, 326), Vector2(240, 309), Vector2(256, 314), Vector2(261, 330), Vector2(262, 522), Vector2(250, 538), Vector2(236, 539), Vector2(116, 521), Vector2(104, 508)]
 # from the moment he begins to bake
@@ -95,10 +101,15 @@ var _t := 0.0
 var _bake := -1.0                    # seconds since he began to bake, -1: he does not
 var _in_door := false              # nobody can push him there
 var _z := ""
+var _seen := false                   # he was there a frame ago
 var _at := Vector2.ZERO              # where his way has him, before he goes round the players
 var _way := 1.0                      # where he wants to look
 var _turn := 0.0                     # 0: he looks to the right, 1: to the left
 var _off := Vector2.ZERO             # so far he has gone out of the way of the players
+var _off_v := Vector2.ZERO           # ... and how fast he goes there
+var _rolls := Vector2.ZERO           # his speed on his way
+var _wheel := 0.0                    # how far his wheels have turned
+var _nod := 0.0                      # he leans back when he gathers way, forward when he brakes
 var _last := -1.0
 var _order := {}                     # a pie for the one who clicked on him: {"at", "p", "who", "n", "till"}
 static var orders := 0
@@ -133,7 +144,94 @@ static func by_door(a: String, b: String) -> bool:
 
 static var _plans := {}
 
-## His ways in one stay: [[from second, to second, from, to, fast], ...] and the seconds when he begins to bake.
+## How far he is after t seconds of a trip of `far`: [the way, the speed, does he gather it (1) or brake (-1)].
+static func rolls(far: float, v: float, t: float) -> Array:
+	v = minf(v, far / RAMP)
+	var long := far / v + RAMP
+	if t <= 0.0:
+		return [0.0, 0.0, 0.0]
+	if t >= long:
+		return [far, 0.0, 0.0]
+	var x := minf(t, long - t) / RAMP
+	if x >= 1.0:
+		return [v * (t - RAMP * 0.5), v, 0.0]
+	var gone := v * RAMP * (x * x * x - x * x * x * x * 0.5)
+	var push := 4.0 * x * (1.0 - x)
+	return [gone, v * smoothstep(0.0, 1.0, x), push] if t < long * 0.5 else [far - gone, v * smoothstep(0.0, 1.0, x), -push]
+
+
+## Which way he looks from a to b, 0: as before.
+static func looks(a: Vector2, b: Vector2) -> float:
+	return signf(b.x - a.x) if absf(b.x - a.x) > maxf(4.0, 0.35 * absf(b.y - a.y)) else 0.0
+
+
+## He goes through these points without a stop, but where he has to turn round: adds [from second, to second, from, to, trip]
+## to `legs`; `face`: how he looks before it (0: he may have to turn). -> when he is there.
+static func trip(legs: Array, p_place: String, t: float, pts: Array, v: float, face := 0.0) -> float:
+	var i := 0
+	while i < pts.size() - 1:
+		var parts := []
+		var far := 0.0
+		var way := face
+		while i < pts.size() - 1:
+			var a: Vector2 = pts[i]
+			var b: Vector2 = pts[i + 1]
+			var to := looks(a, b)
+			if not parts.is_empty() and to != 0.0 and way != 0.0 and to != way:
+				break
+			if to != 0.0:
+				way = to
+			var d := a.distance_to(b) / Places.diameter(p_place, (a.y + b.y) * 0.5)
+			if d > 0.01:
+				parts.append([far, far + d, a, b])
+				far += d
+			i += 1
+		if parts.is_empty():
+			continue
+		if way != face:
+			t += TURNS
+		face = way
+		var long := far / minf(v, far / RAMP) + RAMP
+		var all := {"at": t, "far": far, "v": v, "way": way}
+		var from := t
+		for p: Array in parts:
+			# when is he at the end of this part?
+			var lo := 0.0
+			var hi := long
+			for n in 24:
+				var m := (lo + hi) * 0.5
+				if rolls(far, v, m)[0] < p[1]:
+					lo = m
+				else:
+					hi = m
+			var till: float = t + (long if p == parts[-1] else hi)
+			legs.append([from, till, p[2], p[3], all, p[0], p[1]])
+			from = till
+		t += long
+	return t
+
+
+## Where he is at t: {"p", "v": his speed, "push": he gathers it or brakes, "way": how he looks, 0: as before}.
+static func where(legs: Array, t: float, first: Vector2) -> Dictionary:
+	var r := {"p": first, "v": 0.0, "push": 0.0, "way": 0.0}
+	for g: Array in legs:
+		var all: Dictionary = g[4]
+		if t < g[0]:
+			if all["at"] - t < TURNS and all["way"] != 0.0:
+				r["way"] = all["way"]
+			break
+		r["way"] = all["way"]
+		r["p"] = g[3]
+		if t < g[1]:
+			var now := rolls(all["far"], all["v"], t - all["at"])
+			r["p"] = (g[2] as Vector2).lerp(g[3], clampf((now[0] - g[5]) / (g[6] - g[5]), 0.0, 1.0))
+			r["v"] = now[1]
+			r["push"] = now[2]
+			break
+	return r
+
+
+## His ways in one stay (see trip) and the seconds when he begins to bake.
 static func plan(p_place: String, n: int) -> Dictionary:
 	var come := place_at(n - 1) if p_place != "tree" else p_place
 	var go := place_at(n + 1) if p_place != "tree" else p_place
@@ -148,55 +246,44 @@ static func plan(p_place: String, n: int) -> Dictionary:
 	var carried := come != p_place and not by_door(p_place, come)
 	var leaves := go != p_place and not by_door(p_place, go)
 	var at: Vector2 = w["land"] if carried else w["hide"]
-	var r := {"legs": [], "bakes": [], "first": at, "last": w["land"] if leaves else w["hide"]}
-	# (a function in a function sees only copies of what is outside, but the same dictionary)
-	# (into the yard from upstairs: the leg puts him down in the store, he drives to the door first)
-	var s := {"t": 4.6 if carried else 9.0 if p_place == "street" and come not in ["street", "store"] else 1.0, "at": at}
-	var spot := -1
-	var drive := func(to: Vector2, fast: float) -> void:
-		var a: Vector2 = s["at"]
-		var v: float = Places.diameter(p_place, (a.y + to.y) * 0.5) * fast
-		var long := maxf(0.4, a.distance_to(to) / v)
-		r["legs"].append([s["t"], s["t"] + long, a, to, fast])
-		s["t"] += long
-		s["at"] = to
-	var begin: float = s["t"]
+	var legs := []
+	var r := {"legs": legs, "bakes": [], "first": at, "last": w["land"] if leaves else w["hide"]}
+	var spots: Array = w["spots"]
+	var spot := rng.randi() % 5
 	if p_place == "tree":
-		drive.call(w["gate"], 3.4)
-		drive.call(w["spots"][rng.randi() % 5], 3.4)
-		r["bakes"].append(s["t"])
-		s["t"] += FLEES
-		drive.call(w["gate"], 4.6)
-		drive.call(w["hide"], 4.6)
+		var there := trip(legs, p_place, 1.0, [at, w["gate"], spots[spot]], CRUISE) + 0.6
+		r["bakes"].append(there)
+		trip(legs, p_place, there + FLEES, [spots[spot], w["gate"], w["hide"]], HURRY)
 		_plans[key] = r
 		return r
-	for i in floori((slot - 16.0 - begin) / ROUND):
+	var begin := 4.6 if carried else 1.0
+	if p_place == "street" and come not in ["street", "store"]:
+		# (into the yard from upstairs: the leg puts him down in the store, he drives to the door first)
+		begin = trip([], "store", 4.6, [WAYS["store"]["land"], WAYS["store"]["gate"], WAYS["store"]["hide"]], HURRY) + 0.8
+	var t := begin
+	var rounds := maxi(1, floori((slot - 16.0 - begin) / ROUND))
+	for i in rounds:
 		var from := begin + i * ROUND
-		s["t"] = maxf(s["t"], from)
-		if s["at"] == w["hide"]:
-			drive.call(w["gate"], 2.6)
-		for j in 2:
-			var pick := rng.randi() % 5
-			if pick == spot:
-				pick = (pick + 1) % 5
-			spot = pick
-			drive.call(w["spots"][pick], 2.4)
-			s["t"] += rng.randf_range(0.3, 0.8)
-		s["t"] = maxf(s["t"], from + 5.0 + rng.randf_range(0.0, 3.0))
-		if i % PIES == 1:
-			r["bakes"].append(s["t"])
-			s["t"] += FLEES
-			drive.call(w["gate"], 4.6)
-			drive.call(w["hide"], 3.8)
+		t = trip(legs, p_place, maxf(t, from), [at, w["gate"], spots[spot]] if at == w["hide"] else [at, spots[spot]], CRUISE)
+		t += rng.randf_range(1.5, 3.0)
+		# he looks about, then on to one that is not far
+		var near := range(5).filter(func(j): return j != spot and (spots[j] as Vector2).distance_to(spots[spot]) < 3.6 * Places.diameter(p_place, spots[j].y))
+		var next: int = near[rng.randi() % near.size()]
+		t = trip(legs, p_place, t, [spots[spot], spots[next]], CRUISE)
+		spot = next
+		at = spots[spot]
+		if i % PIES == mini(1, rounds - 1):
+			t = maxf(t + 2.2, from + 24.0 + rng.randf_range(0.0, 2.0))
+			r["bakes"].append(t)
+			t = trip(legs, p_place, t + FLEES, [at, w["gate"], w["hide"]], HURRY)
 		else:
-			# he only looks about this time
-			s["t"] += rng.randf_range(1.0, 2.5)
-			drive.call(w["gate"], 2.6)
-			drive.call(w["hide"], 2.6)
+			t = trip(legs, p_place, t + rng.randf_range(2.0, 4.0), [at, w["gate"], w["hide"]], CRUISE)
+		at = w["hide"]
+		spot = rng.randi() % 5
 	if leaves:
-		s["t"] = maxf(s["t"], slot - 12.0)
-		drive.call(w["gate"], 2.4)
-		drive.call(w["land"], 3.0)
+		var way := [at, w["gate"], w["land"]]
+		var long := trip([], p_place, 0.0, way, CRUISE)
+		trip(legs, p_place, maxf(t + 0.5, slot - 5.0 - long), way, CRUISE)
 	_plans[key] = r
 	return r
 
@@ -489,8 +576,8 @@ func _aside(pos: Vector2, d: float, drives: bool) -> Vector2:
 	# as long as he is not beside them he is behind them
 	var y := pos.y
 	for a in near:
-		if absf(a.position.x - pos.x - _off.x) < _beside(a, d) + (d * 1.1 if drives else -3.0) and a.position.y > pos.y - d * 1.2:
-			y = minf(y, a.position.y - d * 0.12)
+		if absf(a.position.x - pos.x - _off.x) < _beside(a, d) + (d * 1.7 if drives else -3.0) and a.position.y > pos.y - d * 1.2:
+			y = minf(y, a.position.y - d * 0.25)
 	if drives:
 		return Vector2(0, y - pos.y)
 	# a skin lies there: he does not stop on it (only when a player stands in his way he drives over its edge)
@@ -534,7 +621,7 @@ static func rare(unix: float) -> float:
 
 ## Can he bake one for somebody now? Not while he bakes, flees, hangs in the leg or is about to go.
 func can() -> bool:
-	return visible and not _is_guest and place != "tree" and _bake < 0.0 and _order.is_empty() and _z == "" and not _in_door and _t > 4.7 and _t < slot - 22.0
+	return visible and not _is_guest and place != "tree" and _bake < 0.0 and _order.is_empty() and _z == "" and not _in_door and _t > 4.7 and _t < slot - CATCH
 
 
 ## Where one stands who gives him a push: at his side, the one that is nearer to `p`.
@@ -546,7 +633,7 @@ func beside(p: Vector2, d: float) -> Vector2:
 func order(who) -> void:
 	if can():
 		orders += 1
-		_order = {"at": _t + HOP, "p": _at, "who": who, "n": -orders, "slot": number(clock_())}
+		_order = {"at": _t + HOP, "since": _t, "v": _rolls, "p": _at, "who": who, "n": -orders, "slot": number(clock_())}
 
 
 ## One with wings flies past and he stands there: he bakes as quick as he can and throws a pie at them. The light of the angel
@@ -557,7 +644,7 @@ func _sees_flyer(n: int) -> void:
 	for a in flyers.call():
 		if a.walk.length - (a._clock - a.walk_at) > THROW / QUICK + SWAT + 0.15:
 			orders += 1
-			_order = {"at": _t, "p": _at, "who": a, "n": -orders, "slot": n, "quick": true}
+			_order = {"at": _t, "since": _t, "v": _rolls, "p": _at, "who": a, "n": -orders, "slot": n, "quick": true}
 			return
 
 
@@ -566,35 +653,39 @@ func _through_store(here: String, from: String, to: String, b: float) -> Diction
 	if place != "store" or here == "store" or from == to:
 		return {}
 	var w: Dictionary = WAYS["store"]
-	var o := _t - b
-	if from == "street" and to != "store" and b > -8.4 and b < -0.6:
-		return {"first": w["hide"], "bakes": [], "legs": [[o - 8.4, o - 7.6, w["hide"], w["gate"], 2.6], [o - 7.6, o - 5.0, w["gate"], w["land"], 4.6]]}
-	if to == "street" and from != "store" and b > 0.4 and b < 8.2:
-		return {"first": w["land"], "bakes": [], "legs": [[o + 4.6, o + 7.2, w["land"], w["gate"], 4.6], [o + 7.2, o + 8.1, w["gate"], w["hide"], 2.6]]}
-	return {}
+	var o := roundf(_t - b)
+	var in_: bool = from == "street" and to != "store" and b < -0.6
+	if not in_ and not (to == "street" and from != "store" and b > 0.4):
+		return {}
+	var key := ["through", in_, o]
+	if not _plans.has(key):
+		var pts := [w["hide"], w["gate"], w["land"]] if in_ else [w["land"], w["gate"], w["hide"]]
+		var legs := []
+		trip(legs, "store", o - 4.8 - trip([], "store", 0.0, pts, HURRY) if in_ else o + 4.6, pts, HURRY)
+		_plans[key] = {"first": pts[0], "bakes": [], "legs": legs}
+	var p: Dictionary = _plans[key]
+	return p if (_t > p["legs"][0][0] - TURNS if in_ else _t < p["legs"][-1][1]) else {}
 
 
-## Where he is on his way out of sight after such a pie: [the place, does he drive]; he stays there till his next round.
-func _ordered(p: Dictionary) -> Array:
-	var q: float = _t - _order["at"] - (FLEES if not _order.has("quick") else (FLEES + 2.0) / QUICK)
-	if q < 0.0:                          # (the hop, too)
-		return [_order["p"], false]
-	var w: Dictionary = WAYS[place]
-	var a: Vector2 = _order["p"]
-	for g: Array in [[w["gate"], 4.6], [w["hide"], 3.8]]:
-		var long: float = maxf(0.3, a.distance_to(g[0]) / (Places.diameter(place, (a.y + g[0].y) * 0.5) * g[1]))
-		if q < long:
-			_way = signf(g[0].x - a.x)
-			return [a.lerp(g[0], smoothstep(0.0, 1.0, q / long)), true]
-		q -= long
-		a = g[0]
-	if not _order.has("till"):
+## Where he is on his way out of sight after such a pie (see where); he stays there till his next round.
+func _ordered(p: Dictionary) -> Dictionary:
+	if not _order.has("legs"):
+		# he was rolling when he was pushed: he comes to a stop first
+		_order["stop"] = _order["p"] + _order["v"] * 0.25
+		_order["legs"] = []
+		var w: Dictionary = WAYS[place]
+		_order["home"] = trip(_order["legs"], place, _order["at"] + (FLEES if not _order.has("quick") else (FLEES + 2.0) / QUICK), [_order["stop"], w["gate"], w["hide"]], HURRY)
+	if _t >= _order["home"] and not _order.has("till"):
 		_order["till"] = slot
 		for g: Array in p["legs"]:
-			if g[0] >= _t and g[2] == w["hide"]:
-				_order["till"] = g[0]
+			if g[0] >= _t + TURNS and g[2] == WAYS[place]["hide"]:
+				_order["till"] = g[0] - TURNS
 				break
-	return [a, false]
+	var r := where(_order["legs"], _t, _order["stop"])
+	if _t < _order["legs"][0][0]:
+		var u := clampf((_t - _order["since"]) / 0.5, 0.0, 1.0)
+		r["p"] = _order["p"] + _order["v"] * 0.25 * (1.0 - (1.0 - u) * (1.0 - u))
+	return r
 
 
 func tick(now: float) -> void:
@@ -631,7 +722,9 @@ func tick(now: float) -> void:
 	var pos := Vector2.ZERO
 	var d := 60.0
 	var z := ""
-	var moving := 0.0
+	var moving := 0.0                   # his widths in a second
+	var push := 0.0
+	var was_at := position
 	var delta := clampf(now - _last, 0.0, 0.1) if _last >= 0.0 else 0.0
 	_last = now
 	var hides := false
@@ -644,26 +737,26 @@ func tick(now: float) -> void:
 		if not _order.is_empty() and (_order["slot"] != n or _t >= _order.get("till", INF)):
 			_order = {}
 		if _order.is_empty():
-			pos = p["first"]
+			var on := where(p["legs"], _t, p["first"])
+			pos = on["p"]
+			moving = on["v"]
+			push = on["push"]
+			if on["way"] != 0.0:
+				_way = on["way"]
 			for g: Array in p["legs"]:
-				if _t < g[0]:
-					if g[0] - _t < 0.3 and g[2] == hide and WAYS.get(place, RARE).has("door"):
-						on_door.call()       # it opens before he is in it
-					break
-				var u := clampf((_t - g[0]) / (g[1] - g[0]), 0.0, 1.0)
-				pos = g[2].lerp(g[3], smoothstep(0.0, 1.0, u))
-				if u < 1.0:
-					moving = minf(1.0, sin(u * PI) * 2.0)
-				if absf(g[3].x - g[2].x) > 4.0:
-					_way = signf(g[3].x - g[2].x)
+				if g[2] == hide and g[0] > _t and g[0] - _t < 0.5 and WAYS.get(place, RARE).has("door"):
+					on_door.call()       # it opens before he is in it
 			for i in p["bakes"].size():
 				var q: float = _t - p["bakes"][i]
 				if q >= 0.0 and q < FLEES:
 					_bakes(q, n * 100 + i)
 		else:
 			var o := _ordered(p)
-			pos = o[0]
-			moving = 1.0 if o[1] else 0.0
+			pos = o["p"]
+			moving = o["v"]
+			push = o["push"]
+			if o["way"] != 0.0:
+				_way = o["way"]
 			var q: float = _t - _order["at"]
 			if _order.has("quick"):
 				if q * QUICK < FLEES + 2.0:
@@ -672,6 +765,8 @@ func tick(now: float) -> void:
 				hop = 1.0 + q / HOP
 			elif q < FLEES:
 				_bakes(q, _order["n"], _order["who"])
+		_rolls = (pos - _at) / delta if delta > 0.0 and moving > 0.0 and _seen else Vector2.ZERO
+		_rolls = _rolls.limit_length(2.0 * Places.diameter(place, pos.y))
 		_at = pos
 		d = Places.diameter(place, pos.y)
 		if l.is_empty() and pos == hide:
@@ -688,14 +783,16 @@ func tick(now: float) -> void:
 	_z = z
 	if visible and place_free(l) and z == "":
 		var want := Vector2.ZERO if hides else _aside(pos, d, moving > 0.0 and _bake < 0.0)
-		var was := _off
-		_off.x = lerpf(_off.x, want.x, 1.0 - exp(-delta * (5.0 if want.x != 0.0 else 2.5)))
-		_off.y = lerpf(_off.y, want.y, 1.0 - exp(-delta * (11.0 if want.y != 0.0 else 4.0)))
-		if delta > 0.0:
-			moving = maxf(moving, minf(1.0, was.distance_to(_off) / delta / d))
+		# he rolls out of the way, too: no faster than ever
+		if moving > 0.0 and _off.y - want.y > d * 0.12:
+			want.x = _off.x              # behind them first, then on
+		_off_v = (_off_v + ((want - _off) * 18.0 - _off_v * 8.5) * delta).limit_length(d * 1.15)
+		_off += _off_v * delta
+		moving = maxf(moving, _off_v.length() / d)
 		pos += _off
 	elif not visible:
 		_off = Vector2.ZERO
+		_off_v = Vector2.ZERO
 	var ground := pos
 	if not l.is_empty():
 		if l["with"]:
@@ -711,6 +808,14 @@ func tick(now: float) -> void:
 			leg = l
 	k = d * BIG / WIDE
 	position = pos
+	# the wheels turn as far as he rolls
+	var step := pos - was_at
+	if _seen and visible and l.is_empty() and step.length() < d * 0.5:
+		_wheel = fposmod(_wheel + step.length() / (34.0 * k) * (-1.0 if step.x * _way < 0.0 else 1.0), TAU)
+	_seen = visible
+	_nod = lerpf(_nod, push * _way * -0.035, 1.0 - exp(-delta * 9.0))
+	_mat.set_shader_parameter("wheel", _wheel)
+	moving = minf(1.0, moving / CRUISE)
 	var up: float = l.get("move", 0.0)
 	scale = Vector2(k, k)
 	# he turns round like a box: first his face comes to the middle, then we see his other wall
@@ -727,23 +832,23 @@ func tick(now: float) -> void:
 	_fork.scale = Vector2(cos(eased * PI) if absf(eased - 0.5) > 0.03 else 0.1, 1.0)
 	# with his own pie in his face he shakes himself, then he hangs his head
 	var sad: float = 0.0 if not _order.has("quick") or not _done.has("hit") else now - float(_done.get("hit_at", now))
-	_pic.rotation = sin(now * 3.0 + 0.7) * 0.1 * up + sin(hop * TAU) * 0.07 + (sin(sad * 26.0) * 0.11 * maxf(0.0, 1.0 - sad / 0.8) + 0.09 * _way * smoothstep(0.5, 0.9, sad))
+	_pic.rotation = _nod + sin(now * 3.0 + 0.7) * 0.1 * up + sin(hop * TAU) * 0.07 + (sin(sad * 26.0) * 0.11 * maxf(0.0, 1.0 - sad / 0.8) + 0.09 * _way * smoothstep(0.5, 0.9, sad))
 	_pic.position.y = -4.0 * hop * (1.0 - hop) * 190.0
 	_shade.visible = up <= 0.0
 	_mat.set_shader_parameter("drive", moving)
 	_mat.set_shader_parameter("cook", 1.0 if _bake >= 0.0 and _bake < BAKED else 0.0)
 	_mat.set_shader_parameter("laugh", smoothstep(LAUGHS, LAUGHS + 0.1, _bake) * (1.0 - smoothstep(FLEES - 0.4, FLEES - 0.1, _bake)) if _who != null and not _order.has("quick") else 0.0)
 	# the fork: a shrug when he drives, back and forth for the throw
-	var turn := sin(now * 9.0) * 0.05 * moving
+	var turn := sin(now * 6.0) * 0.04 * moving
 	if _bake >= ON_FORK:
 		turn = -1.5 * smoothstep(ON_FORK + 0.15, THROW - 0.16, _bake) + 2.2 * smoothstep(THROW - 0.13, THROW + 0.06, _bake) - 0.7 * smoothstep(THROW + 0.3, THROW + 0.8, _bake)
 	_fork.rotation = turn * (1.0 - 2.0 * side)
 	# the can rattles on him
 	var laughs: float = _mat.get_shader_parameter("laugh")
 	var foot := Vector2(274.0 if side == 0 else 346.0, 290.0)
-	var rock := 0.045 * moving * sin(now * 13.0) + 0.075 * laughs * sin(now * 30.0) + 0.02 * float(_bake >= 0.0 and _bake < BAKED) * sin(now * 47.0) + 0.012 * sin(now * 1.7)
+	var rock := 0.022 * moving * sin(now * 7.0) + 0.075 * laughs * sin(now * 30.0) + 0.02 * float(_bake >= 0.0 and _bake < BAKED) * sin(now * 47.0) + 0.012 * sin(now * 1.7)
 	_can.rotation = rock
-	_can.position = foot + Vector2((310.0 - foot.x) * frontal, 6.0 * frontal + 5.0 * moving * sin(now * 27.0)) - FOOT - foot.rotated(rock)
+	_can.position = foot + Vector2((310.0 - foot.x) * frontal, 6.0 * frontal + 2.0 * moving * sin(now * 15.0)) - FOOT - foot.rotated(rock)
 	if visible or _pie.visible:
 		_oven.queue_redraw()
 		_fork.queue_redraw()
@@ -792,7 +897,7 @@ func _bakes(q: float, number_: int, for_ = null) -> void:
 	# his oven is on his right wall: he shows it while he bakes, then he turns to the one he has picked
 	if q < ON_FORK:
 		_way = 1.0
-	elif _who != null and q < THROW and absf(_who.position.x - position.x) > 6.0:
+	elif _who != null and q < (THROW if _order.has("quick") else FLEES - TURNS * 0.5) and absf(_who.position.x - position.x) > 6.0:
 		_way = signf(_who.position.x - position.x)
 	_once("ding", q >= BAKED)
 	_once("pop", q >= BAKED + 0.1)

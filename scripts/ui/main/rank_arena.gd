@@ -109,6 +109,7 @@ void fragment() {
 
 var shape: Dictionary
 var quiet := false                     # empty and dark: behind a list (set before `lay`)
+static var _kept := {}                 # path -> picture
 var cheer := 0.0                       # 0 calm .. 1 everybody jumps; goes down by itself
 var _shown := -1.0
 var _pic: Control
@@ -125,11 +126,33 @@ static func _path() -> String:
 	return PICTURE_PHONE if Phone.active else PICTURE
 
 
+## The pictures are read in the background while the player chooses a mode, and are kept: read when the
+## window opens they held it for a twentieth of a second, each time.
+static func warm() -> void:
+	for path: String in [_path(), FOLK] + ["beamp" if Phone.active else "beam", "flag", "grey", "swords"].map(func(n): return "res://assets/modes/rank_%s.png" % n):
+		if not _kept.has(path):
+			_ask(path)
+
+
+static func _ask(path: String) -> void:
+	if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+		ResourceLoader.load_threaded_request(path)
+
+
+static func keep(path: String) -> Texture2D:
+	if not _kept.has(path):
+		_kept[path] = load(path) if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE \
+			else ResourceLoader.load_threaded_get(path)
+	return _kept[path]
+
+
 func _init() -> void:
 	shape = PHONE if Phone.active else PC
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_men = load(FOLK)
-	ResourceLoader.load_threaded_request(_path())
+	_men = keep(FOLK)
+	_back = _kept.get(_path())
+	if _back == null:
+		_ask(_path())
 	_round = _material(ROUND)
 	_mat = _material(MOVE)
 	_pic = _layer(_round, func(c: Control):
@@ -189,7 +212,7 @@ func _process(delta: float) -> void:
 	if _back == null:
 		if ResourceLoader.load_threaded_get_status(_path()) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			return
-		_back = ResourceLoader.load_threaded_get(_path())
+		_back = keep(_path())
 		_pic.queue_redraw()
 		_folk.queue_redraw()
 		for c: Control in [_pic, _folk]:
@@ -254,7 +277,7 @@ func _draw_folk(c: Control) -> void:
 
 ## A thing of the window, assets/modes/rank_<name>.png: "beam", "flag", "grey", "swords".
 static func texture(name: String) -> Texture2D:
-	return load("res://assets/modes/rank_%s.png" % name)
+	return keep("res://assets/modes/rank_%s.png" % name)
 
 
 static func picture(name: String) -> TextureRect:

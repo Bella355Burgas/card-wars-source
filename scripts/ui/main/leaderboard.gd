@@ -37,6 +37,7 @@ var _root: Control = null
 var _list: VBoxContainer = null
 var _note: Label = null
 var _pinned: Control = null
+var _fills := 0                      # which table is being put in
 var _loading := false                # a request of the table is on its way
 
 
@@ -217,12 +218,22 @@ func fill(answer: Dictionary) -> void:
 	m.ranked.bubbles_from(rows)          # the bubbles behind the rank window follow the table
 	_note.visible = rows.is_empty()
 	_note.text = "Пока никто не сыграл больше одной игры в рейтинге"
-	for r: Dictionary in rows:
-		_list.add_child(_row(r, r["nick"] == nick))
+	_fills += 1
+	_add_rows(rows, nick, _fills)
 	var me := my_row(answer, rows, nick)
 	if not me.is_empty() and not rows.has(me):
 		_pinned.add_child(_row(me, true))
 	_fetch_avatars(rows + ([me] if not me.is_empty() else []))
+
+
+## The rows that are seen at once, the others a few a frame: a hundred of them held the window.
+func _add_rows(rows: Array, nick: String, no: int) -> void:
+	for i in rows.size():
+		if i >= 12 and i % 5 == 0:
+			await m.get_tree().process_frame
+			if no != _fills or _list == null or not is_instance_valid(_list):
+				return
+		_list.add_child(_row(rows[i], rows[i]["nick"] == nick))
 
 
 func _row(r: Dictionary, mine: bool) -> Control:

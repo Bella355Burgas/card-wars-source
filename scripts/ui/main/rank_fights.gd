@@ -18,6 +18,7 @@ const TURN := 16.0                     # seconds till a fight gives its place to
 const CLASH := 2.3                     # seconds from one hit to the next
 const FLY := 1.0                       # seconds of the way to the sand and back
 const PAPERS := 26
+const SOFT := 11.0                     # how fast a bubble goes over into a new movement
 
 var bubbles: RankBubbles
 var arena: RankArena
@@ -31,6 +32,8 @@ var _bits: Array = []                  # of [sprite, pos, vel, spin, life, whole
 var _bit_i := 0
 var _sheet: Texture2D
 var _t := 0.0
+var _size := 0.0                       # the radius of a fighter now, on its way to _r()
+var _size_v := 0.0
 
 
 func _init() -> void:
@@ -39,7 +42,7 @@ func _init() -> void:
 
 
 func _ready() -> void:
-	_sheet = load(RankArena.FOLK)
+	_sheet = RankArena.keep(RankArena.FOLK)
 	for i in MOST * 2:
 		var s := _sprite(RankArena.SHADOW)
 		s.modulate = Color(1, 1, 1, 0.4)
@@ -115,10 +118,14 @@ func _start(g: Dictionary) -> void:
 		b["start"] = b["pos"]
 		b["start_r"] = b["r"]
 		b["dust"] = false
+		b["ease"] = false
+		b["slip"] = Vector2.ZERO
+		b["slip_v"] = Vector2.ZERO
+		b["speed"] = Vector2.ZERO
 		b["mood"] = 0.0
 		who.append(b)
 	_fights.append({"id": g["id"], "who": who, "t": 0.0, "phase": "in", "win": -2, "side": 0.0, "hit": false, "at": _spot(_fights.size(), _fights.size() + 1),
-		"next": randf_range(0.2, 0.8), "push": Vector2.ONE, "since": _t})
+		"next": randf_range(0.2, 0.8), "push": Vector2.ONE, "since": _t, "was": "in", "atv": Vector2.ZERO})
 
 
 ## The game is over: who won, -1 nobody.
@@ -178,12 +185,25 @@ func _process(delta: float) -> void:
 	if idle != null:
 		idle.modulate.a = move_toward(idle.modulate.a, 0.85 if _fights.is_empty() else 0.0, dt * 2.5)
 	var on := _fights.filter(func(f): return f["phase"] != "out")
-	var r := _r()
+	# The size that all of them have grows and shrinks softly too: their places depend on it.
+	var goal := _r()
+	if _size <= 0.0 or _fights.is_empty():
+		_size = goal
+		_size_v = 0.0
+	var off := _size - goal
+	var pull := _size_v + off * 7.0
+	_size = goal + (off + pull * dt) * exp(-7.0 * dt)
+	_size_v = (_size_v - pull * 7.0 * dt) * exp(-7.0 * dt)
+	var r := _size
 	var used := 0
 	for f: Dictionary in _fights.duplicate():
 		f["t"] += dt
 		if f["phase"] != "out":
-			f["at"] = f["at"].lerp(_spot(on.find(f), on.size()), 1.0 - exp(-4.0 * dt))
+			_drift(f, _spot(on.find(f), on.size()), dt)
+		if f["phase"] != f["was"]:
+			f["was"] = f["phase"]
+			for b: Dictionary in f["who"]:
+				b["ease"] = true
 		match String(f["phase"]):
 			"in": _come(f, r, dt)
 			"fight": _fight(f, r, dt)
@@ -226,6 +246,15 @@ func _choose() -> void:
 			return
 
 
+## The place of a fight moves when there are more or fewer of them: it starts and stops softly.
+func _drift(f: Dictionary, to: Vector2, dt: float) -> void:
+	var off: Vector2 = f["at"] - to
+	var pull: Vector2 = f["atv"] + off * 6.0
+	var fade := exp(-6.0 * dt)
+	f["at"] = to + (off + pull * dt) * fade
+	f["atv"] = (f["atv"] - pull * 6.0 * dt) * fade
+
+
 ## Where the two stand: side 0 at the left.
 func _stand(f: Dictionary, side: int, r: float) -> Vector2:
 	return f["at"] + Vector2((-1.0 if side == 0 else 1.0) * r * 1.55, 0.0)
@@ -234,7 +263,20 @@ func _stand(f: Dictionary, side: int, r: float) -> Vector2:
 func _put(b: Dictionary, foot: Vector2, up: float, r: float, dt: float, press := Vector2.ZERO) -> void:
 	b["up"] = up
 	b["r"] = lerpf(b["r"], r, 1.0 - exp(-9.0 * dt))
-	b["pos"] = foot - Vector2(0.0, up)
+	# Something else begins (a hit, a win, the way home): from where it is and as fast as it goes, not
+	# from the first place of the new movement at once.
+	var to := foot - Vector2(0.0, up)
+	if b["ease"]:
+		b["ease"] = false
+		b["slip"] = b["pos"] - to
+		b["slip_v"] = b["speed"]
+	var pull: Vector2 = b["slip_v"] + b["slip"] * SOFT
+	var fade := exp(-SOFT * dt)
+	b["slip"] = (b["slip"] + pull * dt) * fade
+	b["slip_v"] = (b["slip_v"] - pull * SOFT * dt) * fade
+	to += b["slip"]
+	b["speed"] = (to - b["pos"]) / maxf(dt, 0.001)
+	b["pos"] = to
 	b["a"] = move_toward(b["a"], 1.0, dt * 4.0)
 	# The nick is as big as a thing of the window has to be to be read,
 	# and a long one no wider than its side of the fight.
@@ -278,7 +320,7 @@ func _fight(f: Dictionary, r: float, dt: float) -> void:
 	if f["t"] > CLASH + f["next"]:
 		f["t"] = 0.0
 		f["hit"] = false
-		f["next"] = randf_range(-0.35, 0.7)
+		f["next"] = randf_range(0.0, 0.8)        # never before they have landed
 	var u: float = clampf(f["t"] / CLASH, 0.0, 1.0)
 	var back := smoothstep(0.42, 0.62, u) * (1.0 - smoothstep(0.62, 0.70, u))
 	var rush := smoothstep(0.62, 0.70, u) * (1.0 - smoothstep(0.70, 0.86, u))

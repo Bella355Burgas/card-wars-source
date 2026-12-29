@@ -154,43 +154,132 @@ class SnowCap extends Control:
 			draw_circle(p + Vector2(4, 2), 1.0, Color(0.85, 0.93, 1.0), true, -1.0, true)
 
 
+## The flakes are one mesh that the video card moves: drawn one by one from the script they took nine
+## tenths of the time of a frame of the menu.
 class Snowfall extends Control:
-	# Each flake: x, y, radius, fall speed, sway amplitude, sway rate, phase, alpha, star.
-	var _flakes: Array = []
+	const FALL := "shader_type canvas_item;
+render_mode skip_vertex_transform;
+uniform highp sampler2D flakes : filter_nearest, repeat_disable;
+uniform highp float t = 0.0;
+uniform vec2 room = vec2(1920.0, 1080.0);
+varying highp vec2 at;
+varying flat vec2 look;
+varying flat float turn;
+float some(vec2 p) {
+	vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+	q += dot(q, q.yzx + 33.33);
+	return fract((q.x + q.y) * q.z);
+}
+void vertex() {
+	int i = VERTEX_ID / 4;
+	highp vec4 a = texelFetch(flakes, ivec2(i, 0), 0);      // x, y, radius, speed
+	highp vec4 b = texelFetch(flakes, ivec2(i, 1), 0);      // sway, its rate, phase, alpha (+ 2: a star)
+	float tall = room.y + 16.0;
+	highp float down = a.y + 8.0 + a.w * t;
+	highp float turns = floor(down / tall);                 // each time from the top at another place
+	float x = turns < 0.5 ? a.x : some(vec2(float(i) + 0.5, mod(turns, 997.0))) * room.x;
+	x += 14.0 / 0.13 * (1.0 - cos(t * 0.13)) * (0.4 + a.z * 0.15);      // the wind
+	x = mod(x + 30.0, room.x + 60.0) - 30.0 + sin(t * b.y + b.z) * b.x;
+	float star = step(1.5, b.w);
+	at = (UV * 2.0 - 1.0) * (a.z * 1.6 + 2.0);
+	look = vec2(a.z, b.w);
+	turn = t * 0.6 + b.z;
+	VERTEX = (MODEL_MATRIX * vec4(vec2(x, down - turns * tall - 8.0) + at, 0.0, 1.0)).xy;
+}
+float spot(float d, float r, float px) { return clamp((r - d) / px + 0.75, 0.0, 1.0); }
+void fragment() {
+	float px = max(fwidth(at.x), fwidth(at.y)) * 1.25;
+	float d = length(at);
+	float r = look.x;
+	float left;
+	if (look.y > 1.5) {
+		float a = look.y - 2.0;
+		left = 1.0 - a * spot(d, r * 0.45, px);
+		for (int i = 0; i < 3; i++) {
+			float w = turn + float(i) * 1.0471976;
+			vec2 way = vec2(cos(w), sin(w));
+			float along = abs(dot(at, way));
+			float side = abs(at.x * way.y - at.y * way.x);
+			left *= 1.0 - a * spot(side, 0.7, px) * spot(along, r * 1.5, px);
+		}
+	} else {
+		left = (1.0 - look.y * 0.18 * spot(d, r * 1.6, px)) * (1.0 - look.y * spot(d, r, px));
+	}
+	COLOR = vec4(COLOR.rgb, COLOR.a * (1.0 - left));
+}"
+	static var _shader: Shader = null
+
 	var _t := 0.0
-	var _ground := PackedVector2Array()
+	var _count := 0
+	var _mesh: ArrayMesh
+	var _mat: ShaderMaterial
+	var _bank: Control                       # the low snowbank along the bottom edge
 
 	func _init() -> void:
 		set_anchors_preset(Control.PRESET_FULL_RECT)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_to_group("winter")
 		visible = Self.on
+		if _shader == null:
+			_shader = Shader.new()
+			_shader.code = FALL
+		_mat = ShaderMaterial.new()
+		_mat.shader = _shader
+		material = _mat
+		_bank = Control.new()
+		_bank.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_bank.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_bank.draw.connect(_draw_ground)
+		add_child(_bank)
 		resized.connect(_fill)
 
 	func refresh() -> void:
 		visible = Self.on
 
 	func _fill() -> void:
+		_mat.set_shader_parameter("room", size)
+		RenderingServer.canvas_item_set_custom_rect(get_canvas_item(), true, Rect2(Vector2.ZERO, size))
+		_bank.queue_redraw()
 		var want := clampi(int(size.x * size.y / 11000.0), 50, 220)
-		var rng := RandomNumberGenerator.new()
-		rng.randomize()
-		while _flakes.size() < want:
-			_flakes.append(_new_flake(rng, rng.randf() * size.y))
-		_flakes.resize(want)
-		_make_ground()
+		if want == _count:
+			return
+		_count = want
+		var img := Image.create_empty(want, 2, false, Image.FORMAT_RGBAF)
+		var points := PackedVector2Array()
+		var uvs := PackedVector2Array()
+		var ids := PackedInt32Array()
+		for i in want:
+			var depth := randf()                  # 0 far, 1 near: near ones are bigger and faster
+			depth *= depth
+			img.set_pixel(i, 0, Color(randf() * size.x, randf() * size.y, lerpf(1.3, 4.8, depth), lerpf(28.0, 95.0, depth) * randf_range(0.85, 1.15)))
+			img.set_pixel(i, 1, Color(randf_range(6.0, 24.0), randf_range(0.4, 1.3), randf() * TAU,
+				lerpf(0.45, 0.95, depth) + (2.0 if depth > 0.6 and randf() < 0.45 else 0.0)))
+			for uv: Vector2 in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]:
+				points.append(uv)
+				uvs.append(uv)
+			for k in [0, 1, 2, 0, 2, 3]:
+				ids.append(i * 4 + k)
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = points
+		arrays[Mesh.ARRAY_TEX_UV] = uvs
+		arrays[Mesh.ARRAY_INDEX] = ids
+		_mesh = ArrayMesh.new()
+		_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		_mat.set_shader_parameter("flakes", ImageTexture.create_from_image(img))
 		queue_redraw()
 
-	func _new_flake(rng: RandomNumberGenerator, y: float) -> Array:
-		var depth := rng.randf()                  # 0 far, 1 near: near ones are bigger and faster
-		depth *= depth
-		var r := lerpf(1.3, 4.8, depth)
-		return [rng.randf() * size.x, y, r, lerpf(28.0, 95.0, depth) * rng.randf_range(0.85, 1.15),
-			rng.randf_range(6.0, 24.0), rng.randf_range(0.4, 1.3), rng.randf() * TAU,
-			lerpf(0.45, 0.95, depth), depth > 0.6 and rng.randf() < 0.45]
+	func _process(delta: float) -> void:
+		if visible:
+			_t += delta
+			_mat.set_shader_parameter("t", _t)
 
-	## A low snowbank along the bottom edge.
-	func _make_ground() -> void:
-		_ground = PackedVector2Array()
+	func _draw() -> void:
+		if _mesh != null:
+			draw_mesh(_mesh, null)
+
+	func _draw_ground() -> void:
+		var ground := PackedVector2Array()
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 5
 		var base := size.y
@@ -200,43 +289,9 @@ class Snowfall extends Control:
 		for k in n + 1:
 			var x := size.x * k / n
 			var y := base - hill * (0.75 + 0.25 * sin(x * 0.006 + ph) + 0.15 * sin(x * 0.017 + 2.0 * ph))
-			_ground.append(Vector2(x, y))
-		_ground.append(Vector2(size.x, base + 2.0))
-		_ground.append(Vector2(0.0, base + 2.0))
-
-	func _process(delta: float) -> void:
-		if not visible or _flakes.is_empty():
-			return
-		_t += delta
-		var wind := 14.0 * sin(_t * 0.13)
-		for f in _flakes:
-			f[1] += f[3] * delta
-			f[0] += wind * delta * (0.4 + f[2] * 0.15)
-			if f[1] > size.y + 8.0:
-				f[1] = -8.0
-				f[0] = randf() * size.x
-			if f[0] < -30.0:
-				f[0] += size.x + 60.0
-			elif f[0] > size.x + 30.0:
-				f[0] -= size.x + 60.0
-		queue_redraw()
-
-	func _draw() -> void:
-		for f in _flakes:
-			var p: Vector2 = Vector2(f[0] + sin(_t * f[5] + f[6]) * f[4], f[1])
-			var r: float = f[2]
-			var c := Color(1, 1, 1, f[7])
-			if f[8]:
-				# A big near flake: a little six-armed star that turns slowly.
-				var a: float = _t * 0.6 + f[6]
-				for i in 3:
-					var d := Vector2.from_angle(a + i * PI / 3.0) * r * 1.5
-					draw_line(p - d, p + d, c, 1.4, true)
-				draw_circle(p, r * 0.45, c, true, -1.0, true)
-			else:
-				draw_circle(p, r * 1.6, Color(1, 1, 1, f[7] * 0.18), true, -1.0, true)
-				draw_circle(p, r, c, true, -1.0, true)
-		if _ground.size() > 3:
-			draw_colored_polygon(_ground, Color(0.93, 0.96, 1.0, 0.92))
-			var edge := _ground.slice(0, _ground.size() - 2)
-			draw_polyline(edge, Color(0.75, 0.84, 0.95, 0.9), 3.0, true)
+			ground.append(Vector2(x, y))
+		var edge := ground.duplicate()
+		ground.append(Vector2(size.x, base + 2.0))
+		ground.append(Vector2(0.0, base + 2.0))
+		_bank.draw_colored_polygon(ground, Color(0.93, 0.96, 1.0, 0.92))
+		_bank.draw_polyline(edge, Color(0.75, 0.84, 0.95, 0.9), 3.0, true)

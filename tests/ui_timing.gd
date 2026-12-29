@@ -45,6 +45,9 @@ func _press(text: String) -> bool:
 
 func _click(c: Control) -> void:
 	_t_click = Time.get_ticks_usec()
+	if c is Button:             # a hero (pick_screen.gd); a deck takes the press itself
+		c.pressed.emit()
+		return
 	var e := InputEventMouseButton.new()
 	e.button_index = MOUSE_BUTTON_LEFT
 	e.pressed = true

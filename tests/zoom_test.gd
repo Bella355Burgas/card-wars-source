@@ -97,49 +97,23 @@ func _check_grid(grid_name: String) -> void:
 			fails += 1
 
 
-## Every hero card's text fits the text panel of the hero selection, and the panel keeps its size.
+## Every hero card's text fits the text panel of the hero selection, in a size that can be read.
 func _check_card_texts() -> void:
-	var grid: GridContainer = main.overlay.find_children("HeroGrid", "GridContainer", true, false)[0]
-	var panel_h := -1.0
+	var screen = main.overlay.get_child(main.overlay.get_child_count() - 1).get_meta("pick_screen")
+	var l: Label = screen._note._text
 	var bad := []
-	for tile: Control in grid.get_children():
-		tile.mouse_entered.emit()
+	for id: String in screen._tiles:
+		screen._look("card:" + id)
 		await process_frame
-		var room: Control = null
-		for l: Label in main.overlay.find_children("*", "Label", true, false):
-			if l.get_parent().name == "TextRoom" and l.is_visible_in_tree():
-				room = l.get_parent()
-				if l.size.y > room.size.y + 1.0:
-					bad.append("%s %d" % [l.text.left(30), l.label_settings.font_size])
-		var panel: Control = room.get_parent().get_parent()
-		var h: float = panel.size.y
-		if panel_h >= 0.0 and not is_equal_approx(h, panel_h):
-			bad.append("panel height %s -> %s" % [panel_h, h])
-		panel_h = h
-		var cut := await _ink_below(room, panel)
-		if cut != "":
-			bad.append("%s: %s" % [tile.get_child(0).get_child(1).text, cut])
-		tile.mouse_exited.emit()
+		var px: int = l.label_settings.font_size
+		if l.label_settings.font.get_multiline_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, l.size.x, px).y > l.size.y + 3.0 or px < (12 if main.phone_layout else 14):
+			bad.append("%s %d" % [id, px])
+	screen._look("")
 	print(("OK   " if bad.is_empty() else "FAIL ") + "%s card texts fit" % tag, "" if bad.is_empty() else " %s" % [bad.slice(0, 5)])
 	if not bad.is_empty():
 		fails += 1
 
 
-## Letters drawn between the bottom of the note's text room and the note's edge, in window
-## pixels: there must be none (a letter there sits on the edge or is cut by it).
-func _ink_below(room: Control, panel: Control) -> String:
-	await RenderingServer.frame_post_draw
-	var img := root.get_texture().get_image()
-	var k := root.get_final_transform()
-	var r := k * _screen_rect(room)
-	var p := k * _screen_rect(panel)
-	var edge := 7.0 * k.get_scale().y            # the hand-drawn outline and its wobble
-	for y in range(int(r.end.y) + 1, int(p.end.y - edge)):
-		for x in range(int(r.position.x), int(r.end.x), 2):
-			var c := img.get_pixel(x, y)
-			if c.r < 0.5 and c.g < 0.42 and c.b < 0.38:
-				return "ink at %d, %d (text room ends at %d, the note at %d)" % [x, y, int(r.end.y), int(p.end.y)]
-	return ""
 
 
 func _screen_rect(c: Control) -> Rect2:

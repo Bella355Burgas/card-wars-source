@@ -123,13 +123,15 @@ func _run() -> void:
 	var opened := [false]
 	main.overlay.child_entered_tree.connect(func(_n): opened[0] = true)
 	var target: Button = edits[0]
-	scroll.scroll_vertical = 0
+	scroll.ensure_control_visible(target)
+	await _wait(0.2)
+	var was := scroll.scroll_vertical
 	var start := _at(target)
 	await _touch(start, true)
-	await _drag(start, Vector2(0, -260))
-	await _touch(start + Vector2(0, -260), false)
+	await _drag(start, Vector2(0, 200))
+	await _touch(start + Vector2(0, 200), false)
 	await _wait(0.4)
-	_check(scroll.scroll_vertical > 0, "a finger moving from «Изменить» scrolls the decks (%d)" % scroll.scroll_vertical)
+	_check(scroll.scroll_vertical < was, "a finger moving from «Изменить» scrolls the decks (%d)" % (scroll.scroll_vertical - was))
 	_check(not opened[0] and _grid("DeckGrid") != null, "and does not open the builder")
 	await _shot("after_drag")
 

@@ -13,6 +13,8 @@ const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 const AILevels = preload("res://scripts/ai/ai_levels.gd")
 const SandboxStart = preload("res://scripts/ui/main/sandbox_start.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
+const PickScreen = preload("res://scripts/ui/main/pick_screen.gd")
+const Meeting = preload("res://scripts/ui/main/meeting.gd")
 
 var m: Main
 var _net_root: Control = null     # the window of mode "net" while it is open
@@ -40,6 +42,12 @@ func show_hero_select(mode: String) -> void:
 		return
 	if mode == "net":
 		close_net()
+	if PickScreen.TITLES.has(mode):
+		var screen := PickScreen.new(self, mode)
+		screen.open()
+		if mode == "net":
+			_net_root = screen.root
+		return
 	var root := m._overlay_root(Color(0.03, 0.02, 0.07, 0.0))
 	if mode == "net":
 		_net_root = root
@@ -663,9 +671,9 @@ func _fit_info_text(l: Label, room: Control) -> void:
 	l.position = Vector2(0, 1)
 
 
-func _hero_select_done(mode: String, picks: Array, randoms: Array) -> void:
-	var heroes := []
-	for i in picks.size():
+## heroes: the picks with the random ones drawn, when that is done already.
+func _hero_select_done(mode: String, picks: Array, randoms: Array, heroes := []) -> void:
+	for i in range(heroes.size(), picks.size()):
 		heroes.append(_random_hero() if randoms[i] else picks[i])
 	if mode == "net":
 		var old := m.my_hero

@@ -64,10 +64,8 @@ func _grid(grid_name: String) -> GridContainer:
 
 
 func _note() -> String:
-	for l: Label in main.overlay.find_children("*", "Label", true, false):
-		if l.get_parent().name == "TextRoom" and l.is_visible_in_tree():
-			return l.text
-	return ""
+	var screen = main.overlay.get_child(main.overlay.get_child_count() - 1).get_meta("pick_screen")
+	return screen._note._text.text
 
 
 func _run() -> void:

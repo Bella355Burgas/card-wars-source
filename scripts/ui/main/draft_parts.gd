@@ -27,6 +27,9 @@ const GROUND := "shader_type canvas_item;
 uniform vec2 size = vec2(1500.0, 950.0);
 uniform float ban : hint_range(0.0, 1.0) = 1.0;
 uniform float flash = 0.0;
+// parts 1, 2 or 3: sides in colours of their own (the light and the deep one of each), 0: the ban and the pick.
+uniform int parts = 0;
+uniform vec3 own[6];
 varying vec2 at;
 void vertex() { at = VERTEX; }
 float tri(float x) { return abs(fract(x) - 0.5) * 2.0; }
@@ -38,6 +41,23 @@ void fragment() {
 	float low = clamp(p.y + 0.5, 0.0, 1.0);
 	vec3 warm_c = mix(mix(vec3(1.0, 0.72, 0.27), vec3(0.93, 0.42, 0.16), low), mix(vec3(0.86, 0.27, 0.22), vec3(0.42, 0.08, 0.18), low), ban);
 	vec3 cold_c = mix(mix(vec3(0.30, 0.66, 0.96), vec3(0.13, 0.32, 0.72), low), mix(vec3(0.42, 0.27, 0.72), vec3(0.16, 0.12, 0.40), low), ban);
+	if (parts > 0) {
+		warm_c = mix(own[0], own[1], low);
+		cold_c = mix(own[2], own[3], low);
+	}
+	if (parts == 1) {
+		cold_c = warm_c;
+		cold = 1.0;
+		d = 9.0;
+	}
+	if (parts == 3) {
+		float third = size.x / size.y / 6.0;
+		d = p.x - edge + third;
+		float d2 = p.x - edge - third;
+		cold = smoothstep(-0.002, 0.002, d);
+		cold_c = mix(cold_c, mix(own[4], own[5], low), smoothstep(-0.002, 0.002, d2));
+		d = abs(d) < abs(d2) ? d : d2;
+	}
 	vec3 c = mix(warm_c, cold_c, cold);
 	float a = atan(p.y + 0.02, p.x) * 11.0 / 3.14159265;
 	float ray = smoothstep(0.42, 0.58, tri(a * 0.5 + mod(TIME, 1000.0) * 0.02));
@@ -78,6 +98,12 @@ static func gray() -> ShaderMaterial:
 	return _gray
 
 
+## The pictures of a deck's lands. Asked for before the drawing: a picture first read inside a
+## _draw comes out white.
+static func land_pics(lands: Array) -> Array:
+	return lands.map(func(t): return load("res://assets/ui/symbol_%s.png" % t))
+
+
 static func pass_mouse(c: Control) -> void:
 	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
@@ -98,6 +124,8 @@ static func write(c: Control, s: String, r: Rect2, px: int, least: int, col: Col
 		lines = [s.substr(0, cut), s.substr(cut + 1)]
 		use = mini(WoodUI.fit_px(f, lines[0], r.size.x, px, 8), WoodUI.fit_px(f, lines[1], r.size.x, px, 8))
 		use = mini(use, int(r.size.y / 2.15))
+	if use < 1:
+		return                           # not placed yet
 	var step := use * 1.0
 	var y := r.get_center().y + use * 0.35 - step * (lines.size() - 1) * 0.56
 	for l: String in lines:
@@ -159,6 +187,16 @@ class Ground extends Control:
 		else:
 			create_tween().tween_method(func(v: float): _mat.set_shader_parameter("ban", v), _mood, ban, 0.6)
 		_mood = ban
+
+	## One, two or three sides, each in the colour of its player.
+	func sides(colors: Array) -> void:
+		var own := PackedVector3Array()
+		for i in 3:
+			var c: Color = colors[mini(i, colors.size() - 1)]
+			for v: Color in [Color.from_hsv(c.h, minf(c.s * 0.95, 0.72), 0.97), Color.from_hsv(c.h, minf(c.s * 1.25, 0.85), 0.52)]:
+				own.append(Vector3(v.r, v.g, v.b))
+		_mat.set_shader_parameter("own", own)
+		_mat.set_shader_parameter("parts", colors.size())
 
 	func hit(much := 1.0) -> void:
 		create_tween().tween_method(func(v: float): _mat.set_shader_parameter("flash", v), 0.5 * much, 0.0, 0.3 * much)
@@ -233,6 +271,7 @@ class Tile extends Button:
 	var nick := ""                  # whose skin of the hero it shows
 	var title := ""
 	var big := false
+	var marks := []                 # [colour, short name] of the players who have taken the hero
 	var _state := ""
 	var _dim := false
 	var _hot := false
@@ -288,6 +327,13 @@ class Tile extends Button:
 			create_tween().tween_property(self, "self_modulate", Color.WHITE, 0.01)
 			for c: Control in [_paper, _art]:
 				c.modulate = Color(0.62, 0.6, 0.68) if dim else Color.WHITE
+
+	func set_marks(list: Array) -> void:
+		if list == marks:
+			return
+		marks = list
+		_paper.queue_redraw()
+		_mark.queue_redraw()
 
 	func _gray(on: bool) -> void:
 		_art.material = Self.gray() if on else null
@@ -359,6 +405,8 @@ class Tile extends Button:
 			ring = NO
 		elif _state == "pick":
 			ring = YES
+		elif not marks.is_empty():
+			ring = marks[0][0]
 		elif _hot and _live:
 			ring = GOLD
 		_paper.draw_colored_polygon(pts, WoodUI.PAPER)
@@ -377,6 +425,17 @@ class Tile extends Button:
 
 	func _draw_mark() -> void:
 		var s := _mark.size
+		var y := 4.0
+		for one: Array in marks:
+			var h := clampf(s.y * 0.2, 20.0, 34.0)
+			var px := int(h * 0.66)
+			var w: float = WoodUI.BOLD.get_string_size(one[1], HORIZONTAL_ALIGNMENT_LEFT, -1, px).x + h * 0.7
+			var tag := PaperBox.outline(Rect2(4.0, y, w, h), h * 0.45, 0.0, 0)
+			_mark.draw_colored_polygon(tag, one[0])
+			tag.append(tag[0])
+			_mark.draw_polyline(tag, WoodUI.INK, 2.5, true)
+			Self.write(_mark, one[1], Rect2(4.0, y, w, h), px, 8, WoodUI.INK)
+			y += h + 3.0
 		if _state == "mark" or _state == "pick":
 			var r := clampf(s.x * 0.12, 11.0, 26.0)
 			Self.draw_badge(_mark, Vector2(s.x - r * 0.75, r * 0.75), r, _state == "pick")

@@ -68,7 +68,7 @@ func _still(name: String, where: Node, change: Callable) -> void:
 		var d := maxf((a.position - b.position).abs()[(a.position - b.position).abs().max_axis_index()],
 			(a.end - b.end).abs()[(a.end - b.end).abs().max_axis_index()])
 		if d > JUMP_PX:
-			bad.append("jump %s «%s» %.0f px %s" % [c.get_class(), _txt(c), d, str(where.get_path_to(c)).right(60)])
+			bad.append("jump %s «%s» %.0f px %s" % [c.get_class(), _txt(c), d, str(where.get_path_to(c)).right(60)] + " %s -> %s" % [a, b])
 	if bad.is_empty():
 		print("OK    still ", name)
 		return
@@ -146,8 +146,7 @@ func _p_lists() -> void:
 	await _wait(0.5)
 	await _check("replays_empty")
 	var list: Node = null
-	for sc in main.overlay.find_children("*", "ScrollContainer", true, false):
-		list = sc.get_child(0)
+	list = main.overlay.find_child("Records", true, false)
 	for ch in list.get_children():
 		ch.queue_free()
 	var over: Control = main.overlay.get_child(main.overlay.get_child_count() - 1)
@@ -406,13 +405,15 @@ func _p_select() -> void:
 		await _check("select_%s" % mode)
 		var over: Control = main.overlay.get_child(main.overlay.get_child_count() - 1)
 		var grid: GridContainer = over.find_child("HeroGrid", true, false)
+		for t in grid.get_children():
+			t.mouse_exited.emit()             # the real pointer may stand on one
 		await _still("select_%s_hover" % mode, over, func():
 			for t in grid.get_children():
 				t.mouse_entered.emit()
 				await process_frame
 				await process_frame
-			for t in grid.get_children():
-				t.scale = Vector2.ONE)      # a tile grows a little under the pointer
+				t.mouse_exited.emit()      # a tile grows a little under the pointer
+			await _wait(0.3))
 		await _still("select_%s_random" % mode, over, func():
 			_button(over, "Случайно").pressed.emit())
 		await _check("select_%s_random" % mode)

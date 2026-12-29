@@ -47,6 +47,9 @@ func _press(text: String) -> bool:
 
 
 func _click(c: Control) -> void:
+	if c is Button:             # a hero (pick_screen.gd); a deck takes the press itself
+		c.pressed.emit()
+		return
 	var e := InputEventMouseButton.new()
 	e.button_index = MOUSE_BUTTON_LEFT
 	e.pressed = true
@@ -103,7 +106,7 @@ func _run() -> void:
 	await _wait(0.5)
 	await _shot("both_picked")
 	_press("В бой!")
-	await _wait(0.6)
+	await _wait(3.2)          # the heroes meet first
 	_check(main._last_heroes == ["ice_king@marceline", "lich@prismo"], "picks %s" % [main._last_heroes])
 
 	# Малыши Финн и Джейк: decks with a creature of attack above 3 stay dim and are not taken.
@@ -119,7 +122,7 @@ func _run() -> void:
 	_click(_grid("DeckGrid").get_child(CardDB.hero_ids().find("marceline")))
 	await _wait(0.6)
 	_press("В бой!")
-	await _wait(0.6)
+	await _wait(3.2)          # the heroes meet first
 	_check(main._last_heroes == ["marceline@baby_finn_and_jake", "finn"], "picks %s" % [main._last_heroes])
 	print("DONE fails=%d" % fails)
 	quit(1 if fails > 0 else 0)

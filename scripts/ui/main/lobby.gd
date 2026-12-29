@@ -10,10 +10,13 @@ const UI = preload("res://scripts/ui/ui_kit.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 const AILevels = preload("res://scripts/ai/ai_levels.gd")
 const FitCenter = preload("res://scripts/ui/fit_center.gd")
+const Parts = preload("res://scripts/ui/main/draft_parts.gd")
+const PickScreen = preload("res://scripts/ui/main/pick_screen.gd")
+const Meeting = preload("res://scripts/ui/main/meeting.gd")
 const Replay = preload("res://scripts/core/replay.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
 const COL_SIDE := 12.0              # a phone: the room at the sides of a column's inside
-const TEAM_LABEL_PHONE := 74.0      # ... and «Команда 1» at the left of its two seats
+const VS_PHONE := 62.0              # ... and «VS» between the two teams
 
 var m: Main
 # Tournament room (Net.tour): the seed of the last game the host started, the game number on the table.
@@ -968,6 +971,10 @@ func start_net_game(seed_value: int, first: int, my_seat: int, heroes: Array, ti
 	await m.ranked.draft.versus_over()
 	if m.game != my_game:
 		return
+	if m.net.tour.is_empty():
+		await _meet([m.seat, 1 - m.seat], [_my_nick() if m.account.nick != "" else "Ты", m._remote_nick if m._remote_nick != "" else "Соперник"])
+		if m.game != my_game:
+			return
 	await m._curtain(first, "Бросаем монетку…", "Ты играешь за: %s, соперник — %s.\nПервым ходит %s%s!%s" % [me,
 		m.game.players[1 - m.seat].name, fname, " — это ты" if first == m.seat else "", timer_text], "Дальше", true)
 	if m.game != my_game:
@@ -1014,6 +1021,14 @@ func start_net_game(seed_value: int, first: int, my_seat: int, heroes: Array, ti
 		return
 	m.board.net_accept = true
 	await m.board.run_engine(func(): await m.game.start_game())
+
+
+## The heroes of an online game meet before the coin (meeting.gd).
+func _meet(seats: Array, names: Array) -> void:
+	var show := Meeting.new(m)
+	show.open("net", seats.map(func(p): return CardDB.pick_of(m.game.players[p].hero, m.game.players[p].hero_card)),
+		seats.map(func(p): return m._seat_nick(p)), names)
+	await show.over()
 
 
 ## The other player's nick on the table (a tournament's or a ranked match's from the room server),
@@ -1242,14 +1257,25 @@ func _show_team_lobby(code: String) -> void:
 	var center := FitCenter.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(center)
+	# The living background of the choice of heroes, as big as the seats need.
+	var window := PanelContainer.new()
+	window.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	center.add_child(window)
+	var ground := Parts.Ground.new()
+	ground.sides(PickScreen.ground(_room_mode()))
+	window.add_child(ground)
+	var inside := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		inside.add_theme_constant_override("margin_" + side, (8 if side in ["left", "right"] else 3) if Phone.active else 30)
+	window.add_child(inside)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 16)
-	center.add_child(v)
+	inside.add_child(v)
 	var head := "%s · комната %s" % ["На троих" if _room_n() == 3 else "2 на 2", code]
 	var phone_row: HBoxContainer = null
 	if Phone.active:
 		# A phone: «Выйти» and «Начать игру» stand in the header, the rest under the seats on one line.
-		v.add_theme_constant_override("separation", 8)
+		v.add_theme_constant_override("separation", 3)
 	else:
 		v.add_child(m._title(head))
 	m._tl_box = VBoxContainer.new()
@@ -1311,42 +1337,41 @@ func _team_lobby_draw() -> void:
 	for ch in m._tl_box.get_children():
 		ch.queue_free()
 	var places: Array = m._tl["places"]
-	if _room_n() == 3 and Phone.active:
-		# A phone is low: the three seats side by side.
+	if _room_n() == 3:
+		# Each for itself: the three seats side by side, each on its colour.
 		var line := HBoxContainer.new()
-		line.add_theme_constant_override("separation", 10)
+		line.alignment = BoxContainer.ALIGNMENT_CENTER
+		line.add_theme_constant_override("separation", 10 if Phone.active else 24)
 		m._tl_box.add_child(line)
 		for gs in 3:
 			var cell := VBoxContainer.new()
 			cell.add_theme_constant_override("separation", 2)
 			line.add_child(cell)
-			var name_l := WoodUI.label("Место %d" % (gs + 1), 20, Main.SLOT_COLORS[gs], 6)
+			var name_l := WoodUI.label("Место %d" % (gs + 1), 20 if Phone.active else 28, Color.WHITE, 7)
 			name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			cell.add_child(name_l)
 			cell.add_child(_team_seat_panel(gs, int(places[gs])))
-	elif _room_n() == 3:
-		# Each for itself: one seat a row.
-		for gs in 3:
-			var row3 := HBoxContainer.new()
-			row3.alignment = BoxContainer.ALIGNMENT_CENTER
-			row3.add_theme_constant_override("separation", 20)
-			m._tl_box.add_child(row3)
-			var label3 := WoodUI.label("Место %d" % (gs + 1), 26, Main.SLOT_COLORS[gs], 6)
-			label3.custom_minimum_size = Vector2(170, 0)
-			row3.add_child(label3)
-			row3.add_child(_team_seat_panel(gs, int(places[gs])))
-	for team in (0 if _room_n() == 3 else 2):
-		var row := HBoxContainer.new()
-		row.alignment = BoxContainer.ALIGNMENT_CENTER
-		row.add_theme_constant_override("separation", 8 if Phone.active else 20)
-		m._tl_box.add_child(row)
-		var label := WoodUI.label(("Команда\n%d" if Phone.active else "Команда %d") % (team + 1), 18 if Phone.active else 26, Main.SLOT_COLORS[team], 6)
-		label.custom_minimum_size = Vector2(TEAM_LABEL_PHONE if Phone.active else 170.0, 0)
-		if Phone.active:
-			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		row.add_child(label)
-		for gs in [team, team + 2]:
-			row.add_child(_team_seat_panel(gs, int(places[gs])))
+	else:
+		# A team on each side, its two seats one under the other.
+		var sides := HBoxContainer.new()
+		sides.alignment = BoxContainer.ALIGNMENT_CENTER
+		sides.add_theme_constant_override("separation", 6 if Phone.active else 14)
+		m._tl_box.add_child(sides)
+		for team in 2:
+			var col := VBoxContainer.new()
+			col.add_theme_constant_override("separation", 4 if Phone.active else 14)
+			sides.add_child(col)
+			if not Phone.active:
+				var label := WoodUI.label("Команда %d" % (team + 1), 28, Color.WHITE, 7)
+				label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				col.add_child(label)
+			for gs in [team, team + 2]:
+				col.add_child(_team_seat_panel(gs, int(places[gs])))
+			if team == 0:
+				var vs := Parts.Versus.new()
+				vs.custom_minimum_size = Vector2.ONE * (VS_PHONE if Phone.active else 110.0)
+				vs.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				sides.add_child(vs)
 	if m._tl_start != null and is_instance_valid(m._tl_start):
 		var missing := _team_missing()
 		m._tl_start.disabled = missing != ""
@@ -1369,13 +1394,15 @@ func _team_seat_panel(gs: int, r: int) -> Control:
 	var panel := PanelContainer.new()
 	var me: bool = r >= 0 and r == m.net.seat_no
 	var picked: bool = int(m._tl.get("pick", -1)) == gs
-	var sb := WoodUI.inset(gs + 30, 10, 8)
+	var sb := WoodUI.paper(Color(0.12, 0.04, 0.12, 0.62 if me or picked else 0.45), 8.0, gs + 30, 2.5, Color(0.16, 0.06, 0.14, 0.75))
+	sb.radius = 18.0
+	sb.content_margin_left = 10
 	if me or picked:
-		sb.line = WoodUI.GOLD if picked else Main.SLOT_COLORS[0]
+		sb.line = WoodUI.GOLD if picked else Color.WHITE
 		sb.line_width = 4.0
 	sb.content_margin_right = 12
 	panel.add_theme_stylebox_override("panel", sb)
-	panel.custom_minimum_size = Vector2(560, 176) * WoodUI.font_scale      # the same with a hero and without
+	panel.custom_minimum_size = Vector2(560 if _room_n() == 4 else 530, 176) * WoodUI.font_scale      # the same with a hero and without
 	if Phone.active:
 		_phone_seat(panel, gs, r, me)
 		return panel
@@ -1386,9 +1413,10 @@ func _team_seat_panel(gs: int, r: int) -> Control:
 	var pick: String = String(m._tl["heroes"].get(r, "")) if r >= 0 else String(m._tl["ai_heroes"][gs])
 	var valid := CardDB.valid_loadout(pick)
 	if valid:
-		h.add_child(m._hero_card_rect(CardDB.loadout_card(pick), Vector2(96, 132)))
+		h.add_child(_seat_photo(pick, r, me, 116.0))
 	var col := VBoxContainer.new()
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(col)
 	var who: String = "ИИ · " + AILevels.level(m._tl["levels"][gs])["name"] if r < 0 else String(m._tl["nicks"].get(r, "Игрок"))
 	if me:
@@ -1400,6 +1428,8 @@ func _team_seat_panel(gs: int, r: int) -> Control:
 		col.add_child(WoodUI.label("Колода: " + CardDB.hero(deck)["name"], 18, UI.CREAM, 4, UI.UI_FONT))
 	else:
 		col.add_child(WoodUI.label("выбирает героя…", 20, UI.CREAM, 4, UI.UI_FONT))
+	for l in col.get_children():
+		WoodUI.fit_text(l)             # a long nick: smaller letters, the seat keeps its width
 	if m.net.is_host:
 		var ctl := HBoxContainer.new()
 		ctl.add_theme_constant_override("separation", 6)
@@ -1425,24 +1455,45 @@ func _team_seat_panel(gs: int, r: int) -> Control:
 	return panel
 
 
+## The hero of a seat as a photo, in the picture its player has for it.
+func _seat_photo(pick: String, r: int, me: bool, high: float) -> Control:
+	var box := PanelContainer.new()
+	box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var paper := WoodUI.paper(WoodUI.PAPER, 4.0, r + 7, 2.0)
+	paper.radius = 9.0
+	box.add_theme_stylebox_override("panel", paper)
+	var card := CardDB.loadout_card(pick)
+	if CardDB.is_no_hero(pick) or not CardDB.has_hero_card(card):
+		var none := m._hero_card_rect(card, Vector2(high * Parts.ASPECT, high))
+		box.add_child(none)
+		return box
+	var art := Parts.Art.new()
+	art.radius = 6.0
+	art.custom_minimum_size = Vector2(floorf(high * Parts.ASPECT), high)
+	art.show_hero(card, (_my_nick() if me else String(m._tl["nicks"].get(r, ""))) if r >= 0 else "")
+	box.add_child(art)
+	return box
+
+
 ## A seat on a phone: the card, two lines of text, the buttons (a finger high) under them. Two seats
 ## or three stand in a row, together as wide as the screen.
 func _phone_seat(panel: PanelContainer, gs: int, r: int, me: bool) -> void:
 	var three := _room_n() == 3
 	var room := FitCenter.safe_rect(m).size.x
-	var w := floorf((minf(room, 1080.0) - 20.0) / 3.0 if three else (minf(room, 1100.0) - TEAM_LABEL_PHONE - 16.0) / 2.0)
+	var w := floorf((minf(room, 1080.0) - 20.0) / 3.0 if three else (minf(room, 1100.0) - VS_PHONE - 12.0) / 2.0)
 	panel.custom_minimum_size = Vector2(w, 0)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 9)
+	box.add_theme_constant_override("separation", 4)
 	panel.add_child(box)
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 10)
-	head.custom_minimum_size.y = 72.0
+	head.custom_minimum_size.y = 68.0
 	box.add_child(head)
 	var pick: String = String(m._tl["heroes"].get(r, "")) if r >= 0 else String(m._tl["ai_heroes"][gs])
 	var valid := CardDB.valid_loadout(pick)
 	if valid:
-		head.add_child(m._hero_card_rect(CardDB.loadout_card(pick), Vector2(50, 69)))
+		head.add_child(_seat_photo(pick, r, me, 60.0))
 	var col := VBoxContainer.new()
 	col.alignment = BoxContainer.ALIGNMENT_CENTER
 	col.add_theme_constant_override("separation", 0)
@@ -1721,6 +1772,11 @@ func start_team_net_game(d: Dictionary) -> void:
 		coin = "Ты играешь за: %s, напарник — %s.\nСоперники: %s.\nПервым ходит %s.%s" % [
 			m.game.players[m.seat].name, m.game.players[(m.seat + 2) % 4].name, m.game.side_name(1 - m.game.team(m.seat)),
 			m.game.players[first].name, timer_text]
+	# We stand first: in 2 на 2 our partner is two seats further.
+	var order: Array = range(n).map(func(i): return (m.seat + i) % n)
+	await _meet(order, order.map(func(gs): return "ИИ" if int(places[gs]) < 0 else String(m._tl["nicks"].get(int(places[gs]), "Игрок"))))
+	if m.game != my_game:
+		return
 	await m._curtain(first, "Бросаем монетку…", coin, "Дальше", true)
 	if m.game != my_game:
 		return

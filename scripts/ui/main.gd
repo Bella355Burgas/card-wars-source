@@ -46,6 +46,7 @@ const TouchInput = preload("res://scripts/ui/touch_input.gd")
 const FitCenter = preload("res://scripts/ui/fit_center.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
 const HeroSelect = preload("res://scripts/ui/main/hero_select.gd")
+const Replays = preload("res://scripts/ui/main/replays.gd")
 const ModeArt = preload("res://scripts/ui/main/mode_art.gd")
 const TrainMenu = preload("res://scripts/ui/main/train_menu.gd")
 const Lobby = preload("res://scripts/ui/main/lobby.gd")
@@ -187,6 +188,7 @@ var _link_attempt := 0
 
 # The parts of this screen in their own files (scripts/ui/main/): their functions, this state.
 var hero_select := HeroSelect.new(self)
+var replays := Replays.new(self)
 var train_menu := TrainMenu.new(self)
 var lobby := Lobby.new(self)
 var watch := Watch.new(self)
@@ -1587,6 +1589,8 @@ func _start_seats_game(mode: String, heroes: Array) -> void:
 	game.journal = []
 	_new_board()
 	board.enable_seats(agents, people)
+	if people == [0]:
+		_own_seat(0)
 	board.handoff_needed.connect(_on_handoff)
 	board.set_hands_hidden(true)
 	var fname: String = game.players[first].name
@@ -2287,92 +2291,11 @@ func show_replays() -> void:
 	_close_play_menu()
 	if _overlay_open:
 		return
-	var root := _overlay_root(Color(0.03, 0.02, 0.07, 0.88))
-	var center := FitCenter.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.add_child(center)
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", _panel_box())
-	center.add_child(panel)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 16)
-	panel.add_child(v)
-	var open := WoodUI.button("Открыть файл", UI.BLUE, 26, Vector2(280, 62))
-	var back := WoodUI.button("Назад", UI.PURPLE, 26, Vector2(220, 62))
-	var scroll := ScrollContainer.new()
-	if phone_layout:
-		# A phone: both buttons in the header, the list takes the rest of the screen.
-		v.add_theme_constant_override("separation", 10)
-		for b in [open, back]:
-			b.custom_minimum_size.x = 220.0
-			WoodUI.fit_text(b)
-		var head := _phone_header("Реплеи", back, open)
-		v.add_child(head)
-		scroll.custom_minimum_size = Vector2(room_w(1120.0),
-			FitCenter.safe_rect(self).size.y - 38.0 - head.get_combined_minimum_size().y)
-	else:
-		v.add_child(_title("Реплеи"))
-		scroll.custom_minimum_size = Vector2(room_w(1120.0 * WoodUI.font_scale), 620)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	v.add_child(scroll)
-	var list := VBoxContainer.new()
-	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	list.add_theme_constant_override("separation", 10)
-	scroll.add_child(list)
-	var saved := Replay.saved()
-	if saved.is_empty():
-		var empty := WoodUI.label("Пока нет записей", 28, UI.CREAM, 6, UI.UI_FONT)
-		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		list.add_child(empty)
-	for item in saved:
-		list.add_child(_replay_row(root, item["data"]))
-	open.pressed.connect(func():
-		FileDialogs.open_file(self, "Открыть реплей", ["*.%s ; Реплей" % Replay.EXT], func(path: String):
-			_close_overlay(root)
-			open_file(path)))
-	back.pressed.connect(func():
-		_close_overlay(root)
-		_back_to_play())
-	if not phone_layout:
-		var buttons := HBoxContainer.new()
-		buttons.alignment = BoxContainer.ALIGNMENT_CENTER
-		buttons.add_theme_constant_override("separation", 20)
-		v.add_child(buttons)
-		buttons.add_child(open)
-		buttons.add_child(back)
-	_pop_in(v)
+	replays.show()
 
 
 func _replay_row(list_root: Control, d: Dictionary) -> Control:
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", WoodUI.inset(str(d.get("date", "")).hash() % 50, 18, 8))
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 14)
-	panel.add_child(row)
-	var col := VBoxContainer.new()
-	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(col)
-	var title := WoodUI.label(Replay.title(d), 28, Color.WHITE, 6)
-	WoodUI.fit_text(title, Phone.FONT_MIN, 2 if phone_layout else 1, 20)
-	col.add_child(title)
-	var mode_name: String = MODE_NAMES.get(d.get("mode", ""), "")
-	if AILevels.ids().has(d.get("level")):
-		mode_name += " · " + AILevels.level(d["level"])["name"].to_lower()
-	var sub := "%s · %s · %s · ходов: %d" % [_replay_date(d), mode_name, Replay.result(d), int(d.get("turns", 0))]
-	var sub_l := WoodUI.label(sub, 20, UI.CREAM, 4, UI.UI_FONT)
-	WoodUI.fit_text(sub_l, Phone.CAPTION_MIN)
-	col.add_child(sub_l)
-	var watch := WoodUI.button("Смотреть", UI.GREEN, 24, Vector2(170, 56))
-	watch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	watch.pressed.connect(func():
-		_close_overlay(list_root)
-		start_replay(d))
-	row.add_child(watch)
-	var to_file := WoodUI.button("В файл", UI.ORANGE, 24, Vector2(150, 56))
-	to_file.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	to_file.pressed.connect(func(): _export_replay(d))
-	row.add_child(to_file)
-	return panel
+	return replays.row(list_root, d)
 
 
 ## "14.10 13:05" from the replay's "2026-10-14 13:05".
@@ -2402,7 +2325,7 @@ func start_replay(data: Dictionary) -> void:
 	board.replay_turns.connect(_show_replay_turns)
 	var mode_name := str(MODE_NAMES.get(data.get("mode", ""), "запись"))
 	var line := "%s, %s" % [mode_name.left(1).to_upper() + mode_name.substr(1), _replay_date(data)]
-	await _curtain(view, "Реплей", "%s\n%s" % [Replay.title(data), line], "Смотреть")
+	await replays.countdown("%s · %s" % [Replay.title(data), line])
 	if game != my_game:
 		return
 	board.start_replay()

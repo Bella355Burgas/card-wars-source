@@ -12,19 +12,35 @@ const TrainParts = preload("res://scripts/ui/main/train_parts.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
 const Leaderboard = preload("res://scripts/ui/main/leaderboard.gd")
 const RankDraft = preload("res://scripts/ui/main/rank_draft.gd")
+const RankBubbles = preload("res://scripts/ui/main/rank_bubbles.gd")
+const RankArena = preload("res://scripts/ui/main/rank_arena.gd")
+const RankBanner = preload("res://scripts/ui/main/rank_banner.gd")
+const RankFights = preload("res://scripts/ui/main/rank_fights.gd")
+const Avatar = preload("res://scripts/net/avatar.gd")
 
 const RANK_COLORS := [Color(0.85, 0.55, 0.32), Color(0.78, 0.82, 0.88), Color(1.0, 0.8, 0.3), Color(0.5, 0.88, 1.0)]
 const GREY := Color(0.5, 0.5, 0.52)
 const ALL_RANKS := "Игра со всеми рангами"
 const ALL_RANKS_HINT := "Соперник найдётся быстрее, но может быть сильнее.
 Победа над старшим рангом даёт больше очков, поражение отнимает меньше."
+const BUBBLES_ASK := {"op": "r_top", "n": 20}   # the top for the bubbles (rows of one game drop out)
+const BUBBLES_EVERY := 60.0           # seconds between two asks while the rank window is open
+const BUBBLES_RETRY := 5.0            # seconds to the next ask while none has been answered
+const LIVE_ASK := {"op": "r_live"}     # the ranked games that go on: _live_loop
+const LIVE_EVERY := 4.0               # seconds between two asks
+const LIVE_RETRY := 60.0              # a server that does not know r_live yet
 
 var m: Main
 var _root: Control = null           # the rank window or the quick game window
 var _rank_ui := {}                  # its labels: "name", "bar", "points", "record", "season", "find", "soon"
-var _search: Control = null         # the search overlay
-var _search_kind := ""              # "rank", or "q2" / "q3" / "q4" (the quick game of so many players)
+var _bubbles: RankBubbles = null    # the top 10 floating behind the rank window (rank_bubbles.gd)
+var _fights: RankFights = null      # the ranked games of now on its arena (rank_fights.gd)
+# The search goes on in the open window, where it was started: the chat, the leaderboard and the bubbles
+# stay free meanwhile. The window closed in any way (or a game started) stops it.
+var _plate: Control = null          # what tells of the search: say(found, seconds), take_off()
+var _search_kind := ""              # "" none, "rank", or "q2" / "q3" / "q4" (the quick game of so many players)
 var _search_t0 := 0
+var _search_no := 0                 # which search it is, for its clock
 var _search_found := false          # quick game: the others wait for the host's room
 var draft: RankDraft                # the bans and the pick of a ranked match
 
@@ -42,7 +58,7 @@ func _init(main: Main) -> void:
 func setup() -> void:
 	m.social.matchmaking.connect(_on_matchmaking)
 	m.social.changed.connect(func():
-		if _search != null and not m.social.link_up:
+		if _search_kind != "" and not m.social.link_up:
 			_close_search()
 			m.social_ui.toast("Нет связи с сервером", [], 3.0))
 
@@ -78,159 +94,200 @@ func _need_account() -> bool:
 	return true
 
 
-func _window(title: String) -> VBoxContainer:
-	var root: Control = m._overlay_root(Color(0.02, 0.01, 0.05, 0.75))
-	_root = root
-	var center := FitCenter.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.add_child(center)
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", m._panel_box())
-	center.add_child(panel)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 18)
-	panel.add_child(v)
-	# A phone: «Назад» in the header, the height goes to the window's own things.
-	v.add_child(m._phone_header(title, _make_back()) if Phone.active else m._title(title))
-	return v
-
-
 func _close_window() -> void:
+	_stop_search()
 	if _root != null and is_instance_valid(_root):
 		m._close_overlay(_root)
 	_root = null
 	_rank_ui = {}
+	_bubbles = null
+	_fights = null
 
 
-func _make_back() -> Button:
-	var back := WoodUI.button("Назад", WoodUI.BACK, 28, Vector2(220, 62))
-	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	back.pressed.connect(func():
-		_close_window()
-		m._back_to_play())
-	return back
-
-
-## The back button under the window (a phone has it in the header).
-func _back_button(v: Control) -> void:
-	if not Phone.active:
-		v.add_child(_make_back())
-
-
+## The arena of the Combatarium in the window: two banners over it («Найти соперника» and «Скоро»), the
+## board with our rank between them, the ranked games of now as fights on the sand, the top 10 as soap
+## bubbles around it (on a phone at its two sides).
 func show_rank() -> void:
 	if _need_account():
 		return
-	var v := _window("Рейтинг")
-	var name_l := WoodUI.label("…", 48, Color.WHITE, 10)
-	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(name_l)
+	var root := m._overlay_root(Color(0.02, 0.01, 0.05, 0.75))
+	_root = root
+	var ph := Phone.active
+	var win := Control.new()
+	win.mouse_filter = Control.MOUSE_FILTER_PASS
+	root.add_child(win)
+	var arena := RankArena.new()
+	win.add_child(arena)
+	_bubbles = RankBubbles.new()
+	_bubbles.inside = ph
+	_bubbles.my_nick = m.account.nick
+	_bubbles.blocked = func(p: Vector2) -> bool: return _top_overlay() != root or _under_social(p)
+	_fights = RankFights.new()
+	_bubbles.front = _fights
+	_fights.bubbles = _bubbles
+	_fights.arena = arena
+	if ph:
+		win.add_child(_bubbles)
+		_bubbles.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	else:
+		root.add_child(_bubbles)
+		_bubbles.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_bubbles.shade = root.get_child(0)
+		root.move_child(_bubbles, 1)              # over the shade, under the window
+
+	var idle := WoodUI.label_fixed("Арена ждёт бойцов", 26, Color("#8a4d2e"), 0)
+	idle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	idle.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	idle.modulate.a = 0.0
+	win.add_child(idle)
+	_fights.idle = idle
+
+	var board := RankArena.picture("board")
+	win.add_child(board)
+	var name_l := WoodUI.label_fixed("…", 36 if ph else 46, Color.WHITE, 10)
 	var bar := ProgressBar.new()
-	bar.custom_minimum_size = Vector2(520, 26) * WoodUI.font_scale
 	bar.show_percentage = false
-	bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0.1, 0.07, 0.05, 0.8)
+	bg.bg_color = Color(0.09, 0.03, 0.12, 0.9)
 	bg.set_corner_radius_all(10)
+	bg.border_color = WoodUI.INK
+	bg.set_border_width_all(3)
 	var fill := StyleBoxFlat.new()
 	fill.bg_color = UI.GREEN
 	fill.set_corner_radius_all(10)
+	fill.border_color = WoodUI.INK
+	fill.set_border_width_all(3)
 	bar.add_theme_stylebox_override("background", bg)
 	bar.add_theme_stylebox_override("fill", fill)
-	v.add_child(bar)
-	var pts := WoodUI.label("", 24, UI.CREAM, 5, UI.UI_FONT)
-	pts.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(pts)
-	var rec := WoodUI.label("", 24, UI.CREAM, 5, UI.UI_FONT)
-	rec.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(rec)
-	var season := WoodUI.label("", 24, Color(1, 0.85, 0.5), 5, UI.UI_FONT)
-	season.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(season)
+	var small := 17 if ph else 21
+	var pts := WoodUI.label_fixed("", small, UI.CREAM, 5, UI.UI_FONT)
+	var rec := WoodUI.label_fixed("", small, UI.CREAM, 5, UI.UI_FONT)
+	var season := WoodUI.label_fixed("", small, Color(1, 0.85, 0.5), 5, UI.UI_FONT)
+	for c: Control in [name_l, bar, pts, rec, season]:
+		win.add_child(c)
+		if c is Label:
+			c.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			c.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
-	var cols := HBoxContainer.new()
-	cols.alignment = BoxContainer.ALIGNMENT_CENTER
-	cols.add_theme_constant_override("separation", 30)
-	v.add_child(cols)
-	var ready_col := VBoxContainer.new()
-	ready_col.add_theme_constant_override("separation", 10)
-	cols.add_child(ready_col)
-	var rl := WoodUI.label("Готовые колоды с героями", 26, Color.WHITE, 6, UI.UI_FONT)
-	rl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ready_col.add_child(rl)
-	var find := WoodUI.button("Найти соперника", UI.GREEN, 28, Vector2(340, 70))
+	var find := RankBanner.make("Готовые колоды с героями", "Найти соперника", true)
 	find.pressed.connect(_find_rank)
-	ready_col.add_child(find)
+	win.add_child(find)
+	var soon := RankBanner.make("Свои колоды", "Скоро", false)
+	win.add_child(soon)
+
+	# A note on a paper over the sand's lower edge: the hint of the box, the word about «Скоро».
+	var note := PanelContainer.new()
+	note.add_theme_stylebox_override("panel", WoodUI.card(WoodUI.PAPER, 12.0, 9))
+	note.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var note_l := WoodUI.label_fixed("", 17 if ph else 20, WoodUI.INK, 0, UI.UI_FONT)
+	note_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	note_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.add_child(note_l)
+	note.hide()
+	var tell := func(t: String):
+		note.visible = t != ""
+		note.set_meta("t0", Time.get_ticks_msec())
+		if t == "":
+			return
+		note_l.text = t
+		note_l.custom_minimum_size.x = minf(560.0, WoodUI.text_width(note_l, t) + 4.0)
+		# The label knows its height only when it has got its width: a frame later.
+		note.modulate.a = 0.0
+		await m.get_tree().process_frame
+		if not is_instance_valid(note) or not note.visible:
+			return
+		note.reset_size()
+		note.modulate.a = 1.0
+		var foot: Vector2 = note.get_meta("foot", Vector2.ZERO)
+		note.position = (foot - Vector2(note.size.x * 0.5, note.size.y)).floor()
+		var t0: int = note.get_meta("t0")
+		await m.get_tree().create_timer(6.0).timeout
+		if is_instance_valid(note) and int(note.get_meta("t0")) == t0:
+			note.hide()
+	soon.pressed.connect(func(): tell.call("Этот режим станет доступен в будущих обновлениях"))
+
 	# «Игра со всеми рангами»: the server matches this one with any rank; a hint by a hover or a tap.
-	var all_ranks: Button = m.lobby._check_button(ALL_RANKS, m._load_setting("rank", "all", false))
-	all_ranks.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	ready_col.add_child(all_ranks)
-	var hint := WoodUI.label("", 20, Color(1, 0.85, 0.5), 5, UI.UI_FONT)
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# «Игра со всеми рангами» is a lever: a picture for each of its two ends.
+	var all_ranks := RankArena.button("lever0", ALL_RANKS, 19 if ph else 23, 0.33, 0.97, "lever1")
+	all_ranks.set_pressed_no_signal(m._load_setting("rank", "all", false))
+	win.add_child(all_ranks)
 	all_ranks.toggled.connect(func(on: bool):
 		m._save_setting("rank", "all", on)
-		hint.text = ALL_RANKS_HINT)
-	all_ranks.mouse_entered.connect(func(): hint.text = ALL_RANKS_HINT)
-	all_ranks.mouse_exited.connect(func(): hint.text = "")
+		tell.call(ALL_RANKS_HINT))
+	all_ranks.mouse_entered.connect(func(): tell.call(ALL_RANKS_HINT))
+	all_ranks.mouse_exited.connect(func(): tell.call(""))
 	# «Лидерборд»: every player of the season by place (leaderboard.gd), over this window.
-	var top := WoodUI.button("Лидерборд", UI.ORANGE, 28, Vector2(340, 70))
+	var top := RankArena.button("lead", "Лидерборд", 24 if ph else 30, 0.2, 0.82)
 	top.pressed.connect(leaderboard.show)
-	ready_col.add_child(top)
-	var own_col := VBoxContainer.new()
-	own_col.add_theme_constant_override("separation", 10)
-	cols.add_child(own_col)
-	var ol := WoodUI.label("Свои колоды", 26, Color.WHITE, 6, UI.UI_FONT)
-	ol.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	own_col.add_child(ol)
-	var soon_btn := WoodUI.button("Скоро", GREY, 28, Vector2(340, 70))
-	own_col.add_child(soon_btn)
-	var soon := WoodUI.label("", 22, Color(1, 0.85, 0.5), 5, UI.UI_FONT)
-	soon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	soon.custom_minimum_size = Vector2(0, 34)
-	v.add_child(soon)
-	# The hint comes and goes under the pointer: its place is there from the start.
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.custom_minimum_size = Vector2(m.room_w(860.0 * WoodUI.font_scale), WoodUI.lines_height(hint, 2))
-	v.add_child(hint)
-	v.move_child(hint, soon.get_index())
-	if Phone.active:
-		# A phone is low: the rank at the left, the buttons, the box and its hint at the right.
-		v.add_theme_constant_override("separation", 10)
-		name_l.label_settings.font_size = 40
-		# As wide as the screen and no more: a wider window would be scaled down with its buttons.
-		var wide := m.room_w(1090.0)
-		var bw := clampf((wide - 30.0 - 300.0 - 16.0) * 0.5, 240.0, 340.0)
-		var right_w := bw * 2.0 + 16.0
-		cols.add_theme_constant_override("separation", 16)
-		for c: Control in [rl, ol, find, all_ranks, top, soon_btn]:
-			c.custom_minimum_size.x = bw
-			WoodUI.fit_text(c)
-		for c: Control in [name_l, bar, pts, rec, season]:
-			c.custom_minimum_size.x = minf(400.0, wide - 30.0 - right_w)
-			if c is Label:
-				WoodUI.fit_text(c)
-		var split := HBoxContainer.new()
-		split.add_theme_constant_override("separation", 30)
-		split.alignment = BoxContainer.ALIGNMENT_CENTER
-		v.add_child(split)
-		v.move_child(split, name_l.get_index())
-		var left := VBoxContainer.new()
-		left.add_theme_constant_override("separation", 10)
-		left.alignment = BoxContainer.ALIGNMENT_CENTER
-		split.add_child(left)
-		var right := VBoxContainer.new()
-		right.add_theme_constant_override("separation", 6)
-		split.add_child(right)
-		for c: Control in [name_l, bar, pts, rec, season]:
-			c.reparent(left, false)
-		for c: Control in [cols, hint, soon]:
-			c.reparent(right, false)
-		hint.label_settings.font_size = 20       # three lines of it fit at any size of letters
-		hint.custom_minimum_size = Vector2(right_w, WoodUI.lines_height(hint, 3))
-		soon.visible = false          # its line comes in the hint's place
-		soon = hint
-	soon_btn.pressed.connect(func(): soon.text = "Этот режим станет доступен в будущих обновлениях")
-	_back_button(v)
-	_rank_ui = {"name": name_l, "bar": bar, "points": pts, "record": rec, "season": season, "find": find}
+	win.add_child(top)
+	var back := WoodUI.button("Назад", WoodUI.BACK, 20 if ph else 26, Vector2(150, 58), false)
+	back.pressed.connect(func():
+		_close_window()
+		m._back_to_play())
+	win.add_child(back)
+	var chat: Button = null
+	if ph:
+		# A phone hides the corner button under a window: the chat has its own one here.
+		chat = WoodUI.button("Чат", UI.PURPLE, 20, Vector2(130, 58), false)
+		chat.pressed.connect(func(): m.social_ui.show_panel("chat"))
+		win.add_child(chat)
+	win.add_child(note)
+	if ph:
+		win.add_child(_fights)
+	else:
+		root.add_child(_fights)
+	_fights.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var title := RankArena.title(win, "Рейтинг")
+	win.move_child(title[0], board.get_index())
+
+	var middle := Control.new()                    # a phone: the bubbles stay out of it
+	middle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	win.add_child(middle)
+	win.move_child(middle, 0)
+	var walls: Array = [middle, back, chat] if ph else ([m.social_ui.pill] if m.social_ui != null else [])
+	_bubbles.walls = func() -> Array: return _bubble_walls(win, _bubbles, walls)
+	root.set_meta("search", func(_kind: String) -> Control: return find.start(_stop_search))
+	scene_window(root, win, Vector2(1030, 790), func(sz: Vector2):
+		var x := sz.x * 0.5
+		RankArena.lay_title(title, x)
+		if ph:
+			arena.lay(sz, Vector2(x, maxf(368.0, sz.y - 172.0)))
+			TrainParts.put(back, 10.0, 10.0, 150.0, 58.0)
+			TrainParts.put(chat, sz.x - 140.0, 10.0, 130.0, 58.0)
+			TrainParts.put(board, x - 178.0, 14.0, 356.0, 191.0)
+			# The points stand on the bar: a phone has room for one line less.
+			var y := 50.0
+			for q: Array in [[name_l, 38.0], [bar, 28.0], [rec, 25.0], [season, 25.0]]:
+				var in_ := 40.0 if q[0] == bar else 24.0
+				TrainParts.put(q[0], x - 178.0 + in_, y, 356.0 - in_ * 2.0, q[1])
+				y += q[1]
+			TrainParts.put(pts, x - 146.0, bar.position.y - 1.0, 292.0, 28.0)
+			TrainParts.put(find, x - 358.0, 8.0, 172.0, 251.0)
+			TrainParts.put(soon, x + 186.0, 8.0, 172.0, 251.0)
+			TrainParts.put(all_ranks, x - 326.0, sz.y - 91.0, 326.0, 75.0)
+			TrainParts.put(top, x + 14.0, sz.y - 90.0, 298.0, 73.7)
+			TrainParts.put(middle, x - 358.0, 0.0, 716.0, sz.y)
+			note.set_meta("foot", Vector2(x, sz.y - 96.0))
+		else:
+			arena.lay(sz, Vector2(x, 505.0))
+			TrainParts.put(board, x - 230.0, 18.0, 460.0, 247.0)
+			var y := 74.0
+			for q: Array in [[name_l, 54.0], [bar, 24.0], [pts, 28.0], [rec, 28.0], [season, 28.0]]:
+				var in_ := 62.0 if q[0] == bar else 30.0
+				TrainParts.put(q[0], x - 230.0 + in_, y, 460.0 - in_ * 2.0, q[1])
+				y += q[1] + (4.0 if q[0] == bar else 0.0)
+			TrainParts.put(find, 26.0, 14.0, 214.0, 312.0)
+			TrainParts.put(soon, sz.x - 240.0, 14.0, 214.0, 312.0)
+			TrainParts.put(all_ranks, x - 402.0, 626.0, 400.0, 92.0)
+			TrainParts.put(top, x + 20.0, 626.0, 372.0, 92.0)
+			TrainParts.put(back, x - 120.0, 722.0, 240.0, 56.0)
+			note.set_meta("foot", Vector2(x, 618.0))
+		TrainParts.put(idle, x - 200.0, arena.middle().y - 22.0, 400.0, 44.0)
+		for c: Control in [name_l, pts, rec, season]:
+			WoodUI.fit_text(c))
+	_rank_ui = {"all": all_ranks, "name": name_l, "bar": bar, "points": pts, "record": rec, "season": season, "find": find}
+	_bubbles_loop(root)
+	_live_loop(root)
 	if not m.social.rank.is_empty():
 		_fill_rank(m.social.rank)
 	var answer: Dictionary = await m.social.ask({"op": "r_me"})
@@ -238,9 +295,116 @@ func show_rank() -> void:
 		_fill_rank(answer)
 
 
+## The ranked games that go on now, for the arena:
+##   -> {"op": "r_live"}
+##   <- {"op": "r_live", "games": [{"id", "p": [{"nick", "av", "rb", "col"}, {...}], "win"}, ...]}
+## "win": absent while the game goes on; 0 or 1 (who of "p" won), -1 (nobody) for some seconds after its
+## end. A server without r_live does not answer: the arena is empty then, asked again once a minute.
+func _live_loop(root: Control) -> void:
+	while root == _root and is_instance_valid(root):
+		var pause := LIVE_EVERY
+		if not leaderboard.is_open():
+			var answer: Dictionary = await m.social.ask(LIVE_ASK)
+			if root != _root or not is_instance_valid(root):
+				return
+			if answer.get("op") == "r_live":
+				live_from(answer)
+			else:
+				pause = LIVE_RETRY
+		await m.get_tree().create_timer(pause).timeout
+
+
+## The answer of r_live to the arena of the open rank window; what is not as it should be is left out.
+func live_from(answer: Dictionary) -> void:
+	if _fights == null or not is_instance_valid(_fights):
+		return
+	var games := []
+	var people := []
+	var list = answer.get("games")
+	for g in (list if list is Array else []):
+		if not g is Dictionary or not g.get("p") is Array or g["p"].size() != 2 or games.size() >= 40:
+			continue
+		var two := []
+		for p in g["p"]:
+			if p is Dictionary and String(p.get("nick", "")) != "":
+				two.append({"nick": String(p["nick"]).left(24), "av": String(p.get("av", "")), "rb": p.get("rb") == true, "col": String(p.get("col", ""))})
+		if two.size() == 2 and two[0]["nick"] != two[1]["nick"]:
+			games.append({"id": str(g.get("id", "")), "p": two, "win": clampi(int(g["win"]), -1, 1) if g.has("win") else -2})
+			people.append_array(two)
+	_fights.set_games(games)
+	var b := _bubbles
+	await Avatar.fetch(m.get_tree(), m.net.relay_url, people)
+	if is_instance_valid(b):
+		b.refresh_textures()
+
+
+## What the bubbles bounce off, in their own place: the window; on a phone, where they are in it, what
+## stands in its middle and the buttons beside it.
+func _bubble_walls(win: Control, bubbles: Control, more: Array) -> Array:
+	if not is_instance_valid(win) or not is_instance_valid(bubbles):
+		return []
+	var to := bubbles.get_global_transform().affine_inverse()
+	var out := [to * (win.get_global_transform() * Rect2(Vector2.ZERO, win.size))] if not Phone.active else []
+	for c: Control in more:
+		if is_instance_valid(c) and c.is_visible_in_tree():
+			out.append(to * c.get_global_rect())
+	return out
+
+
+## The top for the bubbles: asked when the window opens and every BUBBLES_EVERY seconds while it is
+## open (the leaderboard window over it brings its own table: bubbles_from).
+func _bubbles_loop(root: Control) -> void:
+	var tree := m.get_tree()
+	var have := false
+	while root == _root and is_instance_valid(root):
+		if not leaderboard.is_open():
+			var answer: Dictionary = await m.social.ask(BUBBLES_ASK)
+			if root != _root or not is_instance_valid(root):
+				return
+			if answer.get("op") == "r_top":
+				have = true
+				bubbles_from(Leaderboard.table(answer))
+		# No answer yet (the link was down or slow): again soon, then once a minute.
+		await tree.create_timer(BUBBLES_EVERY if have else BUBBLES_RETRY).timeout
+
+
+## The window on top of all (closing ones, which take no clicks, do not count).
+func _top_overlay() -> Control:
+	for i in range(m.overlay.get_child_count() - 1, -1, -1):
+		var c := m.overlay.get_child(i) as Control
+		if c != null and c.visible and c.mouse_filter != Control.MOUSE_FILTER_IGNORE and not c.is_queued_for_deletion():
+			return c
+	return null
+
+
+## Whether the panel of the chat, a profile or a note of it lies at this point of the screen.
+func _under_social(p: Vector2) -> bool:
+	var s: Control = m.social_ui
+	if s._profile != null and is_instance_valid(s._profile):
+		return true
+	return ([s._panel] + s._toasts.get_children()).any(func(c: Control) -> bool:
+		return c.is_visible_in_tree() and c.get_global_rect().has_point(p))
+
+
+## The rows of the leaderboard (Leaderboard.table) to the bubbles of the open rank window.
+func bubbles_from(rows: Array) -> void:
+	if _bubbles == null or not is_instance_valid(_bubbles):
+		return
+	var top: Array = rows.slice(0, RankBubbles.TOP)
+	for r: Dictionary in top:
+		r["info"] = "%s · %s" % [Main.Social.stage_name(r["st"]), Leaderboard.points_text(r["pts"])]
+	_bubbles.set_rows(top)
+	var b := _bubbles
+	await Avatar.fetch(m.get_tree(), m.net.relay_url, top)
+	if is_instance_valid(b):
+		b.refresh_textures()
+
+
 func _fill_rank(d: Dictionary) -> void:
 	if _rank_ui.is_empty() or not is_instance_valid(_rank_ui["name"]):
 		return
+	if _bubbles != null and is_instance_valid(_bubbles):
+		_bubbles.set_light(Leaderboard.stage_color(int(d.get("st", 0))))
 	var st := int(d.get("st", 0))
 	_rank_ui["name"].text = stage_name(st)
 	_rank_ui["name"].label_settings.font_color = stage_color(st)
@@ -252,19 +416,21 @@ func _fill_rank(d: Dictionary) -> void:
 	_rank_ui["record"].text = "Побед %d · Поражений %d" % [int(d.get("w", 0)), int(d.get("l", 0))]
 	_rank_ui["season"].text = "До сброса сезона: " + left_text(int(d.get("left", 0)))
 	var code := String(d.get("code", ""))
-	var find: Button = _rank_ui["find"]
-	find.text = "Вернуться в матч" if code != "" else "Найти соперника"
+	_rank_ui["find"].set_button_text("Вернуться в матч" if code != "" else "Найти соперника")
 
 
 func _find_rank() -> void:
+	if not _start_search("rank"):
+		return
+	var t0 := _search_t0
 	var answer: Dictionary = await m.social.ask({"op": "r_queue", "all": bool(m._load_setting("rank", "all", false))})
+	if _search_kind != "rank" or _search_t0 != t0:
+		return                          # stopped, or found already
 	if answer.get("r") == "busy" and String(answer.get("code", "")) != "":
 		_enter_rank(String(answer["code"]))
-		return
-	if answer.get("op") != "s_done" or answer.get("r") != "":
+	elif answer.get("op") != "s_done" or answer.get("r") != "":
+		_close_search()
 		m.social_ui.toast("Не получилось встать в очередь", [], 3.0)
-		return
-	_show_search("rank")
 
 
 # ================================================================ the quick game
@@ -296,16 +462,15 @@ func show_quick() -> void:
 	win.add_child(title)
 	var back := WoodUI.button("Назад", WoodUI.BACK, 20 if ph else 28, Vector2(150, 58), false)
 	back.pressed.connect(func():
-		_cancel_search()
 		_close_window()
 		m._back_to_play())
 	win.add_child(back)
 	var at := {}                         # where the search of a table stands: its number -> [x, foot]
-	root.set_meta("search", func(n: int) -> Control:
-		var i: int = [2, 4, 3].find(n)
+	root.set_meta("search", func(kind: String) -> Control:
+		var i: int = ["q2", "q4", "q3"].find(kind)
 		places["busy"] = i
 		return _rug_search(win, spots, i, at, places))
-	_scene_window(root, win, Vector2(1240, 700), func(sz: Vector2):
+	scene_window(root, win, Vector2(1240, 700), func(sz: Vector2):
 		title.reset_size()
 		var foot := sz.y * (0.7 if ph else 0.68)
 		var w := (sz.x - 30.0) / 3.0
@@ -332,7 +497,7 @@ func show_quick() -> void:
 ## The search goes on the rug of its table: the seconds, «Отмена» in the place of the name.
 func _rug_search(win: Control, spots: Array, i: int, at: Dictionary, places: Dictionary) -> Control:
 	var ph := Phone.active
-	var box := Control.new()
+	var box := RugSearch.new()
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	win.add_child(box)
 	var plate := PanelContainer.new()
@@ -356,7 +521,7 @@ func _rug_search(win: Control, spots: Array, i: int, at: Dictionary, places: Dic
 	# The plate has the width of its longer text from the start: nothing moves when the text changes.
 	head.custom_minimum_size.x = maxf(WoodUI.text_width(head, "Соперник найден"), WoodUI.text_width(head, "Ищем соперника")) + 2.0
 	var stop := WoodUI.button("Отмена", UI.PURPLE, 18 if ph else 22, Vector2(130, 58 if ph else 48), false)
-	stop.pressed.connect(_cancel_search)
+	stop.pressed.connect(_stop_search)
 	box.add_child(stop)
 	var lay := func():
 		var p: Vector2 = at[i]
@@ -369,35 +534,45 @@ func _rug_search(win: Control, spots: Array, i: int, at: Dictionary, places: Dic
 		spots[j].disabled = true
 		spots[j].mouse_filter = Control.MOUSE_FILTER_IGNORE
 		spots[j].get_child(0).modulate.a = 0.0 if j == i else 0.55
-	box.set_meta("text", head)
-	box.set_meta("clock", clock)
-	box.set_meta("end", func():
+	box.head = head
+	box.clock = clock
+	box.end = func():
 		win.resized.disconnect(lay)
 		places["busy"] = -1
 		for b: Button in spots:
 			b.disabled = false
 			b.mouse_filter = Control.MOUSE_FILTER_STOP
 			b.get_child(0).modulate.a = 1.0
-		box.queue_free())
+		box.queue_free()
 	return box
 
 
-## The player leaves the queue of the quick game.
-func _cancel_search() -> void:
-	if _search_kind.begins_with("q"):
-		m.social.ask({"op": "q_cancel"})
-		_close_search()
+## What tells of the search on a rug.
+class RugSearch extends Control:
+	var head: Label
+	var clock: Label
+	var end: Callable
+
+	func say(found: bool, sec: int) -> void:
+		head.text = "Соперник найден" if found else "Ищем соперника"
+		clock.text = "%d:%02d" % [sec / 60, sec % 60]
+
+	func take_off() -> void:
+		end.call()
 
 
 ## A window that is one living picture: `lay` puts its things for the size it gets, `big` on a
 ## computer, the whole screen of a phone.
-func _scene_window(root: Control, win: Control, big: Vector2, lay: Callable) -> void:
+func scene_window(root: Control, win: Control, big: Vector2, lay: Callable) -> void:
 	var place := func():
 		var safe := FitCenter.safe_rect(m, 5.0 if Phone.active else 16.0)
-		var sz := safe.size if Phone.active else big
+		# A phone with a big interface: the picture is made for a screen of at least so many units.
+		var sz := safe.size * maxf(1.0, maxf(1080.0 / safe.size.x, 520.0 / safe.size.y)) if Phone.active else big
 		win.size = sz
 		win.pivot_offset = sz * 0.5
-		win.scale = Vector2.ONE * minf(1.0, minf(safe.size.x / sz.x, safe.size.y / sz.y))
+		# The ribbon with the name sticks out over the window (rank_arena.gd title).
+		var over := 0.0 if Phone.active else 20.0
+		win.scale = Vector2.ONE * minf(1.0, minf(safe.size.x / sz.x, safe.size.y / (sz.y + over * 2.0)))
 		win.position = (safe.get_center() - sz * 0.5).floor()
 		lay.call(sz)
 	place.call()
@@ -408,55 +583,88 @@ func _scene_window(root: Control, win: Control, big: Vector2, lay: Callable) -> 
 
 
 func _find_quick(n: int) -> void:
-	var answer: Dictionary = await m.social.ask({"op": "q_queue", "n": n})
-	if answer.get("op") != "s_done" or answer.get("r") != "":
-		m.social_ui.toast("Не получилось встать в очередь", [], 3.0)
+	var kind := "q%d" % n
+	if not _start_search(kind):
 		return
-	_show_search("q%d" % n)
+	var t0 := _search_t0
+	var answer: Dictionary = await m.social.ask({"op": "q_queue", "n": n})
+	if _search_kind != kind or _search_t0 != t0:
+		return
+	if answer.get("op") != "s_done" or answer.get("r") != "":
+		_close_search()
+		m.social_ui.toast("Не получилось встать в очередь", [], 3.0)
 
 
 # ================================================================ the search
 
-func _show_search(kind: String) -> void:
-	_close_search()
+## The search goes on where it was started: on its banner or on its rug (the "search" of the window makes
+## the plate that tells it); false when one goes on already.
+func _start_search(kind: String) -> bool:
+	if _search_kind != "" or not _window_open() or not _root.has_meta("search"):
+		return false
 	_search_kind = kind
 	_search_t0 = Time.get_ticks_msec()
+	_search_no += 1
 	_search_found = false
-	if kind != "rank" and _root != null and is_instance_valid(_root) and _root.has_meta("search"):
-		_search = _root.get_meta("search").call(int(kind.right(1)))
-		_search_tick(_search)
+	_plate = _root.get_meta("search").call(kind)
+	_lock(true)
+	if kind == "rank" and _fights != null:
+		_fights.wait_for({"nick": m.account.nick, "av": m.account.av, "rb": m.account.rainbow, "col": m.account.color})
+	_search_tick(_search_no)
+	return true
+
+
+## While we search, «Игра со всеми рангами» waits.
+func _lock(on: bool) -> void:
+	if _rank_ui.has("all") and is_instance_valid(_rank_ui["all"]):
+		_rank_ui["all"].disabled = on
+
+
+## The window is there and not on its way out.
+func _window_open() -> bool:
+	return _root != null and is_instance_valid(_root) and not _root.is_queued_for_deletion() \
+		and _root.mouse_filter != Control.MOUSE_FILTER_IGNORE
+
+
+func _search_tick(no: int) -> void:
+	while _search_kind != "" and _search_no == no:
+		if not _window_open() or m.board != null:
+			_stop_search()              # something else took the screen (a friend's room, a match to watch)
+			return
+		_plate.say(_search_found, (Time.get_ticks_msec() - _search_t0) / 1000)
+		await m.get_tree().create_timer(0.25).timeout
+
+
+## Out of the queue: «Отмена», «Назад».
+func _stop_search() -> void:
+	if _search_kind == "":
 		return
-	var title: String = "Рейтинг" if kind == "rank" else {"q2": "1 на 1", "q3": "На троих", "q4": "2 на 2"}[kind]
-	var root: Control = m._message_overlay(title, "Ищем соперника\n0:00")
-	_search = root
-	var b := WoodUI.button("Отмена", UI.PURPLE, 28, Vector2(240, 62))
-	b.pressed.connect(func():
-		m.social.ask({"op": "r_cancel" if kind == "rank" else "q_cancel"})
-		_close_search())
-	root.get_meta("box").add_child(b)
-	_search_tick(root)
-
-
-func _search_tick(root: Control) -> void:
-	while root == _search and is_instance_valid(root):
-		var sec := (Time.get_ticks_msec() - _search_t0) / 1000
-		var head := "Соперник найден. Ждём комнату" if _search_found else "Ищем соперника"
-		if root.has_meta("clock"):       # on the rug of the quick game: short
-			root.get_meta("text").text = "Соперник найден" if _search_found else "Ищем соперника"
-			root.get_meta("clock").text = "%d:%02d" % [sec / 60, sec % 60]
-		else:
-			root.get_meta("text").text = "%s\n%d:%02d" % [head, sec / 60, sec % 60]
-		await m.get_tree().create_timer(0.5).timeout
+	m.social.ask({"op": "r_cancel" if _search_kind == "rank" else "q_cancel"})
+	_close_search()
 
 
 func _close_search() -> void:
-	if _search != null and is_instance_valid(_search):
-		if _search.has_meta("clock"):
-			_search.get_meta("end").call()
-		else:
-			m._close_overlay(_search)
-	_search = null
+	if _search_kind != "":
+		_lock(false)
+	if _plate != null and is_instance_valid(_plate):
+		_plate.take_off()
+	_plate = null
+	if _fights != null and is_instance_valid(_fights):
+		_fights.wait_for({})
 	_search_kind = ""
+
+
+## A game is found: every window goes, whatever the player was looking at.
+func _clear_windows() -> void:
+	_close_search()
+	leaderboard.close()
+	_close_window()
+	m.social_ui.close_profile()
+	m.social_ui.hide_panel()
+	for ch in m.overlay.get_children():
+		if ch != m._lobby_root:
+			m._close_overlay(ch)
+	m._overlay_open = false
 
 
 func _on_matchmaking(d: Dictionary) -> void:
@@ -473,16 +681,14 @@ func _on_matchmaking(d: Dictionary) -> void:
 			if not _search_found:
 				_match_found()
 			if d.get("host") == true and d.get("ticket") is String:
-				_close_search()
-				_close_window()
+				_clear_windows()
 				m.lobby.show_net_lobby("room")
 				m.lobby._net_host_room(int(d.get("n", 2)), String(d["ticket"]))
 			else:
 				_search_found = true
 		"q_room":
 			if _search_kind.begins_with("q") and d.get("code") is String:
-				_close_search()
-				_close_window()
+				_clear_windows()
 				m.join_friend_room(String(d["code"]), String(d.get("pass", "")))
 		"q_back":
 			_search_found = false
@@ -503,8 +709,7 @@ func _match_found() -> void:
 func _enter_rank(code: String) -> void:
 	if code == "" or m.board != null:
 		return
-	_close_search()
-	_close_window()
+	_clear_windows()
 	if m.net.mode != "":
 		m.net.leave()
 	if m._lobby_root != null:

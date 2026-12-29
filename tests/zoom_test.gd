@@ -63,7 +63,7 @@ func _check(name: String) -> void:
 		if not (c is Button or c is Label or c is LineEdit or c is TextureRect) or not c.is_visible_in_tree():
 			continue
 		# The swaying title is a screen-wide box around a centered text.
-		if c.name == "Title" or _in_scroll(c) or _in_tall_window(c):
+		if c.name in ["Title", "Beam", "Ribbon"] or c.get_viewport() != root or _in_scroll(c) or _in_tall_window(c):
 			continue
 		var r: Rect2 = _screen_rect(c)
 		if r.size.x < 1.0 or r.size.y < 1.0 or c.modulate.a == 0.0:

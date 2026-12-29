@@ -399,7 +399,7 @@ func _quick() -> void:
 	for c in b.pressed.get_connections():      # no server here: the press only shows
 		b.pressed.disconnect(c["callable"])
 	await _click(b)
-	main.ranked._show_search("q2")
+	main.ranked._start_search("q2")
 	_film_clock()
 	await _go(Vector2(1100, 1000), 0.4)
 	await _wait(4.2)
@@ -410,7 +410,7 @@ func _quick() -> void:
 ## The search counts the seconds of the film: a frame takes longer to record than to show.
 func _film_clock() -> void:
 	var ms := 0.0
-	while main.ranked._search != null:
+	while main.ranked._plate != null:
 		main.ranked._search_t0 = Time.get_ticks_msec() - int(ms)
 		await process_frame
 		ms += 1000.0 / 60.0

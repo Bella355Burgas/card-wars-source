@@ -177,13 +177,13 @@ func show_rank() -> void:
 			c.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			c.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
-	var find := RankBanner.make("Готовые колоды с героями", "Найти соперника", true)
-	find.pressed.connect(_find_rank)
+	var find := RankBanner.make("Готовые колоды", "Готовые колоды с героями", "Найти соперника", true)
+	find.go.pressed.connect(_find_rank)
 	win.add_child(find)
-	var soon := RankBanner.make("Свои колоды", "Скоро", false)
+	var soon := RankBanner.make("Свои колоды", "Свои колоды", "Скоро", false)
 	win.add_child(soon)
 
-	# A note on a paper over the sand's lower edge: the hint of the box, the word about «Скоро».
+	# A note on a paper over the sand's lower edge: the hint of the box.
 	var note := PanelContainer.new()
 	note.add_theme_stylebox_override("panel", WoodUI.card(WoodUI.PAPER, 12.0, 9))
 	note.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -212,7 +212,6 @@ func show_rank() -> void:
 		await m.get_tree().create_timer(6.0).timeout
 		if is_instance_valid(note) and int(note.get_meta("t0")) == t0:
 			note.hide()
-	soon.pressed.connect(func(): tell.call("Этот режим станет доступен в будущих обновлениях"))
 
 	# «Игра со всеми рангами»: the server matches this one with any rank; a hint by a hover or a tap.
 	var all_box := PanelContainer.new()
@@ -298,7 +297,7 @@ func show_rank() -> void:
 		TrainParts.put(idle, x - 200.0, arena.middle().y - 22.0, 400.0, 44.0)
 		for c: Control in [name_l, pts, rec, season]:
 			WoodUI.fit_text(c))
-	_rank_ui = {"all": all_ranks, "name": name_l, "bar": bar, "points": pts, "record": rec, "season": season, "find": find}
+	_rank_ui = {"all": all_ranks, "name": name_l, "bar": bar, "points": pts, "record": rec, "season": season, "find": find, "soon": soon}
 	_bubbles_loop(root)
 	_live_loop(root)
 	if not m.social.rank.is_empty():

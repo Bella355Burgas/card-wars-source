@@ -238,8 +238,14 @@ func _p_rank() -> void:
 			hint_btn = b
 	await _still("rank_hint", over, func(): hint_btn.mouse_entered.emit())
 	await _check("rank_hint")
-	var soon := _button(over, "Скоро")
-	await _still("rank_soon", over, func(): soon.pressed.emit())
+	# The banners roll down over the arena: nothing else moves.
+	for key: String in ["soon", "find"]:
+		var flag = main.ranked._rank_ui[key]
+		await _still("rank_" + key, over, func():
+			flag.roll(true)
+			await _wait(0.6))
+		await _check("rank_%s_down" % key)
+		flag.roll(false)
 	await _still("rank_return", over, func():
 		main.ranked._fill_rank({"st": 0, "need": 100, "in": 0, "w": 0, "l": 0, "left": 60, "code": "ABCD"}))
 	main.ranked._close_window()

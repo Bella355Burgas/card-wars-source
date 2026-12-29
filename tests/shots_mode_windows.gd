@@ -100,6 +100,7 @@ func _clean() -> void:
 			DirAccess.remove_absolute(p)
 	for k in ["started", "done"]:
 		main._save_setting("daily", k, "")
+	main._save_setting("run", "last_hero", "")
 
 
 func _save_run(hero: String) -> void:
@@ -164,6 +165,25 @@ func _states() -> void:
 	await _open_window("train")
 	_say(_tile("Новый забег") != null and _tile("Поезд дня") != null, "no saved run, a new day")
 	await _shot("state_new")
+	await _close()
+	# A run that is over: its used ticket, a press tears it off and asks for the next hero.
+	main.run = TrainRun.new()
+	main.run.start("fionna", 5)
+	main.run.passed = 12
+	main.train_menu._run_over()
+	await _wait(0.3)
+	await _close()
+	_say(main._load_setting("run", "last_hero", "") == "fionna", "the run that is over is kept")
+	await _open_window("train")
+	var used := _tile("Новый забег")
+	_say(used != null and used.shown.face.stamp != "" and used.shown.face.heroes == ["fionna"], "its ticket is used")
+	await _shot("state_over")
+	used.pressed.emit()
+	await _wait(1.0)
+	_say(main.overlay.find_children("*", "Button", true, false).any(func(x): return x.is_visible_in_tree() and x.text == "В путь!"), "the heroes for the next run")
+	await _close()
+	await _open_window("train")
+	_say(_tile("Новый забег").shown.face.stamp == "" and _tile("Новый забег").shown.face.unknown, "then a clean ticket")
 	await _close()
 	_save_run("marceline")
 	main._save_setting("daily", "started", TrainRun.daily_date())

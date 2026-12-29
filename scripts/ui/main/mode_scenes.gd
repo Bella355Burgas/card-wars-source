@@ -71,6 +71,24 @@ const ATLAS := {
 	"cake": Rect2(800, 825, 311, 228),
 	"me_mow": Rect2(1119, 825, 319, 215),
 }
+## The beach of «Песочница», cut out of the game's own cards: the sand castle and its crabs, the blood
+## castle and the cloud tower in the colour of sand, the island of the crab skull and so on.
+const BEACH := "res://assets/modes/beach.png"
+const BEACH_AT := {
+	"castle": Rect2(4, 4, 619, 532),
+	"fort": Rect2(631, 4, 506, 440),
+	"tower": Rect2(4, 544, 432, 340),
+	"island": Rect2(444, 544, 371, 319),
+	"boat": Rect2(823, 544, 509, 317),
+	"lobster": Rect2(4, 892, 342, 369),
+	"palm2": Rect2(354, 892, 240, 334),
+	"palm1": Rect2(602, 892, 244, 323),
+	"ship": Rect2(854, 892, 201, 224),
+	"brolly": Rect2(1063, 892, 117, 133),
+	"sea": Rect2(4, 1269, 856, 151),
+}
+const SKY := "res://assets/bg/daisies.jpg"
+const VALLEY := "res://assets/bg/giant_tree.jpg"
 const WAGON := "res://assets/run/wagon.png"
 const INK := "#3b2921"
 const NS := " stroke='none'"
@@ -86,6 +104,9 @@ static func make(mode: String, data := {}) -> Scene:
 static func pictures(mode: String) -> Array:
 	if mode == "train:run":
 		return [HEROES, HEROES2, HEROES3]
+	if mode.begins_with("window:"):
+		var more: Array = {"window:sand": [BEACH, SKY], "window:watch": [VALLEY]}.get(mode, [])
+		return [HEROES, HEROES2, HEROES3] + more
 	return [HEROES] if mode.begins_with("quick:") else [HEROES, MUGS]
 
 
@@ -112,6 +133,10 @@ static func _make(mode: String) -> Scene:
 		"Реплеи": return Tape.new()
 		"Наблюдать": return Spy.new()
 		"Песочница": return Sand.new()
+		"window:net": return Space.new()
+		"window:call": return Call.new()
+		"window:watch": return Hide.new()
+		"window:sand": return Beach.new()
 	return Scene.new()
 
 
@@ -300,11 +325,12 @@ class Scene:
 		var n := Node2D.new()
 		n.position = at
 		(where if where != null else main).add_child(n)
-		var from: Rect2 = ATLAS[id] if ATLAS.has(id) else ATLAS2[id]
+		var cut := Ride._cut(id)
+		var from: Rect2 = cut[1]
 		var w := h * from.size.x / from.size.y
 		for i in 2:
 			var o := Bit.new()
-			o.tex = load(HEROES if ATLAS.has(id) else HEROES2)
+			o.tex = load(cut[0])
 			o.from = from
 			o.rect = Rect2(-w / 2, -h, w, h)
 			o.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -316,6 +342,28 @@ class Scene:
 				o.scale.x = -1.0
 			n.add_child(o)
 		return n
+
+	## A part of a picture, `h` units high; 0,0: the middle of its foot. `flip`: turned to the other side.
+	func piece(path: String, from: Rect2, h: float, at: Vector2, where: Node = null, flip := false) -> Bit:
+		var o := Bit.new()
+		var w := h * from.size.x / from.size.y
+		o.tex = load(path)
+		o.from = from
+		o.rect = Rect2(-w / 2, -h, w, h)
+		o.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		o.material = mat
+		o.position = at
+		if flip:
+			o.scale.x = -1.0
+		(where if where != null else main).add_child(o)
+		return o
+
+	## A painted picture over the place `to`, cut to its shape; `mid`: which part of it stays (0..1).
+	func cover(path: String, from: Rect2, to: Rect2, mid := Vector2(0.5, 0.5)) -> Bit:
+		var q := maxf(to.size.x / from.size.x, to.size.y / from.size.y)
+		var part := to.size / q
+		var o := piece(path, Rect2(from.position + (from.size - part) * mid, part), to.size.y, Vector2(to.get_center().x, to.end.y), root)
+		return o
 
 	## The back of the player's cards, `w` units wide, its middle in 0,0.
 	func back_card(w: float, where: Node) -> Node2D:
@@ -1087,6 +1135,489 @@ class Sand extends Scene:
 		cake.scale = Vector2(1.0 + 0.012 * sway(u, 2.0), 1.0 - 0.018 * sway(u, 2.0))
 		for i in 2:
 			sea[i].position.x = 8.0 * sway(u, 1.0, 0.5 * i)
+
+
+# ================================================================ whole windows as one picture
+
+## A window that is one scene (its buttons and fields lie on it). data: places in pixels of the window.
+## "spots": [x, y, the radius, the ids of the heroes who stand there]; y is the ground they stand on.
+class Stage extends Scene:
+	var hover := -1                      # the spot under the pointer
+	var spots := []                      # [the node, its heroes, how much it is lifted, where it is]
+
+	func un(x: float, y: float) -> Vector2:
+		return (Vector2(x, y) - root.position) / root.scale.x
+
+	## How tall they are beside Finn, as in the cartoon (the picture, with the arms up when they are up).
+	const TALL := {"finn": 1.0, "bmo": 0.6, "gunter": 0.55, "starchy": 0.68, "simon_petrikov": 0.92, "susan_strong": 1.2,
+		"turtle_princess": 0.95, "jake": 0.98, "the_stag": 1.25, "ice_king": 1.2, "marceline": 1.0, "vampire_king": 1.15,
+		"flame_princess": 1.08, "neptr": 0.62}
+
+	## Heroes side by side on top of a hill of the radius `rad`, the whole row not wider than `wide`,
+	## `high` is the height of Finn.
+	func crowd(ids: Array, rad: float, wide: float, high: float, where: Node) -> Array:
+		var out := []
+		var sizes := []
+		var gap := high * 0.12
+		var sum := gap * (ids.size() - 1)
+		for id: String in ids:
+			var from: Rect2 = Ride._cut(id)[1]
+			var h := high * float(TALL.get(id, 1.0))
+			sizes.append(Vector2(h * from.size.x / from.size.y, h))
+			sum += sizes[-1].x
+		var fit := minf(1.0, wide / sum)
+		var x := -sum * 0.5
+		for i in ids.size():
+			var a: float = (x + sizes[i].x * 0.5) * fit / (rad + high * 0.3)
+			x += sizes[i].x + gap
+			var o := hero(ids[i], sizes[i].y * fit, Vector2(sin(a) * rad, -cos(a) * rad + 1.5), where)
+			o.rotation = a * 0.55
+			o.set_meta("at", o.position)
+			o.set_meta("turn", o.rotation)
+			out.append(o)
+		return out
+
+	func stir(u: float) -> void:
+		for i in spots.size():
+			var q: Array = spots[i]
+			q[2] = lerpf(q[2], 1.0 if hover == i else 0.0, 0.16)
+			for j in q[1].size():
+				var o: Node2D = q[1][j]
+				var from := fposmod(i * 0.31 + j * 0.23, 0.8)
+				var up := hump(u, from, from + 0.1) + float(q[2]) * absf(sway(u, 9.0, j * 0.2))
+				o.position = o.get_meta("at") + Vector2(0, -3.0 * up)
+				o.rotation = float(o.get_meta("turn")) + 0.035 * sway(u, 3.0, i * 0.2 + j * 0.3)
+
+
+## «Игра по сети»: a call between the planets. The Lumpy Space Princess shouts into her phone from her
+## clouds, every table for a game is a planet with its players on it.
+## data: "spots", "lsp": [x, y, high], "cloud": where the clouds begin, "far": [x, y, radius].
+class Space extends Stage:
+	var clouds := []
+	var stars := []
+	var waves := []
+	var lsp: Node2D = null
+	var card: Node2D
+	var far: Bit
+	var friend: Node2D = null
+
+	func _init() -> void:
+		period = 16.0
+
+	func back() -> void:
+		var s := ""
+		for i in 110:
+			s += C(lerpf(l, r, fposmod(i * 0.618, 1.0)), lerpf(t, b, fposmod(i * 0.377 + i * i * 0.013, 1.0)), 0.35 + 0.3 * (i % 4), "#ffffff", " fill-opacity='%.2f'" % (0.35 + 0.15 * (i % 4)) + NS)
+		sky("#120f38", "#6b479f", s)
+		for i in 5:                      # soft lights of far nebulas
+			var fog := glow(62.0, ["#8a4fd0", "#3f63d8", "#d05ab0"][i % 3], Vector2(lerpf(l, r, fposmod(i * 0.618 + 0.08, 1.0)), lerpf(t, b, 0.1 + 0.5 * fposmod(i * 0.41, 1.0))), root)
+			fog.scale = Vector2(1.7, 0.75)
+			fog.rotation = -0.25
+			fog.modulate.a = 0.42
+		var f: Array = data["far"]
+		var q: float = f[2] / root.scale.x
+		far = bit(-q * 2, -q * 1.4, q * 4, q * 2.8, E(0, 0, q * 1.85, q * 0.42, "none", " transform='rotate(-16)' stroke='#ffe0a8' stroke-width='%.1f'" % (q * 0.16)) + C(0, 0, q, "#f7a6c9", NS) + C(-q * 0.35, -q * 0.3, q * 0.22, "#ffc4de", NS) + C(q * 0.4, q * 0.35, q * 0.16, "#e889b4", NS)
+			+ "<path d='M%f,0 A%f,%f 0 0 0 %f,0' transform='rotate(-16)' fill='none' stroke='#ffe0a8' stroke-width='%.1f'/>" % [-q * 1.85, q * 1.85, q * 0.42, q * 1.85, q * 0.16], un(f[0], f[1]), root)
+		far.modulate = Color(1, 1, 1, 0.75)
+
+	## The friend is in: the planets give way to the window, the friend stands on the clouds at the right.
+	func meet() -> void:
+		if spots.is_empty() or not spots[0][0].visible:
+			return
+		for q: Array in spots:
+			q[0].hide()
+		var p: Array = data["lsp"]
+		var h: float = p[2] / root.scale.x * 1.15
+		var at := un(p[0], p[1])
+		friend = hero("pb", h, Vector2(l + r - at.x, at.y))
+		main.move_child(friend, lsp.get_index())
+
+	func _planet(i: int, q: float) -> String:
+		var col: Array = [["#4f9f63", "#78c46f", "#3d8054"], ["#3a78c9", "#63a8ea", "#2f5fa8"], ["#d9743a", "#f5a04e", "#b0562c"]][i % 3]
+		var s := C(0, 0, q, col[0]) + C(-q * 0.07, -q * 0.07, q * 0.88, col[1], NS)
+		for k_ in 5:
+			var p := Vector2.from_angle(k_ * 2.4 + i) * q * (0.25 + 0.11 * k_)
+			s += E(p.x, p.y, q * (0.17 - 0.02 * k_), q * (0.12 - 0.014 * k_), col[2], " fill-opacity='.6'" + NS)
+		return s
+
+	func build() -> void:
+		stars = motes(9, star(3, 0.35, 4, "#ffffff", NS), 3, Rect2(l, t, r - l, tall * 0.8), root)
+		card = back_card(11.0, root)
+		root.move_child(main, -1)
+		for i in data["spots"].size():
+			var d: Array = data["spots"][i]
+			var n := Node2D.new()
+			var q: float = d[2] / root.scale.x
+			n.position = un(d[0], d[1] + d[2])
+			main.add_child(n)
+			if i == 1:
+				bit(-q * 1.8, -q, q * 3.6, q, "<path d='M%f,0 A%f,%f 0 0 1 %f,0' fill='none' stroke='#cfe6ff' stroke-width='%.1f'/>" % [-q * 1.6, q * 1.6, q * 0.34, q * 1.6, q * 0.12], Vector2.ZERO, n).rotation = -0.2
+			bit(-q, -q, q * 2, q * 2, _planet(i, q), Vector2.ZERO, n)
+			if i == 1:
+				bit(-q * 1.8, 0, q * 3.6, q, "<path d='M%f,0 A%f,%f 0 0 0 %f,0' fill='none' stroke='#cfe6ff' stroke-width='%.1f'/>" % [-q * 1.6, q * 1.6, q * 0.34, q * 1.6, q * 0.12], Vector2.ZERO, n).rotation = -0.2
+			spots.append([n, crowd(d[3], q, float(d[4]) / root.scale.x, float(d[5]) / root.scale.x, n), 0.0, n.position])
+		var y0: float = un(0, data["cloud"]).y
+		if data.has("lsp"):
+			var p: Array = data["lsp"]
+			var h: float = p[2] / root.scale.x
+			lsp = hero("lsp", h, un(p[0], p[1]), null, true)
+			for i in 3:
+				var q := h * (0.09 + 0.075 * i)
+				waves.append(bit(0, -q, q, q * 2, P("M%.1f,%.1f A%.1f,%.1f 0 0 1 %.1f,%.1f" % [q * 0.6, -q * 0.75, q, q, q * 0.6, q * 0.75], "none", " stroke='#ffe26b' stroke-width='%.1f'" % (h * 0.028)), Vector2(h * 0.38, -h * 0.74), lsp))
+		# The clouds of Lumpy Space: two rows of lumps, one line round each row.
+		for k_ in 2:
+			var ink := ""
+			var fill := ""
+			var n := int((r - l) / 21.0)
+			var col: String = ["#7d5bbd", "#a585dc"][k_]
+			for i in n + 1:
+				var x := lerpf(l - 6, r + 6, float(i) / n)
+				var q := 13.0 + 4.5 * ((i * 2 + k_) % 3)
+				ink += C(x, 14, q + lw * 0.5, INK, NS)
+				fill += C(x, 14, q - lw * 0.5, col, NS) + C(x - q * 0.3, 14 - q * 0.4, q * 0.42, "#ffffff", " fill-opacity='.13'" + NS)
+			fill += R(l - 20, 14, r - l + 40, 90, 0, col, NS)
+			clouds.append(bit(l - 14, -9, r - l + 28, b - y0 + 20, ink + fill, Vector2(0, y0 + 9.0 * k_)))
+
+	func tick(u: float, _e: float) -> void:
+		if data.get("met", false):
+			meet()
+		if friend != null:
+			friend.rotation = 0.03 * sway(u, 2.0, 0.4)
+		float_up(stars, u)
+		far.rotation = 0.03 * sway(u, 1.0)
+		for i in spots.size():
+			var q: Array = spots[i]
+			q[0].position = q[3] + Vector2(0, 1.6 * sway(u, 2.0, i * 0.33))
+			q[0].rotation = 0.02 * sway(u, 1.0, i * 0.4)
+			q[0].scale = Vector2.ONE * (1.0 + 0.05 * float(q[2]))
+		stir(u)
+		for i in clouds.size():
+			clouds[i].position.x = 3.0 * sway(u, 1.0, 0.4 * i)
+		# Now and then a card flies over the sky, from her to a friend.
+		var fly := smoothstep(0.5, 0.68, u)
+		card.position = Vector2(lerpf(l - 20, r + 20, fly), t + 26.0 - 18.0 * sin(fly * PI))
+		card.rotation = fly * 9.0
+		card.visible = fly > 0.0 and fly < 1.0
+		if lsp != null:
+			lsp.rotation = 0.03 * sway(u, 3.0)
+			lsp.scale = Vector2(1.0 + 0.012 * sway(u, 6.0), 1.0 - 0.012 * sway(u, 6.0))
+			for i in 3:
+				waves[i].modulate.a = hump(fposmod(u * 8.0 - i * 0.16, 1.0), 0.0, 0.7)
+
+
+## The screen of the phone: a friend calls, today this one, another day another. data: "who".
+class Call extends Scene:
+	## Who may call: all who stand well alone.
+	const WHO := ["pb", "finn", "marceline", "jake", "flame_princess", "bmo", "ice_king", "gunter", "fionna", "cake", "magic_man",
+		"lemongrab", "prismo", "peppermint_butler", "ricardio", "lich", "fern", "banana_man", "cinnamon_bun", "death", "huntress_wizard",
+		"ice_queen", "neptr", "party_god", "simon_petrikov", "starchy", "susan_strong", "the_stag", "tree_trunks", "turtle_princess",
+		"vampire_king", "abracadaniel", "betty", "choose_goose", "james_baxter", "muscle_princess"]
+	const STAYS := 5                     # so many times the window opens with the same one
+	static var _order := []
+	static var _seen := 0
+
+	var pal: Node2D
+	var sparks := []
+	var rings := []
+
+	## The one who calls now: another each time the game starts and after every STAYS openings; nobody
+	## comes twice before all have been.
+	static func next() -> String:
+		if _order.is_empty():
+			_order = WHO.duplicate()
+			_order.shuffle()
+		var id: String = _order[(_seen / STAYS) % _order.size()]
+		_seen += 1
+		return id
+
+	func _init() -> void:
+		period = 6.0
+
+	func back() -> void:
+		# The Milky Way, the same for all: the band of light goes behind the hero, so that the dark
+		# ones are seen too.
+		sky("#1c1450", "#4a2f8c")
+		var way := Vector2(r - l, -(b - t) * 0.72)
+		var turn := way.angle()
+		var side := Vector2.from_angle(turn + PI * 0.5)
+		var from := Vector2(l + r, 0) * 0.5 - way * 0.5
+		var tone := [["#7a56d6", 46.0, 0.75], ["#c76fd0", 32.0, 0.6], ["#ffd3ec", 18.0, 0.6]]
+		for k_ in 3:                     # wide and violet, then pink, then the light in the middle
+			for i in 5:
+				var g := glow(tone[k_][1], tone[k_][0], from + way * (i + 0.5) / 5.0 + side * 5.0 * sin(i * 2.3 + k_), root)
+				g.rotation = turn
+				g.scale = Vector2(1.5, 0.62)
+				g.modulate.a = float(tone[k_][2]) * (0.8 + 0.2 * sin(i * 1.7 + k_))
+		var s := ""
+		for i in 7:                      # clouds of dust in the band
+			var p := from + way * (0.08 + 0.14 * i) + side * (4.0 * sin(i * 2.9) + (3.5 if i % 2 else -3.5))
+			s += E(0, 0, 13.0 + 3.0 * (i % 3), 1.6 + 0.5 * (i % 2), "#3a2476", " fill-opacity='.3' transform='translate(%.1f %.1f) rotate(%.1f)'" % [p.x, p.y, rad_to_deg(turn) + 9.0 * sin(i * 1.3)] + NS)
+		for i in 230:                    # the nearer to the band, the more stars
+			var q := fposmod(i * 0.618, 1.0)
+			var off := fposmod(i * 0.377 + i * i * 0.0137, 1.0) * 2.0 - 1.0
+			var p := from + way * q + side * off * absf(off) * (b - t) * 1.1
+			s += C(p.x, p.y, 0.22 + 0.13 * (i % 4) + (0.5 if i % 23 == 0 else 0.0), ["#ffffff", "#ffe9c9", "#cfe0ff"][i % 3], " fill-opacity='%.2f'" % (0.55 + 0.14 * (i % 4)) + NS)
+		for i in 5:
+			var p := Vector2(lerpf(l, r, [0.12, 0.86, 0.2, 0.93, 0.66][i]), lerpf(t, b, [0.2, 0.72, 0.84, 0.3, 0.1][i]))
+			s += star(2.6 + 0.7 * (i % 2), 0.22, 4, "#ffffff", " transform='translate(%.1f %.1f)'" % [p.x, p.y] + NS)
+		bit(l, t, r - l, b - t, s, Vector2.ZERO, root)
+
+	func build() -> void:
+		for i in 3:
+			rings.append(bit(-34, -34, 68, 68, C(0, 0, 30, "none", " stroke='#ffffff' stroke-width='2.4'"), Vector2(0, -2), root))
+		var id: String = data["who"]
+		var from: Rect2 = Ride._cut(id)[1]
+		pal = hero(id, minf(86.0, (r - l) * 0.8 * from.size.y / from.size.x), Vector2(0, 46))
+		sparks = motes(6, star(2.8, 0.32, 4, "#ffffff", NS), 3, Rect2(l, -46, r - l, 90), root)
+		root.move_child(main, -1)
+
+	func tick(u: float, _e: float) -> void:
+		float_up(sparks, u)
+		pal.position.y = 44.0 + 1.8 * sway(u, 1.0, 0.25)      # hovers among the stars
+		pal.rotation = 0.03 * sway(u, 1.0)
+		for i in 3:
+			var q := fposmod(u * 2.0 + i / 3.0, 1.0)
+			rings[i].scale = Vector2.ONE * (0.7 + 1.1 * q)
+			rings[i].modulate.a = 0.8 * (1.0 - q)
+
+
+## «Наблюдать»: a thicket of leaves before the valley, two heads look out of the bush, the window's fields lie in it.
+## data: "line": where the bush begins, "high": how high the heads are.
+class Hide extends Scene:
+	var pals := []
+	var bush := []
+	var eyes := []
+	var flies := []
+	var crown: Bit
+
+	func _init() -> void:
+		period = 9.0
+
+	func back() -> void:
+		# The valley of the giant tree, painted for the game; its crown looks out under the name.
+		var y0: float = (data["line"] - root.position.y) / root.scale.x
+		var top := t + (y0 - t) * 0.12
+		cover(VALLEY, Rect2(330, 0, 1590, 1080), Rect2(l, top, r - l, y0 + 14.0 - top), Vector2(0.62, 0.35))
+		crown = bit(l - 14, t - 8, r - l + 28, (y0 - t) * 0.5 + 8, _leaves(t, (y0 - t) * 0.27, -1.0), Vector2.ZERO, root)
+
+	## A wall of leaves: round tops with a light rim, small strokes in it. `up`: 1 it grows up from `y`,
+	## -1 it hangs down from it, `deep` long.
+	func _leaves(y: float, deep: float, up: float, k_ := 0, fills := ["#2f7440", "#5cab4e", "#24603a"]) -> String:
+		var ink := ""
+		var rim := ""
+		var body := ""
+		var more := ""
+		var n := int((r - l) / 11.0)
+		var y1 := y + deep * (-up if up < 0.0 else 0.0)
+		for i in n + 1:
+			var x := lerpf(l - 6, r + 6, float(i) / n) + 2.5 * sin(i * 2.4 + k_)
+			var q := 7.0 + 4.5 * fposmod(i * 0.618 + k_ * 0.37, 1.0)
+			var yy := y1 + 3.0 * sin(i * 1.7 + k_)
+			ink += C(x, yy, q + lw * 0.5, INK, NS)
+			rim += C(x, yy, q - lw * 0.5, fills[1], NS)
+			body += C(x + 0.8, yy + (1.9 if up > 0.0 else -1.9), q - lw * 0.5 - 0.3, fills[0], NS)
+			more += P("M%.1f,%.1f q1.6,2.6 3.4,.4" % [x - 3, yy - q * 0.25 * up], "none", " stroke='%s' stroke-width='%.2f'" % [fills[1], lw * 0.8])
+		var far_ := y1 if up > 0.0 else y - 12.0
+		body += R(l - 20, far_, r - l + 40, tall * 1.3 if up > 0.0 else y1 - far_, 0, fills[0], NS)
+		for i in 46:                     # leaves in its depth
+			var p := Vector2(lerpf(l, r, fposmod(i * 0.618, 1.0)), y1 + up * (9.0 + ((b - y1) if up > 0.0 else deep) * fposmod(i * 0.377 + 0.1, 1.0)))
+			more += "<path d='M-6,0 Q0,-5 6,0 Q0,5 -6,0 Z M-6,0 H4' fill='%s' stroke='%s' stroke-width='.7' transform='translate(%.1f %.1f) rotate(%d) scale(%.2f)'/>" % [fills[2] if i % 3 else fills[1], fills[2], p.x, p.y, (i * 53) % 180, 0.8 + 0.5 * fposmod(i * 0.29, 1.0)]
+		return ink + rim + body + more
+
+	func build() -> void:
+		var y0: float = (data["line"] - root.position.y) / root.scale.x
+		var h: float = data["high"] / root.scale.x
+		pals = [hero("gunter", h, Vector2(half * -0.46, y0 + h * 0.42)), hero("mr_fox", h * 1.12, Vector2(half * 0.46, y0 + h * 0.5))]
+		for o: Node2D in pals:
+			o.set_meta("at", o.position)
+		for i in 3:                      # more eyes in the dark of the leaves
+			eyes.append(bit(-6, -4, 12, 8, C(-3, 0, 2.5, "#fff8d8") + C(3, 0, 2.5, "#fff8d8") + C(-2.5, 0, 1.0, INK, NS) + C(3.5, 0, 1.0, INK, NS), Vector2(half * [-0.02, -0.86, 0.88][i], y0 + tall * [0.03, 0.22, 0.4][i])))
+		for k_ in 2:
+			bush.append(bit(l - 14, -8, r - l + 28, b - y0 + 14, _leaves(10.0, 0.0, 1.0, k_, [["#4a9648", "#8fd05e", "#357a3f"], ["#2f7440", "#5cab4e", "#24603a"]][k_]), Vector2(0, y0 + 7.0 * k_)))
+			if k_ == 1:
+				for i in [1, 2]:
+					main.move_child(eyes[i], -1)
+		flies = motes(9, C(0, 0, 2.6, "#fff6a0", " fill-opacity='.35'" + NS) + C(0, 0, 1.2, "#fffbd0", NS), 3, Rect2(l, t + 10, r - l, tall))
+
+	func tick(u: float, _e: float) -> void:
+		float_up(flies, u)
+		crown.position.x = 1.2 * sway(u, 2.0, 0.6)
+		var a := [hump(u, 0.08, 0.26), hump(u, 0.52, 0.74)]
+		for i in 2:
+			pals[i].position = pals[i].get_meta("at") + Vector2(1.6 * sway(u, 1.0, 0.3 * i), 13.0 * a[i])
+			pals[i].rotation = 0.05 * sway(u, 1.0, 0.2 + 0.3 * i)
+		for i in 3:
+			eyes[i].scale.y = maxf(0.08, 1.0 - hump(fposmod(u * 3.0 + i * 0.3, 1.0), 0.4, 0.5))
+			eyes[i].modulate.a = smoothstep(0.0, 0.3, a[0] + a[1]) if i == 0 else hump(u, 0.2 + 0.25 * i, 0.65 + 0.25 * (i - 1))
+		for i in 2:
+			bush[i].position.x = 1.4 * sway(u, 2.0, 0.3 * i)
+
+
+## «Песочница»: a day at the sea, every table is a castle of sand with its players before it.
+## data (pixels): "spots": [x, foot, the castle's height, ids, the row's width, the heroes' height],
+## "sea" and "sand": where they begin, "island", "boat", "palms", "guard" and "brolly": places and heights.
+class Beach extends Stage:
+	const CASTLES := ["tower", "castle", "fort"]
+	var sea := []
+	var ship: Bit
+	var boat: Bit
+	var foam: Bit
+	var birds := []
+	var palms := []
+	var guard: Bit
+
+	func _init() -> void:
+		period = 16.0
+
+	## The players of a table in a row before their castle, `finn` is the height of Finn; the gaps are
+	## the same, so the castle is seen between them.
+	func _players(ids: Array, wide: float, finn: float, where: Node) -> Array:
+		var sizes := []
+		var sum := 0.0
+		for id: String in ids:
+			var from: Rect2 = Ride._cut(id)[1]
+			var h: float = finn * float(TALL.get(id, 1.0))
+			sizes.append(Vector2(h * from.size.x / from.size.y, h))
+			sum += sizes[-1].x
+		var gap := minf((wide - sum) / (ids.size() - 1), finn * 0.75)
+		var x := -(sum + gap * (ids.size() - 1)) * 0.5
+		var out := []
+		for i in ids.size():
+			var o := hero(ids[i], sizes[i].y, Vector2(x + sizes[i].x * 0.5, 9.0 - 1.5 * (i % 2)), where)
+			o.set_meta("at", o.position)
+			o.set_meta("turn", 0.0)
+			x += sizes[i].x + gap
+			out.append(o)
+		return out
+
+	func thing(id: String, h: float, at: Vector2, where: Node = null, flip := false) -> Bit:
+		return piece(BEACH, BEACH_AT[id], h, at, where, flip)
+
+	## The painted waves over the whole width, `h` high: the strip and its mirror by turns, no seams.
+	func waves(h: float, y: float) -> Node2D:
+		var n := Node2D.new()
+		n.position.y = y
+		root.add_child(n)
+		var from: Rect2 = BEACH_AT["sea"].grow_individual(-12, 0, -14, -2)
+		var w := h * from.size.x / from.size.y
+		var count := ceili((r - l + 24.0) / w) + 1
+		for i in count:
+			thing("sea", h, Vector2(l - 12.0 + (w - 0.3) * (i + 0.5), h), n, i % 2 == 1).from = from
+		return n
+
+	func back() -> void:
+		var y0 := un(0, data["sea"]).y
+		var y1 := un(0, data["sand"]).y
+		cover(SKY, Rect2(0, 0, 1920, 640), Rect2(l, t, r - l, y0 - t + 1.0), Vector2(0.5, 1.0))
+		for i in 3:
+			birds.append(bit(-6, -3, 12, 6, P("M-6,1 Q-3,-4 0,1 Q3,-4 6,1", "none"), Vector2.ZERO, root))
+		# The far sea: flat, with thin lights; then the painted waves.
+		var g := "<defs><linearGradient id='w' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#1d86b4'/><stop offset='1' stop-color='#46bfda'/></linearGradient></defs>"
+		var s := g + R(l - 5, 0, r - l + 10, y1 - y0 + 20, 0, "url(#w)", NS)
+		for i in 26:
+			var x := lerpf(l, r, fposmod(i * 0.618, 1.0))
+			var y := 1.5 + (y1 - y0) * 0.6 * fposmod(i * 0.377, 1.0)
+			s += P("M%.1f,%.1f q%.1f,-1.2 %.1f,0" % [x, y, 3.0 + i % 5, 7.0 + 2 * (i % 5)], "none", " stroke='#d9f6fb' stroke-opacity='.75' stroke-width='.8'")
+		bit(l, 0, r - l, y1 - y0 + 16, s, Vector2(0, y0), root)
+		var isle: Array = data["island"]
+		var q := un(isle[0], 0).x
+		thing("island", isle[1] / root.scale.x, Vector2(q, y0 + isle[1] / root.scale.x * 0.12), root)
+		ship = thing("ship", isle[1] / root.scale.x * 0.42, Vector2.ZERO, root)
+		var high := y1 - y0
+		sea.append(waves(high * 0.75, y0 + high * 0.34))
+		boat = thing("boat", data["boat"][0] / root.scale.x, Vector2.ZERO, root)
+		sea.append(waves(high * 0.95, y0 + high * 0.62))
+		foam = bit(l - 10, -8, r - l + 20, 20, P(_shore(-3.0) + "V14 H%.1f Z" % (l - 10), "#ffffff", " fill-opacity='.85'" + NS), Vector2(0, y1), root)
+		_sand(y1)
+
+	## The edge of the sand.
+	func _shore(up: float) -> String:
+		var d := "M%.1f,%.1f " % [l - 10, 4 + up]
+		var n := 9
+		var w := (r - l + 20.0) / n
+		for i in n:
+			d += "q%.2f,%.2f %.2f,0 " % [w * 0.5, 5.0 if i % 2 else -4.0, w]
+		return d
+
+	func _sand(y1: float) -> void:
+		var deep := b - y1
+		var line := "#a9834a"
+		var g := "<defs><linearGradient id='s' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#f3e3ad'/><stop offset='.45' stop-color='#ecd392'/><stop offset='1' stop-color='#d9b56c'/></linearGradient></defs>"
+		var s := g + P(_shore(0.0) + "V%.1f H%.1f Z" % [deep + 12, l - 10], "#c9a868", NS)      # wet at the water
+		s += "<g transform='translate(0 2.6)'>" + P(_shore(0.0) + "V%.1f H%.1f Z" % [deep + 12, l - 10], "url(#s)", NS) + "</g>"
+		var thin := " stroke='%s' stroke-width='%.2f'" % [line, lw * 0.62]
+		# Dunes as on the lands of the game: a crest, the striped side in the shade.
+		for q: Array in [[0.02, 0.5, 46.0], [0.36, 0.44, 34.0], [0.63, 0.53, 40.0], [0.95, 0.42, 44.0], [0.22, 0.86, 58.0], [0.8, 0.84, 62.0]]:
+			var x := lerpf(l, r, q[0])
+			var y: float = 4.0 + deep * float(q[1])
+			var w: float = q[2]
+			s += P("M%.1f,%.1f q%.1f,%.1f %.1f,%.1f q%.1f,%.1f %.1f,%.1f q%.1f,%.1f %.1f,%.1f Z" % [x - w, y + w * 0.2, w * 0.6, -w * 0.05, w, -w * 0.24, w * 0.02, w * 0.12, -w * 0.12, w * 0.2, -w * 0.3, w * 0.08, -w * 0.88, w * 0.04], "#c99f58", " fill-opacity='.55'" + NS)
+			for i in 9:
+				var a := i / 9.0
+				s += P("M%.1f,%.1f q%.1f,%.1f %.1f,%.1f" % [x - w * (0.72 - a * 0.7), y + w * (0.14 - a * 0.13), w * 0.05, w * 0.05, -w * 0.02, w * (0.05 + 0.1 * a)], "none", " stroke='%s' stroke-opacity='.45' stroke-width='%.2f'" % [line, lw * 0.5])
+			s += P("M%.1f,%.1f q%.1f,%.1f %.1f,%.1f q%.1f,%.1f %.1f,%.1f" % [x - w, y + w * 0.2, w * 0.6, -w * 0.05, w, -w * 0.24, w * 0.4, w * 0.16, w * 0.9, w * 0.2], "none", thin)
+		for i in 40:                     # ripples and grains
+			var x := lerpf(l, r, fposmod(i * 0.618 + 0.05, 1.0))
+			var y := 9.0 + (deep - 8.0) * fposmod(i * 0.377 + 0.04, 1.0)
+			if i % 3 == 0:
+				s += P("M%.1f,%.1f q3,-1.6 6,0 q3,1.4 6,0 q2,-1 4,0" % [x, y], "none", " stroke='%s' stroke-opacity='.7' stroke-width='%.2f'" % [line, lw * 0.5])
+			else:
+				s += C(x, y, 0.55, line, " fill-opacity='.7'" + NS) + C(x + 2.6, y + 1.2, 0.4, line, " fill-opacity='.6'" + NS)
+		for q: Array in [[0.045, 0.6, 1.0], [0.19, 0.8, 0.8], [0.73, 0.9, 0.9], [0.77, 0.93, 0.6], [0.96, 0.62, 0.8]]:      # stones
+			var p := Vector2(lerpf(l, r, q[0]), deep * float(q[1]))
+			s += "<g transform='translate(%.1f %.1f) scale(%.2f)'>" % [p.x, p.y, q[2]] + E(1.5, 2.6, 7.5, 2.2, "#a9834a", " fill-opacity='.5'" + NS) + P("M-6,2.4 Q-6,-4 0,-4.4 Q6.5,-4 6.5,2.4 Z", "#a07a56", " stroke-width='%.2f'" % (lw * 0.7)) + P("M-4.4,-1.6 Q-2,-3.6 1,-3.4", "none", " stroke='#cfa87c' stroke-width='1'") + "</g>"
+		for q: Array in [[0.32, 0.5, 20, "#e8694c"], [0.68, 0.52, -12, "#f08fb0"], [0.245, 0.93, 40, "#f0a050"]]:      # stars of the sea, round and spotted
+			var arms := ""
+			for i in 5:
+				var a := Vector2.from_angle(-PI * 0.5 + i * TAU / 5.0)
+				var z := Vector2.from_angle(-PI * 0.5 + (i + 0.5) * TAU / 5.0) * 2.0
+				if i == 0:
+					var z0 := Vector2.from_angle(-PI * 0.5 - TAU / 10.0) * 2.0
+					arms = "M%.2f,%.2f " % [z0.x, z0.y]
+				arms += "Q%.2f,%.2f %.2f,%.2f " % [a.x * 8.6, a.y * 8.6, z.x, z.y]
+			s += "<g transform='translate(%.1f %.1f) rotate(%d)'>" % [lerpf(l, r, q[0]), deep * float(q[1]), q[2]] + P(arms + "Z", q[3], " stroke-width='%.2f'" % (lw * 0.75)) + C(0, -2.6, 0.4, "#ffffff", " fill-opacity='.8'" + NS) + C(0, 0, 0.5, "#ffffff", " fill-opacity='.8'" + NS) + C(2.0, 1.6, 0.4, "#ffffff", " fill-opacity='.8'" + NS) + C(-2.0, 1.6, 0.4, "#ffffff", " fill-opacity='.8'" + NS) + "</g>"
+		bit(l, -8, r - l, deep + 14, s, Vector2(0, y1), root)
+
+	func build() -> void:
+		for q: Array in data["palms"]:
+			var o := thing(q[0], q[3] / root.scale.x, un(q[1], q[2]), null, q[4])
+			palms.append(o)
+		for i in data["spots"].size():
+			var d: Array = data["spots"][i]
+			var n := Node2D.new()
+			n.position = un(d[0], d[1])
+			main.add_child(n)
+			var z: float = d[2] / root.scale.x
+			var from: Rect2 = BEACH_AT[CASTLES[i]]
+			var w := z * from.size.x / from.size.y
+			bit(-w * 0.6, -5, w * 1.2, 12, E(0, 1, w * 0.56, 5, "#b98f50", " fill-opacity='.5'" + NS), Vector2(0, -7), n)
+			thing(CASTLES[i], z, Vector2(0, -4.0), n)
+			spots.append([n, _players(d[3], float(d[4]) / root.scale.x, float(d[5]) / root.scale.x, n), 0.0, n.position])
+		var c: Array = data["guard"]
+		bit(-26, -4, 52, 8, E(0, 0, 25, 3.4, "#8a6a3a", " fill-opacity='.35'" + NS), un(c[0], c[1] - 3.0), null).scale = Vector2.ONE * (c[2] / root.scale.x / 58.0)
+		guard = thing("lobster", c[2] / root.scale.x, un(c[0], c[1]), null, true)
+		c = data["brolly"]
+		bit(-20, -4, 40, 8, E(0, 0, 19, 3.2, "#8a6a3a", " fill-opacity='.4'" + NS), un(c[0] + 8.0, c[1] - 2.0), null).scale = Vector2.ONE * (c[2] / root.scale.x / 34.0)
+		thing("brolly", c[2] / root.scale.x, un(c[0], c[1]))
+
+	func tick(u: float, _e: float) -> void:
+		for i in 2:
+			sea[i].position.x = 6.0 * sway(u, 3.0 - i, 0.4 * i)
+		foam.position.y = un(0, data["sand"]).y - 1.4 * sway(u, 4.0)
+		var y0 := un(0, data["sea"]).y
+		ship.position = Vector2(lerpf(l - 14.0, r + 14.0, u), y0 + 4.5 + 0.7 * sway(u, 8.0))
+		ship.rotation = 0.035 * sway(u, 8.0, 0.2)
+		boat.position = Vector2(lerpf(r + 24.0, l - 24.0, fposmod(u + 0.3, 1.0)), un(0, data["boat"][1]).y + 1.2 * sway(u, 5.0))
+		boat.rotation = 0.045 * sway(u, 5.0, 0.25)
+		guard.rotation = 0.012 * sway(u, 3.0)
+		for i in palms.size():
+			palms[i].skew = 0.035 * sway(u, 4.0, i * 0.3)
+		for i in 3:
+			var q := fposmod(u + 0.45 + i * 0.045, 1.0)
+			birds[i].position = Vector2(lerpf(l - 15, r + 15, q), t + 34.0 + 7.0 * i + 4.0 * sway(u, 3.0, i * 0.2))
+			birds[i].scale.y = 0.75 + 0.35 * sway(u, 18.0, i * 0.3)
+			spots[i][0].scale = Vector2.ONE * (1.0 + 0.04 * float(spots[i][2]))
+		stir(u)
 
 
 # ================================================================ the window «Быстрая игра»

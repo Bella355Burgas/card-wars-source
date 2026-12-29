@@ -12,6 +12,7 @@ extends Control
 const Scenes = preload("res://scripts/ui/main/mode_scenes.gd")
 const PaperBox = preload("res://scripts/ui/paper_box.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
+const UI = preload("res://scripts/ui/ui_kit.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
 
 const RADIUS := 16.0
@@ -77,6 +78,58 @@ static func dress(b: Button, text: String, name_l: Label, is_small: bool, line: 
 	b.button_down.connect(func(): a._kick = 1.0)
 	b.pressed.connect(func(): a._kick = 1.0)
 	return a
+
+
+## A whole window as one living picture; `what` tells the scene its places in pixels, it may be filled
+## in later, before the picture has its size.
+static func window(scene_id: String, what: Dictionary) -> Control:
+	var a = load("res://scripts/ui/main/mode_art.gd").new()
+	a.mode = scene_id
+	a.data = what
+	a.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	a._make_tag(WoodUI.label(""), null)
+	a._tag.hide()
+	return a
+
+
+## A place of such a window that is pressed: nothing of its own but the name on a paper tag at its foot.
+static func spot(art: Control, i: int, text: String, on_press: Callable) -> Button:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	for st in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
+		b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
+	b.set_meta("game", text)
+	var tag := PanelContainer.new()
+	tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := WoodUI.card(WoodUI.PAPER, 0.0, i + 3)
+	sb.radius = 10.0
+	sb.content_margin_left = 12.0 if Phone.active else 22.0
+	sb.content_margin_right = sb.content_margin_left
+	sb.content_margin_top = 0.0 if Phone.active else 3.0
+	sb.content_margin_bottom = 1.0 if Phone.active else 5.0
+	tag.add_theme_stylebox_override("panel", sb)
+	tag.add_child(WoodUI.text(text, 18 if Phone.active else 30, WoodUI.INK, true))
+	b.add_child(tag)
+	var place := func():
+		tag.reset_size()
+		tag.position = Vector2((b.size.x - tag.size.x) * 0.5, b.size.y - tag.size.y).floor()
+		tag.pivot_offset = tag.size * 0.5
+	b.resized.connect(place)
+	tag.minimum_size_changed.connect(place)
+	var over := func(on: bool):
+		if art.scene != null:
+			art.scene.hover = i if on else -1
+		tag.create_tween().tween_property(tag, "scale", Vector2.ONE * (1.1 if on else 1.0), 0.12)
+	b.mouse_entered.connect(func():
+		UI.sfx("click")
+		over.call(true))
+	b.mouse_exited.connect(func(): over.call(false))
+	b.button_down.connect(func(): over.call(true))
+	b.pressed.connect(func():
+		UI.sfx("press")
+		on_press.call())
+	return b
 
 
 ## The wavy line under a name, as WoodUI.squiggle, but one stroke and not hundreds of dabs: those

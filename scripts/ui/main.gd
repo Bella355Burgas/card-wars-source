@@ -2317,7 +2317,12 @@ func start_replay(data: Dictionary) -> void:
 	seat = -1
 	game = Replay.new_game(data)
 	var my_game = game
+	# A film has its own beginning, the count 3, 2, 1: the season that covers the table before a game
+	# (leaf_curtain.gd, `leaves` in _new_board) stays away. Those who watch a live match see it.
+	var season = get("leaves")
+	set("leaves", null)
 	_new_board()
+	set("leaves", season)
 	var view := clampi(int(data.get("seat", 0)), 0, game.players.size() - 1)
 	board.enable_replay(data["steps"], view)
 	board.replay_ended.connect(_on_replay_ended)

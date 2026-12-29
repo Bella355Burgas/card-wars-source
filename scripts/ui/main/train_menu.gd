@@ -70,23 +70,37 @@ func open_run() -> void:
 		win.add_child(t)
 		tickets.append(t)
 		return t
-	var mine: String = saved.hero_card if has_run else CardDB.loadout_card(_run_hero())
-	var run_f := TrainParts.Face.new()
-	run_f.kind = "run"
-	run_f.color = Color("#46b85a")
-	run_f.title = "Продолжить забег" if has_run else "Новый забег"
-	run_f.sub = String(CardDB.hero_card(mine)["name"]) if has_run else "Выбери героя и поезжай"
-	run_f.heroes = [mine]
-	run_f.cells = [["вагон", str(saved.passed + 1)], ["здоровье", str(saved.hp)]] if has_run else [["откуда", "1"], ["куда", "∞"]]
-	if best > 0:
-		run_f.cells.append(["рекорд", str(best)])
-	var run_t: TrainParts.Ticket = add.call(run_f.title, run_f, func():
+	# The run that goes on; or the one that is over, its ticket used; or a clean ticket.
+	var last := String(m._load_setting("run", "last_hero", ""))
+	var used := not has_run and last != "" and CardDB.has_hero_card(last)
+	var run_f := _run_face(best)
+	if has_run:
+		run_f.title = "Продолжить забег"
+		run_f.sub = String(CardDB.hero_card(saved.hero_card)["name"])
+		run_f.heroes = [saved.hero_card]
+		run_f.unknown = false
+		run_f.cells = [["вагон", str(saved.passed + 1)], ["здоровье", str(saved.hp)]] + run_f.cells.slice(2)
+	elif used:
+		run_f.title = "Забег завершён"
+		run_f.sub = String(CardDB.hero_card(last)["name"])
+		run_f.heroes = [last]
+		run_f.unknown = false
+		run_f.color = Color("#8a9a72")
+		run_f.stamp = TrainParts.wagons_text(int(m._load_setting("run", "last_passed", 0)))
+		run_f.cells = [["нажми", "новый забег"]] + run_f.cells.slice(2)
+	var run_t: TrainParts.Ticket = add.call("Продолжить забег" if has_run else "Новый забег", run_f, func():
 		if has_run:
 			saved.note_load()
 			m.run = saved
 			show_run()
 		else:
+			if used:                     # its ticket is torn off: a clean one next time
+				m._save_setting("run", "last_hero", "")
 			m.show_hero_select("run"))
+	if used:
+		var clean := _run_face(best)
+		clean.no = run_f.no + 1
+		run_t.lay(clean)
 	run_t.mouse_entered.connect(func(): scene.hot = true)
 	run_t.mouse_exited.connect(func(): scene.hot = false)
 	var day_text: String = {"new": "Поезд дня", "continue": "Продолжить поезд дня", "done": "Поезд дня сыгран"}[state]
@@ -167,6 +181,21 @@ func open_run() -> void:
 		i += 1
 
 
+## A clean ticket of an ordinary run: nobody knows yet who rides.
+func _run_face(best: int) -> TrainParts.Face:
+	var f := TrainParts.Face.new()
+	f.kind = "run"
+	f.color = Color("#46b85a")
+	f.title = "Новый забег"
+	f.sub = "Выбери героя и поезжай"
+	f.heroes = ["finn"]
+	f.unknown = true
+	f.cells = [["откуда", "1"], ["куда", "∞"]]
+	if best > 0:
+		f.cells.append(["рекорд", str(best)])
+	return f
+
+
 ## The ticket of the train of a day. `state`: as _daily_state(), "old": a day that is over.
 func _day_face(date: String, state: String) -> TrainParts.Face:
 	var hero := TrainRun.daily_deck(date)
@@ -178,6 +207,7 @@ func _day_face(date: String, state: String) -> TrainParts.Face:
 	f.sub = String(CardDB.hero(hero)["name"])
 	f.heroes = [hero]
 	f.day = int(date.get_slice("-", 2))
+	f.year = date.get_slice("-", 0)
 	f.month = TrainParts.MONTHS[clampi(int(date.get_slice("-", 1)) - 1, 0, 11)]
 	f.cells = [["попытка", "одна"]]
 	if state == "continue":
@@ -570,6 +600,8 @@ func _run_over(by_fight := false) -> void:
 		if m.run.passed > int(prev[rec[2]]):
 			m._save_setting(rec[0], rec[1], m.run.passed)
 	_run_unlock()
+	m._save_setting("run", "last_hero", m.run.hero_card)     # the used ticket of the menu (open_run)
+	m._save_setting("run", "last_passed", m.run.passed)
 	m.run.lose(by_fight)
 	# A new record goes to the server with the run's journal: the server plays it again (social.gd).
 	if m.run.passed > int(prev["best"]):

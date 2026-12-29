@@ -70,7 +70,9 @@ class Face extends Control:
 	var no := 1
 	var day := 0
 	var month := ""
+	var year := ""
 	var stamp := ""                     # over a ticket that is used
+	var unknown := false                 # the hero is not picked yet: a dark shape with a question mark
 	var _pics := {}                     # a sheet of cut outs -> its texture
 	var _art: Parts.Art = null          # a hero who is not cut out: the picture of the card
 	var _badges: Array = []
@@ -231,7 +233,10 @@ class Face extends Control:
 		var r := Rect2(feet - Vector2(from.size.x * k * 0.5, from.size.y * k), from.size * k)
 		var d := 2.5 if Phone.active else 5.0
 		draw_texture_rect_region(_pics[cut[0]], Rect2(r.position + Vector2(d, d), r.size), from, Color(0.1, 0.03, 0.12, 0.42))
-		draw_texture_rect_region(_pics[cut[0]], r, from)
+		draw_texture_rect_region(_pics[cut[0]], r, from, Color("#150b20") if unknown else Color.WHITE)
+		if unknown:
+			var px := int(room.y * 0.5)
+			Parts.write(self, "?", Rect2(r.get_center() - Vector2(px, px * 0.62), Vector2(px * 2.0, px * 1.2)), px, 20, Color("#ffd84d"), int(px * 0.16))
 
 	func _band(r: Rect2, col: Color) -> void:
 		var k := r.size.y * 0.5
@@ -274,12 +279,13 @@ class Face extends Control:
 			Parts.write(self, cells[i][1], Rect2(r.position + Vector2(4, cell * 0.32), Vector2(cw - 8, cell * 0.62)), 21 if ph else 34, 10, deep_ink())
 		if stamp != "":
 			var sw := pic.size.x * 0.98
+			var red := Color(0.8, 0.2, 0.17)
 			var sh := 38.0 if ph else 62.0
 			draw_set_transform(Vector2(pic.get_center().x, h * 0.72), -0.16)
 			var q := Rect2(-sw * 0.5, -sh * 0.5, sw, sh)
-			draw_style_box(UI.box(Color(0.99, 0.95, 0.88, 0.94), 8, 4 if ph else 6, Color(0.8, 0.2, 0.17)), q)
-			Parts.write(self, "СЫГРАН", Rect2(q.position + Vector2(6, 2), Vector2(sw - 12, sh * 0.42)), int(sh * 0.3), 8, Color(0.8, 0.2, 0.17))
-			Parts.write(self, stamp, Rect2(q.position + Vector2(6, sh * 0.36), Vector2(sw - 12, sh * 0.56)), int(sh * 0.48), 9, Color(0.8, 0.2, 0.17))
+			draw_style_box(UI.box(Color(0.99, 0.95, 0.88, 0.94), 8, 4 if ph else 6, red), q)
+			Parts.write(self, "СЫГРАНО", Rect2(q.position + Vector2(6, 2), Vector2(sw - 12, sh * 0.42)), int(sh * 0.3), 8, red)
+			Parts.write(self, stamp, Rect2(q.position + Vector2(6, sh * 0.36), Vector2(sw - 12, sh * 0.56)), int(sh * 0.48), 9, red)
 			draw_set_transform(Vector2.ZERO)
 
 	func deep_ink() -> Color:
@@ -354,19 +360,20 @@ class Face extends Control:
 		var pad := 10.0 if ph else 17.0
 		var r := Rect2(cut + (5.0 if ph else 8.0), pad, size.x - cut - pad - (3.0 if ph else 5.0), h - pad * 2.0)
 		var s := r.size.x
+		var m := 5.0 if ph else 9.0         # the frame of the stub, see _draw
+		var mid_x := (cut + m * 0.7 + size.x - m) * 0.5
 		if kind == "day":
-			# A page of a calendar.
-			var q := Rect2(r.position.x, h * 0.5 - s * 0.72, s, s * 1.16)
-			draw_colored_polygon(PaperBox.outline(Rect2(q.position + Vector2(2, 4), q.size), s * 0.1, 0.0, 0), Color(WoodUI.INK, 0.4))
-			draw_colored_polygon(PaperBox.outline(q.grow(1.5 if ph else 2.5), s * 0.1, 0.0, 0), WoodUI.INK)
-			draw_colored_polygon(PaperBox.outline(q, s * 0.09, 0.0, 0), Color("#fffaf0"))
-			draw_colored_polygon(PaperBox.outline(Rect2(q.position, Vector2(s, s * 0.32)), s * 0.09, 0.0, 0), Color("#e2483f"))
-			for dx: float in [0.25, 0.75]:
-				draw_line(q.position + Vector2(s * dx, -s * 0.08), q.position + Vector2(s * dx, s * 0.1), WoodUI.INK, s * 0.09, true)
-			Parts.write(self, month, Rect2(q.position + Vector2(0, s * 0.02), Vector2(s, s * 0.32)), int(s * 0.27), 9, Color.WHITE)
-			Parts.write(self, str(day), Rect2(q.position + Vector2(0, s * 0.32), Vector2(s, s * 0.84)), int(s * 0.7), 12, WoodUI.INK)
+			# The date the machine of the station has printed, a little askew.
+			var red := Color(0.72, 0.16, 0.2, 0.92)
+			draw_set_transform(Vector2(mid_x, h * 0.42), -0.07 + 0.02 * (no % 8))
+			for dy: float in [-0.72, 0.72]:
+				draw_line(Vector2(-s * 0.44, s * dy), Vector2(s * 0.44, s * dy), red, 1.6 if ph else 2.6, true)
+			Parts.write(self, str(day), Rect2(-s * 0.5, -s * 0.72, s, s * 0.76), int(s * 0.76), 12, red)
+			Parts.write(self, month, Rect2(-s * 0.5, -s * 0.02, s, s * 0.42), int(s * 0.4), 9, red)
+			Parts.write(self, year, Rect2(-s * 0.5, s * 0.36, s, s * 0.32), int(s * 0.26), 8, red)
+			draw_set_transform(Vector2.ZERO)
 		else:
-			var at := Vector2(r.get_center().x, h * (0.42 if big() else 0.5))
+			var at := Vector2(mid_x, h * (0.42 if big() else 0.5))
 			var k := s * (0.46 if big() else 0.44)
 			draw_circle(at + Vector2(1.5, 3), k, Color(WoodUI.INK, 0.4), true, -1.0, true)
 			draw_circle(at, k, WoodUI.INK, true, -1.0, true)
@@ -375,13 +382,17 @@ class Face extends Control:
 			var tri := PackedVector2Array([at + Vector2(-0.62, -1) * t, at + Vector2(1.0, 0) * t, at + Vector2(-0.62, 1) * t])
 			draw_colored_polygon(tri, Color.WHITE)
 		if big():
-			# The lines of a code.
-			var y := h - pad - (30.0 if ph else 50.0) * (0.8 if kind == "day" else 1.0)
-			var x := r.position.x + 2.0
+			# The lines of a code, clear of the round corners of the frame.
+			var wide := 48.0 if ph else 66.0
+			var foot := h - m - (7.0 if ph else 11.0)
+			var y := foot - (24.0 if ph else 38.0)
+			var x := mid_x - wide * 0.5
 			var i := no * 7 + day
-			while x < r.end.x - 3.0:
+			while true:
 				var bw: float = [1.0, 2.0, 1.5, 3.0][posmod(i * 5 + int(x) * 3, 4)] * (0.8 if ph else 1.3)
-				draw_rect(Rect2(x, y, bw, h - pad - y - 1.0), WoodUI.INK)
+				if x + bw > mid_x + wide * 0.5:
+					break
+				draw_rect(Rect2(x, y, bw, foot - y), WoodUI.INK)
 				x += bw + (1.4 if ph else 2.4)
 				i += 1
 
@@ -432,6 +443,7 @@ class Ticket extends Button:
 render_mode blend_premul_alpha;
 // A picture made on a clear ground, on old cardboard: grains, soft stains, a crease, worn ink.
 uniform vec2 room = vec2(500.0, 300.0);
+uniform vec3 fold = vec3(0.6, 0.1, 0.2);       // the crease: its place, its slant, how plain it is
 float rnd(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 float soft(vec2 p) {
 	vec2 i = floor(p);
@@ -443,9 +455,10 @@ void fragment() {
 	vec2 p = UV * room;
 	float grain = soft(p * vec2(0.34, 1.05)) * 0.6 + soft(p * 0.9 + 40.0) * 0.4;
 	float stain = soft(p * 0.017 + 7.0);
-	float crease = abs(p.x - room.x * 0.61 + (p.y - room.y * 0.5) * 0.09 + (soft(p * 0.08) - 0.5) * 3.0);
+	float crease = abs(p.x - room.x * fold.x + (p.y - room.y * 0.5) * fold.y + (soft(p * 0.08) - 0.5) * 3.0);
+	float inside = smoothstep(9.0, 15.0, min(p.y, room.y - p.y));       // it ends before the dark edge
 	c.rgb *= 0.86 + 0.19 * grain + 0.07 * (stain - 0.5);
-	c.rgb = mix(c.rgb, vec3(0.95, 0.89, 0.74) * c.a, 0.26 * smoothstep(1.6, 0.0, crease) + 0.16 * smoothstep(0.78, 0.95, grain));
+	c.rgb = mix(c.rgb, vec3(0.95, 0.89, 0.74) * c.a, fold.z * inside * smoothstep(1.6, 0.0, crease) + 0.16 * smoothstep(0.78, 0.95, grain));
 	COLOR = c * COLOR.a;
 }"
 	static var _shader: Shader = null
@@ -456,6 +469,7 @@ void fragment() {
 	var _body := Control.new()           # the top ticket: its two parts
 	var _stub := Control.new()
 	var _mat := ShaderMaterial.new()
+	var _low_mat := ShaderMaterial.new()
 	var _idle: Tween = null
 	var _torn := false
 	var _printed := false
@@ -471,13 +485,14 @@ void fragment() {
 			_shader = Shader.new()
 			_shader.code = LOOK
 		_mat.shader = _shader
+		_low_mat.shader = _shader
 		shown = Print.new(face)
 		add_child(shown)
 		for c: Control in [_under, _low, _stub, _body]:
 			Parts.pass_mouse(c)
 			add_child(c)
 			c.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-		_low.material = _mat
+		_low.material = _low_mat
 		_stub.material = _mat
 		_low.draw.connect(_draw_low)
 		_body.material = _mat
@@ -532,7 +547,15 @@ void fragment() {
 		_low.size = s
 		_low.queue_redraw()
 		_under.queue_redraw()
-		_mat.set_shader_parameter("room", s + Vector2.ONE * Print.EDGE * 2.0)
+		for mat: ShaderMaterial in [_mat, _low_mat]:
+			mat.set_shader_parameter("room", s + Vector2.ONE * Print.EDGE * 2.0)
+			mat.set_shader_parameter("fold", _fold(shown if mat == _mat or _next == null else _next))
+
+	## No two tickets are bent alike, and some are hardly bent at all.
+	func _fold(p: Print) -> Vector3:
+		var h := hash([p.face.kind, p.face.no, p.face.day])
+		var slant := (0.06 + 0.4 * float((h >> 8) % 100) / 100.0) * (1.0 if h & 1 else -1.0)
+		return Vector3(0.18 + 0.6 * float((h >> 16) % 100) / 100.0, slant, [0.05, 0.14, 0.24][(h >> 4) % 3])
 
 	func _lift(to: float) -> void:
 		if _torn:

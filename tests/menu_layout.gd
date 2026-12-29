@@ -163,6 +163,11 @@ func _p_lists() -> void:
 	main.watch._close_window()
 	await _close_overlays()
 	main.show_title()
+	main.sandbox_start.show_tables()
+	await _wait(0.5)
+	await _check("sandbox_tables")
+	await _close_overlays()
+	main.show_title()
 	var Bug = load("res://scripts/ui/bug_report_dialog.gd")
 	Bug.open(main, "x", "menu", LONG_NICK)
 	await _wait(0.4)
@@ -285,6 +290,22 @@ func _p_rank() -> void:
 	await _wait(0.3)
 
 
+## A phone keeps the settings of the room behind a button.
+func _lobby_settings(over: Control, name: String) -> void:
+	if not Phone.active:
+		return
+	for b: Button in over.find_children("*", "Button", true, false):
+		if b.text == "Настройки":
+			b.pressed.emit()
+			await _wait(0.2)
+			await _check(name)
+			b.pressed.emit()
+			await _wait(0.2)
+			return
+	print("FAIL %s: no button of the settings" % name)
+	fails += 1
+
+
 func _p_lobby() -> void:
 	main.show_net_lobby()
 	await _wait(0.5)
@@ -295,6 +316,7 @@ func _p_lobby() -> void:
 		main.lobby._watch_copy.visible = true
 		main.lobby._set_lobby_status("Комната создана"))
 	await _check("lobby_code")
+	await _lobby_settings(over, "lobby_settings")
 	await _still("lobby_status", over, func():
 		main.lobby._set_lobby_status("Связь с сервером потеряна. Переподключаемся…"))
 	main.lobby._close_lobby()

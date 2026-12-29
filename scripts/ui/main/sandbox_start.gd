@@ -13,6 +13,8 @@ const AILevels = preload("res://scripts/ai/ai_levels.gd")
 const UI = preload("res://scripts/ui/ui_kit.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 const FitCenter = preload("res://scripts/ui/fit_center.gd")
+const ModeArt = preload("res://scripts/ui/main/mode_art.gd")
+const TrainParts = preload("res://scripts/ui/main/train_parts.gd")
 
 ## The hero select modes of the sandbox and their seats.
 const MODES := {"sandbox": 2, "sandbox_teams": 4, "sandbox_three": 3}
@@ -37,29 +39,71 @@ func show_tables() -> void:
 	if m._overlay_open:
 		return
 	var root := m._overlay_root(Color(0.02, 0.01, 0.05, 0.6))
-	var center := FitCenter.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.add_child(center)
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", m._panel_box())
-	center.add_child(panel)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 16)
-	panel.add_child(v)
-	v.add_child(m._title("Песочница"))
-	for it in [["1 на 1", "sandbox", UI.ORANGE], ["2 на 2", "sandbox_teams", UI.BLUE], ["На троих", "sandbox_three", UI.GREEN]]:
-		var mode: String = it[1]
-		var bt := WoodUI.button(it[0], it[2], 30, Vector2(380, 70))
-		bt.pressed.connect(func():
+	var ph: bool = m.phone_layout
+	# One picture, a day at the sea: every castle of sand is a table (mode_scenes.gd Beach).
+	var win := Control.new()
+	win.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(win)
+	var places := {}
+	var sea := ModeArt.window("window:sand", places)
+	win.add_child(sea)
+	var tables := [["1 на 1", "sandbox", ["finn", "bmo"]], ["2 на 2", "sandbox_teams", ["gunter", "starchy", "simon_petrikov", "susan_strong"]],
+		["На троих", "sandbox_three", ["turtle_princess", "jake", "the_stag"]]]
+	var spots: Array = []
+	for i in tables.size():
+		var mode: String = tables[i][1]
+		var b := ModeArt.spot(sea, i, tables[i][0], func():
 			m._close_overlay(root)
 			m.show_hero_select(mode))
-		v.add_child(bt)
-	var back := WoodUI.button("Назад", WoodUI.BACK, 26, Vector2(380, 60))
+		win.add_child(b)
+		spots.append(b)
+	var note := WoodUI.label("Пробуй любые карты и ходы. Здесь ничего не засчитывается", 17 if ph else 24, Color.WHITE, 7, UI.UI_FONT)
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	WoodUI.fit_text(note)
+	win.add_child(note)
+	var title := WoodUI.title_tag("Песочница", 26 if ph else 38)
+	win.add_child(title)
+	var back := WoodUI.button("Назад", WoodUI.BACK, 20 if ph else 28, Vector2(150, 58), false)
 	back.pressed.connect(func():
 		m._close_overlay(root)
 		m._back_to_play())
-	v.add_child(back)
-	m._pop_in(v)
+	win.add_child(back)
+	var place := func():
+		var safe := FitCenter.safe_rect(m, 5.0 if ph else 16.0)
+		var sz := safe.size if ph else Vector2(1180, 680)
+		win.size = sz
+		win.pivot_offset = sz * 0.5
+		win.scale = Vector2.ONE * minf(1.0, minf(safe.size.x / sz.x, safe.size.y / sz.y))
+		win.position = (safe.get_center() - sz * 0.5).floor()
+		title.reset_size()
+		var foot := sz.y * (0.73 if ph else 0.68)
+		places["spots"] = []
+		places["sea"] = sz.y * 0.43
+		places["sand"] = sz.y * 0.56
+		var w := (sz.x - 40.0) / 3.0
+		for i in 3:
+			var x := 20.0 + w * (i + 0.5)
+			places["spots"].append([x, foot, [142.0, 200.0, 164.0][i] if ph else [180.0, 256.0, 208.0][i], tables[i][2], w * 0.86, 104.0 if ph else 134.0])
+			TrainParts.put(spots[i], x - w * 0.5 + 6.0, foot - (215.0 if ph else 300.0), w - 12.0, (290.0 if ph else 374.0))
+		places["island"] = [w + 8.0, 88.0 if ph else 118.0]
+		places["boat"] = [52.0 if ph else 68.0, sz.y * 0.53]
+		places["palms"] = [["palm1", 34.0, foot - 24.0, 158.0 if ph else 205.0, false], ["palm2", sz.x - 40.0, foot + 6.0, 170.0 if ph else 222.0, false]]
+		places["guard"] = [62.0 if ph else 74.0, sz.y - 8.0, 100.0 if ph else 138.0]
+		places["brolly"] = [sz.x - 90.0, sz.y - 14.0, 58.0 if ph else 84.0]
+		TrainParts.put(sea, 0.0, 0.0, sz.x, sz.y)
+		if ph:
+			title.position = Vector2((sz.x - title.size.x) * 0.5, 6.0).floor()
+			TrainParts.put(back, 10.0, 10.0, 150.0, 58.0)
+			TrainParts.put(note, 20.0, sz.y - 40.0, sz.x - 40.0, 30.0)
+		else:
+			title.position = Vector2((sz.x - title.size.x) * 0.5, -18.0).floor()
+			TrainParts.put(note, 20.0, sz.y - 128.0, sz.x - 40.0, 36.0)
+			TrainParts.put(back, sz.x * 0.5 - 130.0, sz.y - 84.0, 260.0, 66.0)
+	place.call()
+	root.resized.connect(place)
+	var k := win.scale
+	win.scale = k * 0.93
+	win.create_tween().tween_property(win, "scale", k, 0.26).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 ## The first picks the hero select shows for a sandbox mode.

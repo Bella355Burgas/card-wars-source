@@ -173,7 +173,7 @@ func _run() -> void:
 	await _check("tables")
 	var one: Button = null
 	for btn: Button in main.overlay.find_children("*", "Button", true, false):
-		if btn.text == "1 на 1" and btn.is_visible_in_tree():
+		if btn.get_meta("game", btn.text) == "1 на 1" and btn.is_visible_in_tree():
 			one = btn
 	ok(one != null, "«1 на 1»")
 	one.pressed.emit()

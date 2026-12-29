@@ -13,6 +13,8 @@ const Replay = preload("res://scripts/core/replay.gd")
 const UI = preload("res://scripts/ui/ui_kit.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 const FitCenter = preload("res://scripts/ui/fit_center.gd")
+const ModeArt = preload("res://scripts/ui/main/mode_art.gd")
+const Phone = preload("res://scripts/ui/phone.gd")
 const Social = preload("res://scripts/net/social.gd")
 ## The first steps of a game come in a few messages right after its head: the table is set this much later.
 const CATCH_UP_SEC := 0.5
@@ -46,23 +48,39 @@ func show_watch() -> void:
 	var center := FitCenter.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(center)
+	# A small window in the leaves, with those who hide in them.
+	var ph := Phone.active
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", m._panel_box())
+	panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	center.add_child(panel)
+	var places := {"line": 164.0 if ph else 330.0, "high": 112.0 if ph else 210.0}
+	var wood := ModeArt.window("window:watch", places)
+	panel.add_child(wood)
+	var inside := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		inside.add_theme_constant_override("margin_" + side, 44 if side in ["left", "right"] else 8 if ph else 30)
+	panel.add_child(inside)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 16)
-	panel.add_child(v)
+	v.add_theme_constant_override("separation", 6 if ph else 14)
+	inside.add_child(v)
+	panel.add_child(Leaves.new())
 	v.add_child(m._title("Наблюдать"))
-	v.add_child(WoodUI.label("Код наблюдателя:", 24, UI.CREAM, 5, UI.UI_FONT))
+	var look := Control.new()        # here the two look out of the bush
+	look.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	look.custom_minimum_size = Vector2(460, 92 if ph else 236)
+	v.add_child(look)
+	var code_t := WoodUI.label("Код наблюдателя:", 24, Color.WHITE, 6)
+	code_t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(code_t)
 	var edit := LineEdit.new()
 	_edit = edit
 	edit.placeholder_text = "ABCDEF"
 	edit.max_length = 8
 	edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
-	edit.custom_minimum_size = Vector2(440, 64)
-	WoodUI.edit(edit, 34)
+	edit.custom_minimum_size = Vector2(440, 64 if ph else 80)
+	WoodUI.edit(edit, 34 if ph else 44)
 	v.add_child(edit)
-	var go := WoodUI.button("Смотреть", UI.GREEN, 28, Vector2(440, 66))
+	var go := WoodUI.button("Смотреть", UI.ORANGE, 30, Vector2(440, 62 if ph else 76))
 	go.pressed.connect(func(): _start(edit.text))
 	edit.text_submitted.connect(func(txt): _start(txt))
 	v.add_child(go)
@@ -80,6 +98,72 @@ func show_watch() -> void:
 	v.add_child(back)
 	m._pop_in(v)
 	edit.grab_focus.call_deferred()
+
+
+## Twigs at the corners and the sides of the window that stir in the wind. Each is drawn once and then
+## only turned.
+class Leaves extends Control:
+	const GREENS := ["#3f8f3f", "#58ad47", "#2f7440", "#79c04f"]
+	static var _pics := {}
+	var _twigs := []
+	var _t := 0.0
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		# Where on the edge (parts of the size), which way it grows, how long.
+		for q: Array in [[0.0, 0.0, 0.9, 1.0], [1.0, 0.0, 2.25, 1.0], [0.0, 1.0, -0.8, 1.15], [1.0, 1.0, -2.35, 1.15],
+				[0.0, 0.5, 0.15, 0.6], [1.0, 0.42, 3.0, 0.6], [0.0, 0.74, -0.25, 0.7], [1.0, 0.7, 3.4, 0.7]]:
+			var c := Control.new()
+			c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			c.set_meta("q", q)
+			c.draw.connect(_twig.bind(c, float(q[3]) * (0.62 if Phone.active else 1.0), _twigs.size()))
+			_twigs.append(c)
+			add_child(c)
+		resized.connect(_place)
+
+	func _place() -> void:
+		for c: Control in _twigs:
+			var q: Array = c.get_meta("q")
+			c.position = Vector2(q[0], q[1]) * size
+
+	func _process(dt: float) -> void:
+		_t = fposmod(_t + dt, 600.0)
+		for i in _twigs.size():
+			_twigs[i].rotation = _twigs[i].get_meta("q")[2] + 0.05 * sin(_t * 1.3 + i * 1.7) + 0.02 * sin(_t * 3.1 + i)
+
+	## A fan of leaves out of 0,0, the longest in the middle: a picture made once (as polygons the eight
+	## of them were two hundred draw calls a frame).
+	func _twig(c: Control, k: float, seed: int) -> void:
+		var px := c.get_viewport().get_final_transform().get_scale().x
+		var key := "%d %.2f" % [seed, k * px]
+		var box := Rect2(-24, -100, 124, 200)
+		if not _pics.has(key):
+			var svg := "<svg xmlns='http://www.w3.org/2000/svg' width='%.1f' height='%.1f' viewBox='%.1f %.1f %.1f %.1f'>" % [box.size.x, box.size.y, box.position.x, box.position.y, box.size.x, box.size.y]
+			for i: int in [0, 6, 1, 5, 2, 4, 3]:
+				var a := (i - 3) * 0.42
+				var long := 88.0 - 9.0 * absf(i - 3.0) + 8.0 * ((i + seed) % 2)
+				svg += _leaf(Vector2.from_angle(a) * -14.0, a, long, long * 0.23, Color(GREENS[(i + seed) % 4]), 1.0 / k)
+			var img := Image.new()
+			if img.load_svg_from_string(svg + "</svg>", k * px) != OK:
+				return
+			_pics[key] = ImageTexture.create_from_image(img)
+		c.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		c.draw_texture_rect(_pics[key], Rect2(box.position * k, box.size * k), false)
+
+	func _leaf(at: Vector2, a: float, long: float, wide: float, col: Color, line: float) -> String:
+		var up := ""
+		var low := ""
+		for i in 13:
+			var q := i / 12.0
+			var w := wide * sin(pow(q, 0.8) * PI)
+			var u := at + Vector2(long * q, -w).rotated(a)
+			var d := at + Vector2(long * q, w).rotated(a)
+			up += "%s%.1f,%.1f " % ["M" if i == 0 else "L", u.x, u.y]
+			low = "L%.1f,%.1f " % [d.x, d.y] + low
+		var end := at + Vector2(long * 0.86, 0).rotated(a)
+		var ink := WoodUI.INK.to_html(false)
+		return "<path d='%s%sZ' fill='#%s'/><path d='%sZ' fill='#%s'/><path d='%s%sZ' fill='none' stroke='#%s' stroke-width='%.2f' stroke-linejoin='round'/><path d='M%.1f,%.1f L%.1f,%.1f' stroke='#%s' stroke-opacity='.55' stroke-width='%.2f'/>" % [
+			up, low, col.to_html(false), up, col.lightened(0.14).to_html(false), up, low, ink, 2.6 * line, at.x, at.y, end.x, end.y, ink, 1.6 * line]
 
 
 func _close_window() -> void:

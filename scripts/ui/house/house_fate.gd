@@ -25,8 +25,7 @@ const REST := 60.0                   # seconds, when nobody else wants to; who o
 const AWAKE := 120.0                 # who has not moved for so long is not at the computer
 var jumped := 0                      # our jumps while others are here; getting off and on again does not change it
 var _turn_at := -99.0
-var refused := false                 # another one was the first on the die: our jump gives no number
-var _flown := {}                     # who has flown off the die and comes back to it: {"who", "till"}
+var _refused = null                  # another one was the first on the die: this jump of ours (its walk) gives no number
 var _note := -99.0                   # since when we say that it is the turn of another one
 
 
@@ -43,8 +42,7 @@ func opens() -> void:
 	_off = false
 	jumped = 0
 	_turn_at = -99.0
-	refused = false
-	_flown = {}
+	_refused = null
 	_note = -99.0
 	var since := (Time.get_ticks_msec() - _came) * 0.001
 	if _came >= 0 and h._key(h.me) == _whose and since < HouseAvatar.RAIN:
@@ -57,12 +55,12 @@ func _others() -> bool:
 	return h._here().any(func(a): return a != h.me and a.visible and a.walk != null and h.clock - a.walk_at < AWAKE)
 
 
-## May we jump on the die? One at a time: not while another one is on it or flies and comes back to it, nor under the cloud, nor after
+## May we jump on the die? One at a time: not while another one is on it or takes off from it, nor under the cloud, nor after
 ## MOST jumps while others are here.
 func may_jump() -> bool:
 	if h.me.rains(h.clock):
 		return false
-	if h._taken("die") != null or not _flown.is_empty() and h.clock < _flown["till"]:
+	if h._taken("die") != null or h._here().any(func(a): return a != h.me and a.walk != null and a.walk.flies and a.walk.stage == 0 and a.moving(h.clock)):
 		return false
 	if jumped >= MOST and h.clock - _turn_at < REST and _others():
 		return false
@@ -82,8 +80,15 @@ func jumps(a) -> void:
 
 ## The server: another one was the first.
 func refuse() -> void:
-	refused = true
+	_refused = h.me.walk
 	h.go(h._off("die"), true)
+
+
+## Is the jump that has landed now one of those? Only that one: the next one throws again.
+func was_refused() -> bool:
+	var no: bool = _refused != null and _refused == h.me.walk
+	_refused = null
+	return no
 
 
 ## Waits on the die for what it brings, or flies.
@@ -142,10 +147,6 @@ func tick() -> void:
 		_off = false
 		if h.me.walk != null and h.me.walk.end["seat"] == "die":
 			h.go(h._off("die"), true)     # another one has come to the die, our number is there
-	if not _flown.is_empty():
-		var f = h.others.get(_flown["who"])
-		if f != null and f.place == h.place and f.walk != null and not f.walk.flies:
-			_flown = {}
 	if h.me.walk != null and h.me.walk.end["seat"] == "die" and not h.me.moving(h.clock) and not h.busy and not holds(h.me) and not rolls(h.me) and _others():
 		if jumped >= MOST and h.clock - _turn_at > 1.6 or h.clock - maxf(_turn_at, h.me.walk_at + h.me.walk.length) > REST:
 			if jumped >= MOST:
@@ -180,8 +181,6 @@ func _fly(a, at: float) -> void:
 		times = times.duplicate()
 		times[key] = int(times.get(key, 0)) + 1
 		h.m._save_setting("ui", "house_hundreds", times)
-	else:
-		_flown = {"who": h._key(a), "till": at + 27.0}
 	a.start(Walk.arrive("living", "fly0"), at, h.clock)
 	UI.sfx("win", 0.0, -2.0 if a == h.me else -8.0)
 
@@ -228,7 +227,7 @@ func _tell() -> void:
 			_hint.modulate.a = 0.62 + 0.38 * sin(h.clock * 4.6)
 
 
-## A click anywhere: it turns where it is and flies home to the die, all see that. True: the click was for this. (Nothing
+## A click anywhere: it turns where it is and flies home, all see that. True: the click was for this. (Nothing
 ## cuts the cloud short.)
 func click() -> bool:
 	if _stage() < 0:

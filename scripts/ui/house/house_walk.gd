@@ -246,7 +246,7 @@ static func arrive(p_place: String, exit_id: String, floor_ := 1, seat := ""):
 	return w
 
 
-## A part of the flight through the house; the last one ends on the die.
+## A part of the flight through the house; the last one ends on the floor beside the die.
 func _fly(id: String) -> void:
 	var n := Flight.number(place, id)
 	if n < 0:
@@ -255,8 +255,7 @@ func _fly(id: String) -> void:
 	stage = n
 	var last := Flight.ends(n)
 	var to: Vector3 = Flight.at(n, 1.0)
-	var die := Places.seat_of("living", "die")
-	_now = {"zone": "floor", "p": die["at"] if last else Vector2(to.x, to.y), "lift": die["lift"] if last else 0.0, "seat": "die" if last else ""}
+	_now = {"zone": "floor", "p": Flight.LAND if last else Vector2(to.x, to.y), "lift": Places.lift(place, "floor") if last else 0.0, "seat": ""}
 	_add({"kind": "fly", "stage": n, "locked": true, "show": true}, Flight.part(n)[1])
 	if not last:
 		exit = id
@@ -753,7 +752,7 @@ func at(t: float) -> Dictionary:
 		var wings: float = Flight.wings(l["stage"], k)
 		var pace: Vector2 = Vector2(next.x - was.x, next.y - was.y) / (0.04 * l["s"] * here.z)
 		var under: Dictionary = Flight.under(l["stage"], k, here)
-		return {"p": Vector2(here.x, here.y), "g": under.get("g", here.y), "shine": under.get("shine", 1.0), "h": 0.0, "d": here.z, "turn": 0.0, "squash": 0.0, "z": under["z"] if not under.is_empty() else "light" if wings > 0.02 else "over:die", "leg": i, "bare": true, "firm": true, "wings": wings, "lean": clampf(pace.x / 6.0, -1.0, 1.0), "rises": clampf(pace.y / 6.0, -1.0, 1.0)}
+		return {"p": Vector2(here.x, here.y), "g": under.get("g", here.y), "shine": under.get("shine", 1.0), "h": 0.0, "d": here.z, "turn": 0.0, "squash": 0.0, "z": under["z"] if not under.is_empty() else "light" if wings > 0.02 else "over:die" if l["stage"] == 0 else "", "leg": i, "bare": true, "firm": true, "wings": wings, "lean": clampf(pace.x / 6.0, -1.0, 1.0), "rises": clampf(pace.y / 6.0, -1.0, 1.0)}
 	if l["kind"] in ["under", "emerge"]:
 		var wet: Vector2 = (l["a"] as Vector2).lerp(l["b"], 1.0 - pow(1.0 - k, 2.0))
 		var deep := 1.2 if l["kind"] == "under" else SINK + 0.75 * (1.0 - smoothstep(0.0, 0.3, k)) - 0.2 * sin(clampf((k - 0.15) / 0.6, 0.0, 1.0) * PI)

@@ -449,6 +449,17 @@ func _die() -> void:
 	h.fate.click()
 	await _until(func(): return h.me._wings == null, 8.0)
 	_ok("... out of it again", h.me._body.visible and h.me.limbs.front.modulate.a == 1.0 and h.me.limbs.front.transform.get_scale().is_equal_approx(Vector2.ONE))
+	await _wait(0.5)
+	_ok("it has come down beside the die", h.me.walk.end["seat"] == "" and h.me.base.distance_to(Vector2(520, 716)) < 2.0 and absf(Walk.Flight.at(6, 1.0).z - h.me.d) < 1.0, "%s %s %s" % [h.me.walk.end, h.me.d, Places.diameter("living", 716.0)])
+	await _shot("die_beside")
+	# the other one was the first, and we had landed already: the next jump throws all the same
+	h.fate.refuse()
+	await _rest()
+	had = h.scene.rolled.size()
+	h.fate.roll = 60
+	await _tap(Vector2(349, 680))
+	await _until(func(): return h.scene.rolled.size() > had, 6.0)
+	_ok("the first jump throws at once", h.scene.rolled.size() == had + 1 and h.scene.rolled[-1] == 60, str(h.scene.rolled))
 
 
 ## Into the pond and out of it by clicks; the ways round it never touch the water.

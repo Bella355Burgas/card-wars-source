@@ -1297,8 +1297,7 @@ func _landed(leg: Dictionary, a: HouseAvatar) -> void:
 	if leg.get("seat", "") == "die":
 		# online the server throws the die, so all see the same number; ours may still be on its way
 		a.walk.rocked = true
-		if a == me and fate.refused:
-			fate.refused = false
+		if a == me and fate.was_refused():
 			return
 		fate.jumps(a)
 		var number: int = a.walk.roll
@@ -2409,20 +2408,21 @@ func _gone(a: HouseAvatar) -> void:
 ##   -> {"op": "h_pie"}   we have pushed him   <- to all there, us too: {"op": "h_pie", "nick"}: he bakes one for us,
 ##        not more often than once in PIE there.
 ##   The die ("i": "die") is thrown by the server at every h_go to it: the others get "n" (1..100) in that h_go, we get
-##        <- {"op": "h_go", "r": "roll", "i": "die", "n"}. One player at a time: while somebody is on it, or flies (100) and
-##           comes back to it, all others get "taken". After MOST = 50 jumps one gets off by oneself (the game does it, and
+##        <- {"op": "h_go", "r": "roll", "i": "die", "n"}. One player at a time: while somebody is on it (one with 100 till the
+##           "h_in" with "fly1"), all others get "taken". After MOST = 50 jumps one gets off by oneself (the game does it, and
 ##           after REST = 60 s without a jump, too) and gets "taken" till another one has jumped or REST is over; getting off and on
 ##           again does not begin a new count. All that only while somebody else is in the room who has moved in the last
 ##           AWAKE = 110 s (the games: 120 s): alone one jumps without a limit. Under the cloud (1) one gets off, too, and "taken". Who sits on it throws again only when the last number is there: an h_go to it
 ##           less than AGAIN = 1.3 s after their last one is done when that is over. The game never makes up a number while it has a link.
 ##        1 brings a cloud (house_fate.gd): it hangs over them RAIN = 18 s, wherever they go. h_in has "rain": ms since it came, the
 ##           server passes it on in that h_in and in the rows of h_room ("rain": ms ago; before the first h_in: 2.7 s after the h_go).
-##        100 brings wings: 1.9 s after the landing they fly through the whole house and back onto the die (house_flight.gd). Each
+##        100 brings wings: 1.9 s after the landing they fly through the whole house and come down beside the die (house_flight.gd). Each
 ##           game knows it by "n"; from place to place the flyer sends the usual h_in with "e": "fly1" .. "fly6". "fly6" ends on the
-##           die: from then on that one sits there ("k": "seat", "i": "die").
+##           floor beside the die: from then on that one stands there ("k": "go", "z": "floor", "x": 520, "y": 716). The die is free for the
+##           others while they fly, and after it.
 ##           The one who cuts the flight short (not the first time) sends {"op": "h_go", "k": "exit", "i": "fly:x:y"}: from that
-##           point it flies home through the places, the last h_in has "e": "fly6" or "fly7" (both end on the die). In the living
-##           room it goes right to the die: that h_go is passed on, then it sits there as after "fly6". The cloud cannot be cut short:
+##           point it flies home through the places, the last h_in has "e": "fly6" or "fly7" (both end beside the die). In the living
+##           room it goes right there: that h_go is passed on, then it stands there as after "fly6". The cloud cannot be cut short:
 ##           the server keeps it, too, for one who leaves the house and comes back: then our own h_room has "rain": ms ago.
 ##        While one has the cloud or flies nobody does anything with them: h_act, h_hand, h_ice, h_snow to them or from them and the
 ##           "take" of the snail and of Shelby are not passed on (h_act and h_hand: answered with "busy").

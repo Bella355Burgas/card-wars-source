@@ -142,13 +142,21 @@ func _initialize() -> void:
 	room.next_roll = 100
 	room.handle("b", {"op": "h_go", "k": "seat", "i": "die"}, tt + 2000)
 	_ok("then the other one", rolls_.call("b") == 1)
+	room.handle("a", {"op": "h_go", "k": "seat", "i": "die"}, tt + 5000)
+	_ok("not while they take off from it", rolls_.call("a") == 50)
 	room.handle("b", {"op": "h_in", "p": "bedroom", "e": "fly1"}, tt + 8000)
+	room.next_roll = 50
 	room.handle("a", {"op": "h_go", "k": "seat", "i": "die"}, tt + 9000)
-	_ok("it is kept for the one who flies", rolls_.call("a") == 50)
+	_ok("free while they fly", rolls_.call("a") == 51)
+	var took: int = taken.call("a")
 	room.handle("b", {"op": "h_in", "p": "living", "e": "fly7"}, tt + 12000)
-	room.handle("b", {"op": "h_go", "k": "go", "z": "floor", "x": 700, "y": 700}, tt + 16000)
-	room.handle("a", {"op": "h_go", "k": "seat", "i": "die"}, tt + 17000)
-	_ok("and free again after it", rolls_.call("a") == 51)
+	_ok("they come down beside it: who is on it stays", taken.call("a") == took and room.players["b"]["at"].get("k", "") == "go")
+	room.handle("b", {"op": "h_go", "k": "seat", "i": "die"}, tt + 16000)
+	_ok("... and they wait for their turn", rolls_.call("b") == 1)
+	room.handle("a", {"op": "h_go", "k": "go", "z": "floor", "x": 700, "y": 700}, tt + 17000)
+	room.next_roll = 50
+	room.handle("b", {"op": "h_go", "k": "seat", "i": "die"}, tt + 18000)
+	_ok("then again they", rolls_.call("b") == 2)
 	# alone there is no limit; one who sleeps at the computer does not count
 	room.leave("b")
 	got["a"].clear()

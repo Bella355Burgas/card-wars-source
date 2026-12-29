@@ -39,6 +39,7 @@ const DIE := "die"                   # the D100 of the living room
 const RAIN := 18000                  # ms: 1 on it, the cloud (house_fate.gd); it comes RAINS after the h_go
 const RAINS := 2700
 const FLIES := 28000                 # ms: 100 on it, the wings, the longest
+const LANDS := {"op": "h_go", "k": "go", "z": "floor", "x": 520, "y": 716}      # beside the die (house_flight.gd LAND)
 var next_roll := 0                   # tests: the next number
 
 var send := Callable()
@@ -90,9 +91,6 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 		var back: bool = players.has(nick) and players[nick]["p"] == place and d.get("at") is Dictionary      # its link is back, it has not moved
 		var rain := -RAIN
 		var apart := 0
-		var flies: int = players[nick].get("flies", 0) if players.has(nick) else 0
-		if not str(d.get("e", "")).begins_with("fly") or str(d["e"]) in ["fly6", "fly7"]:
-			flies = 0                    # it is back, or it does not fly at all
 		if players.has(nick):
 			rain = players[nick].get("rain", rain)
 			apart = players[nick].get("apart", 0)
@@ -111,13 +109,8 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 			"c": _number(d), "did": [], "came": [str(d.get("e", "")).left(16), clampi(int(d["f"]), 0, 4) if d.get("f") is int else 0, "", now]}
 		players[nick]["rain"] = rain
 		players[nick]["apart"] = apart
-		players[nick]["flies"] = flies
 		if str(d.get("e", "")) in ["fly6", "fly7"] and place == "living":
-			# it comes down on the die and stays there; who sat there makes room
-			for other: String in players:
-				if other != nick and players[other]["p"] == place and players[other]["at"].get("k", "") == "seat" and players[other]["at"]["i"] == DIE:
-					send.call(other, {"op": "h_go", "r": "taken", "i": DIE})
-			players[nick]["at"] = {"op": "h_go", "k": "seat", "i": DIE}
+			players[nick]["at"] = LANDS.duplicate()      # it comes down beside the die, that is free
 			players[nick]["apart"] = now + 3200
 		var stood := clampi(d["ms"], 0, 600000) if d.get("ms") is int else 0
 		var here_ := _clean(d["at"]) if d.get("at") is Dictionary else {}
@@ -665,9 +658,9 @@ func _go(nick: String, now: int) -> void:
 			p["wait"] = go               # a little later (tick): it is not lost, else that jump had no number
 			return
 		for other: String in players:
-			# one at a time: another one is on it, or flies and comes back to it
+			# one at a time: another one is on it, or takes off from it
 			var o: Dictionary = players[other]
-			if other != nick and (now < int(o.get("flies", 0)) or o["p"] == p["p"] and o["at"].get("k", "") == "seat" and o["at"]["i"] == DIE):
+			if other != nick and o["p"] == p["p"] and o["at"].get("k", "") == "seat" and o["at"]["i"] == DIE:
 				send.call(nick, {"op": "h_go", "r": "taken", "i": DIE})
 				return
 		if now < int(p.get("rain", -RAIN)) + RAIN:
@@ -700,7 +693,6 @@ func _go(nick: String, now: int) -> void:
 				p["rain"] = -RAIN
 				clouds.erase(nick)
 				p["apart"] = now + FLIES
-				p["flies"] = now + FLIES
 			send.call(nick, {"op": "h_go", "r": "roll", "i": DIE, "n": go["n"]})
 	if go["k"] == "exit" and LINES.has(go["i"]):
 		if p["at"].get("k", "") == "exit" and p["at"]["i"] == go["i"]:
@@ -718,13 +710,8 @@ func _go(nick: String, now: int) -> void:
 	d["nick"] = nick
 	_tell(nick, d)
 	if go["k"] == "exit" and go["i"].begins_with("fly:") and p["p"] == "living":
-		# it has cut its flight short: home to the die, who sits there makes room
-		for other: String in players:
-			if other != nick and players[other]["p"] == "living" and players[other]["at"].get("k", "") == "seat" and players[other]["at"]["i"] == DIE:
-				send.call(other, {"op": "h_go", "r": "taken", "i": DIE})
-		p["at"] = {"op": "h_go", "k": "seat", "i": DIE}
+		p["at"] = LANDS.duplicate()      # it has cut its flight short: home, beside the die
 		p["apart"] = now + 2600
-		p["flies"] = 0
 
 
 ## From the edge of the fridge: at a player, or at a place at the table: that one comes back, the thrower is in the fridge.

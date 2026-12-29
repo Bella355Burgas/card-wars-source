@@ -1,7 +1,7 @@
 extends SceneTree
 ## The choice of heroes and decks (scripts/ui/main/pick_screen.gd) and the meeting of the heroes:
 ##   godot --path . --resolution 1600x900 -s res://tests/pick_screen_shots.gd -- <output_dir> [pc|phone] [what] --relay ws://127.0.0.1:9
-## `what`: shots (all modes; a mode's name: only that one), time (the cost of a frame and of the opening),
+## `what`: shots (all modes; a mode's name: only that one), time (the cost of a frame and of the opening), gpu (what a frame of every window costs),
 ## replays (the records and the countdown), rooms (the online rooms of 2 на 2 and на троих).
 ## Give it an APPDATA of its own.
 
@@ -38,7 +38,7 @@ func _initialize() -> void:
 	main.account.token = "x"
 	main.social.set_process(false)
 	load("res://scripts/ui/winter.gd").set_on(false, self)
-	if what in ["time", "replays", "rooms", "host", "join"]:
+	if what in ["time", "gpu", "replays", "rooms", "host", "join"]:
 		await call("_" + what)
 	else:
 		for mode in ([what] if MODES.has(what) else MODES):
@@ -246,3 +246,54 @@ func _online(hero: String) -> void:
 	await _wait(1.0)
 	print("ONLINE %s picked=%s %s game=%s heroes=%s" % [hero, picked, seen, main.game != null,
 		main.game.players.map(func(p): return p.hero) if main.game != null else []])
+
+
+## What a frame of every new window costs, beside the main menu and the old window (the train's).
+func _gpu() -> void:
+	Engine.max_fps = 0
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)
+	await _wait(1.5)
+	await _cost("the main menu")
+	main.show_play_menu()
+	await _cost("the menu of the games")
+	main._close_play_menu()
+	await _wait(0.4)
+	main.show_hero_select("run")
+	await _wait(1.0)
+	await _cost("the old window (the train)")
+	_close()
+	await _wait(0.4)
+	for mode in ["ai", "teams"]:
+		main.show_hero_select(mode)
+		await _cost(mode + ": heroes")
+		var s = _screen()
+		s._take_hero("marceline")
+		await _cost(mode + ": decks")
+		s._leave()
+		await _wait(0.3)
+		main._close_play_menu()
+		await _wait(0.4)
+	var show = load("res://scripts/ui/main/meeting.gd").new(main)
+	show.open("ai", ["marceline", "finn"], ["", ""], ["1", "2"])
+	await _cost("the meeting")
+	main._close_overlay(show.root)
+	await _wait(0.4)
+	main.show_replays()
+	await _wait(1.2)
+	await _cost("the replays")
+
+
+func _cost(name: String) -> void:
+	await _wait(1.0)
+	var all := [[], [], []]
+	for i in 250:
+		var a := Time.get_ticks_usec()
+		await process_frame
+		all[0].append((Time.get_ticks_usec() - a) / 1000.0)
+		all[1].append(RenderingServer.viewport_get_measured_render_time_cpu(root.get_viewport_rid()))
+		all[2].append(RenderingServer.viewport_get_measured_render_time_gpu(root.get_viewport_rid()))
+	for x in all:
+		x.sort()
+	print("COST %-28s frame %.2f (99%% %.2f), cpu %.2f, gpu %.2f ms, draws %d" % [name, all[0][125], all[0][247], all[1][125], all[2][125],
+		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)])

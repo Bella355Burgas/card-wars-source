@@ -692,13 +692,29 @@ class Clock extends Control:
 	var whole := 0                       # the longest time seen in this phase
 	var _left := -1
 	var _hurry := false
+	var _part := 1.0                    # how much of the line is left now: it runs evenly between the seconds
+	var _line := Control.new()
+	var _run: Tween = null
 
 	func _init() -> void:
 		Self.pass_mouse(self)
+		Self.pass_mouse(_line)
+		add_child(_line)
+		_line.draw.connect(_draw_line)
 
 	func set_time(left: int, hurry: bool) -> void:
 		if left == _left and hurry == _hurry:
 			return
+		if left != _left:
+			var top := maxf(maxi(whole, left), 1.0)
+			if _run != null:
+				_run.kill()
+			if left > _left or _left < 0:          # a new phase: the whole line again
+				_part = left / top
+			_run = create_tween()
+			_run.tween_method(func(v: float):
+				_part = v
+				_line.queue_redraw(), _part, maxf(left - 1.0, 0.0) / top, 1.0)
 		_left = left
 		_hurry = hurry
 		whole = maxi(whole, left)
@@ -709,21 +725,47 @@ class Clock extends Control:
 			create_tween().tween_property(self, "scale", Vector2.ONE, 0.35).from(Vector2.ONE * 1.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 	func _draw() -> void:
-		var w := minf(size.x, size.y * 2.5)
-		var r := Rect2((size.x - w) * 0.5, 0, w, size.y)
+		var r := _rect()
 		var rad := size.y * 0.5
 		var ink := PaperBox.outline(r, rad, 0.0, 0)
 		draw_colored_polygon(ink, NO if _hurry else Color(0.2, 0.11, 0.2))
 		ink.append(ink[0])
 		draw_polyline(ink, WoodUI.INK, 5.0, true)
-		# The time that is left, along the edge.
-		var pts := PaperBox.outline(r.grow(-5.0), rad, 0.0, 0)
-		pts.append(pts[0])
-		var part := float(_left) / maxf(whole, 1)
-		var n := clampi(ceili((pts.size() - 1) * part), 0, pts.size() - 1)
-		if n > 0:
-			draw_polyline(pts.slice(0, n + 1), Color.WHITE if _hurry else GOLD, clampf(size.y * 0.075, 3.5, 7.0), true)
+		_line.queue_redraw()
 		Self.write(self, "%d:%02d" % [_left / 60, _left % 60], r, int(size.y * 0.66), 12, Color.WHITE, int(size.y * 0.1))
+
+	func _rect() -> Rect2:
+		var w := minf(size.x, size.y * 2.5)
+		return Rect2((size.x - w) * 0.5, 0, w, size.y)
+
+	## The time that is left, along the edge. It goes like the hand of a clock: the line opens at the
+	## middle of the top, the gap grows to the right, down and round, to the middle of the top again.
+	func _draw_line() -> void:
+		var r := _rect().grow(-5.0)
+		var top := Vector2(r.get_center().x, r.position.y)
+		var ring := PaperBox.outline(r, size.y * 0.5, 0.0, 0)      # from the right end of the top edge, clockwise
+		var first := ring.size()
+		while first > 0 and is_equal_approx(ring[first - 1].y, top.y) and ring[first - 1].x > top.x:
+			first -= 1
+		var pts := PackedVector2Array([top])
+		pts.append_array(ring.slice(first))
+		pts.append_array(ring.slice(0, first))
+		pts.append(top)
+		var long := 0.0
+		for i in pts.size() - 1:
+			long += pts[i].distance_to(pts[i + 1])
+		var gap := long * (1.0 - clampf(_part, 0.0, 1.0))
+		var left := PackedVector2Array()
+		for i in pts.size() - 1:
+			var d := pts[i].distance_to(pts[i + 1])
+			if left.is_empty():
+				if gap >= d:
+					gap -= d
+					continue
+				left.append(pts[i].lerp(pts[i + 1], gap / d))
+			left.append(pts[i + 1])
+		if left.size() > 1:
+			_line.draw_polyline(left, Color.WHITE if _hurry else GOLD, clampf(size.y * 0.075, 3.5, 7.0), true)
 
 
 # ================================================================ the ability

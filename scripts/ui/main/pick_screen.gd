@@ -103,7 +103,7 @@ class Seat extends Button:
 		_name = WoodUI.label("", 18 if ph else 30, Color.WHITE, 7, null, false)
 		_deck = WoodUI.label("", 15 if ph else 19, UI.CREAM, 5, UI.UI_FONT, false)
 		for l: Label in [_who, _name, _deck]:
-			WoodUI.fit_text(l, 12 if ph else 14)
+			WoodUI.fit_text(l, 12 if ph or l == _deck else 14)
 			add_child(l)
 		if not ph:
 			deck_btn = Button.new()

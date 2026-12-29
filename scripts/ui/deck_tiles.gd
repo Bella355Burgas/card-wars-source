@@ -70,6 +70,8 @@ func tile(deck: String, small: bool) -> Dictionary:
 	col.add_child(fan)
 	var glow_col: Color = Color(h.get("bg", ["#2a2140", "#8a6cc4"])[1]) if deck != "" else Color(0.55, 0.5, 0.75)
 	fan.add_child(_glow(glow_col, fan_size))
+	var cards := Fan.new(fan_size)
+	fan.add_child(cards)
 	var covers: Array = cover_cards(deck) if deck != "" else []
 	for i in 3:
 		var pic := _card_pic(card_size)
@@ -77,7 +79,8 @@ func tile(deck: String, small: bool) -> Dictionary:
 			fan_size.y - card_size.y - (2.0 if i == 2 else 8.0))
 		pic["clip"].pivot_offset = Vector2(card_size.x * 0.5, card_size.y)
 		pic["clip"].rotation_degrees = FAN_ANGLES[i]
-		fan.add_child(pic["clip"])
+		cards.put(pic["clip"])
+		pic["rect"].set_meta("fan", cards)
 		if deck == "":
 			pic["clip"].modulate = Color(0.5, 0.5, 0.58)
 		var slot := 2 - i if covers.size() == 3 else i      # the first cover card goes in front
@@ -181,6 +184,7 @@ func poll() -> bool:
 		for r: TextureRect in _pending[path]:
 			if tex != null and is_instance_valid(r):
 				r.texture = _trimmed(tex)
+				r.get_meta("fan").bake()
 		_pending.erase(path)
 	return _pending.is_empty() and _queue.is_empty()
 
@@ -221,6 +225,71 @@ static func _trimmed(tex: Texture2D) -> AtlasTexture:
 	at.atlas = tex
 	at.region = Rect2(trim, tex.get_size() - trim * 2.0)
 	return at
+
+
+## The three cards of a tile, drawn once into a picture of their own. The cards take a pass over the
+## screen each for their round corners and many samples for sharp small letters: a page of them drawn
+## anew in every frame was most of what the window cost, above all on a phone.
+class Fan extends TextureRect:
+	const EDGE := 14.0                 # room for the turned corners
+	static var _over: CanvasItemMaterial = null
+	var _room: Vector2
+	var _view := SubViewport.new()
+	var _holder := Node2D.new()
+	var _px := 0.0
+	var _asked := false
+
+	func _init(room: Vector2) -> void:
+		_room = room + Vector2.ONE * EDGE * 2.0
+		position = -Vector2.ONE * EDGE
+		size = _room
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		stretch_mode = TextureRect.STRETCH_SCALE
+		if _over == null:
+			_over = CanvasItemMaterial.new()
+			_over.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+		material = _over
+		_view.transparent_bg = true
+		_view.disable_3d = true
+		_view.gui_disable_input = true
+		_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		_view.add_child(_holder)
+		add_child(_view)
+		texture = _view.get_texture()
+
+	func _ready() -> void:
+		bake()
+		visibility_changed.connect(_fit)
+		get_viewport().size_changed.connect(_fit)
+
+	func put(card: Control) -> void:
+		_holder.add_child(card)
+
+	## Draws the cards anew, once, at the end of this frame.
+	func bake() -> void:
+		if not is_inside_tree() or _asked:
+			return
+		_asked = true
+		_bake.call_deferred()
+
+	func _bake() -> void:
+		_asked = false
+		if not is_inside_tree():
+			return
+		_px = _scale_now()
+		_view.size = Vector2i((_room * _px).ceil())
+		_holder.scale = Vector2.ONE * _px
+		_holder.position = Vector2.ONE * EDGE * _px
+		_view.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+	func _fit() -> void:
+		if is_inside_tree() and is_visible_in_tree() and absf(_scale_now() / maxf(_px, 0.01) - 1.0) > 0.01:
+			bake()
+
+	## Screen pixels in a unit of the tile.
+	func _scale_now() -> float:
+		return clampf((get_viewport().get_final_transform() * get_global_transform_with_canvas()).get_scale().x, 0.5, 4.0)
 
 
 ## A card picture with round smooth corners, a card back until the face is loaded.

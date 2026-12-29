@@ -13,6 +13,7 @@ extends RefCounted
 ##   links     the ways between zones: by a jump, or by boards ("rungs"); "gate": where one jumps off and comes down;
 ##             "via" this zone from "past" to what is left of "side", and back
 ##   seats     "edge": how far from "at" its front edge is: there one with legs sits, they hang down (house_limbs.gd);
+##             "rim": it stands on a narrow edge that goes up so much to the right: each foot on it
 ##             "look": where the seat faces, radians: 0 to us, more to the right
 ##             "burns": at night it is too hot for long: they jump off and run in circles on this oval before it
 ##   exits     to the other places: "rungs" [x, y, floor line], "out" where it leaves the picture
@@ -56,7 +57,7 @@ const STREET := {
 		{"id": "away", "to": "", "at": "", "kind": "away", "hidden": true, "zone": "floor", "foot": Vector2(1474, 984), "out": [2050, 1000, 1000], "click": [], "way": 0.0, "land": Vector2(1440, 990)}],
 	"swing": true,
 	# the leaf turns on its left side; behind it the dark of the store
-	"door": {"quad": [Vector2(828, 812), Vector2(864, 812), Vector2(874, 858), Vector2(841, 859)], "hinge": "left", "gap": Color(0.09, 0.04, 0.03), "base": 866.0, "wide": 0.8},
+	"door": {"quad": [Vector2(828, 812), Vector2(864, 812), Vector2(874, 858), Vector2(841, 859)], "hinge": "left", "gap": Color(0.09, 0.04, 0.03), "beyond": ["store", Vector2(905, 372), 5.6], "base": 866.0, "wide": 0.8},
 	"fronts": [
 		{"id": "bench", "base": 881.0, "poly": [Vector2(1152, 866), Vector2(1160, 860), Vector2(1190, 859), Vector2(1212, 863), Vector2(1214, 870), Vector2(1205, 872), Vector2(1204, 881),
 			Vector2(1196, 881), Vector2(1194, 873), Vector2(1168, 872), Vector2(1166, 880), Vector2(1158, 880), Vector2(1158, 870)]},
@@ -98,7 +99,7 @@ const STORE := {
 		# Jake throws up those who jump on his head (house_jake.gd)
 		{"id": "jake", "to": "kitchen", "at": "jake", "kind": "up", "zone": "floor", "foot": Vector2(1075, 700), "out": [1552, 128, 620], "click": [], "glow": [], "way": 1.0, "land": Vector2(1100, 720)}],
 	# the leaf turns on its right side; behind it the light of the street
-	"door": {"quad": [Vector2(70, 361), Vector2(216, 376), Vector2(198, 668), Vector2(43, 726)], "hinge": "right", "gap": Color(0.72, 0.93, 0.62), "base": 740.0, "wide": 0.74},
+	"door": {"quad": [Vector2(70, 361), Vector2(216, 376), Vector2(198, 668), Vector2(43, 726)], "hinge": "right", "gap": Color(0.72, 0.93, 0.62), "beyond": ["street", Vector2(1306, 482), 1.45], "base": 740.0, "wide": 0.74},
 	"jake": true,
 	"fronts": [
 		{"id": "wall", "solid": true, "base": 745.0, "poly": [Vector2(0, 330), Vector2(68, 352), Vector2(42, 727), Vector2(0, 742)]},
@@ -128,7 +129,7 @@ const KITCHEN := {
 		{"id": "sofa7", "at": Vector2(918, 322), "look": -0.4, "edge": Vector2(20, 29), "lift": 62.0, "zone": "floor", "from": Vector2(945, 428), "round": 32.0},
 		# on its front edge, the lid stands open behind: from there one throws ice; "cold": in it, the lid is shut
 		{"id": "cold", "at": Vector2(235, 590), "lift": 15.0, "zone": "floor", "from": Vector2(330, 625), "hidden": true, "click": []},
-		{"id": "fridge", "at": Vector2(300, 478), "look": 0.45, "edge": Vector2(-4, 14), "lift": 97.0, "zone": "floor", "from": Vector2(330, 625), "on": "face",
+		{"id": "fridge", "at": Vector2(301, 485), "look": 0.45, "edge": Vector2(-4, 14), "rim": -0.52, "lift": 90.0, "zone": "floor", "from": Vector2(330, 625), "on": "face",
 			"click": [Vector2(110, 500), Vector2(290, 400), Vector2(350, 430), Vector2(365, 540), Vector2(190, 624), Vector2(106, 600)]}],
 	"exits": [
 		{"id": "hole", "to": "store", "at": "ladder", "kind": "down", "zone": "floor", "foot": Vector2(440, 566), "under": "edge", "rungs": [[394, 455, 430], [387, 480, 430]], "out": [383, 575, 430], "quick": 1.3,

@@ -78,6 +78,7 @@ var _fronts := []                    # {"id", "base", "z", "node"}
 var _glows := {}                     # exit id -> [ShaderMaterial, ...]
 var _leaf: Node2D = null
 var _gap: Node2D = null
+var beyond := Callable()             # the picture of a place, null if it is not loaded yet: what is seen through the door
 const Die = preload("res://scripts/ui/house/house_die.gd")
 var _die: Node2D = null
 var _die_floor: Node2D = null
@@ -535,6 +536,8 @@ func _leaf_quad() -> Array:
 	return [q[0].lerp(q[1], k) + Vector2(0, -h * 0.3), q[1], q[2], q[3].lerp(q[2], k) + Vector2(0, h)]
 
 
+const SKY := [Vector3(92, 392, 1.5), Vector3(121, 381, 1.1), Vector3(147, 404, 1.7), Vector3(103, 431, 1.1), Vector3(168, 389, 1.2), Vector3(131, 446, 1.4), Vector3(84, 463, 1.3), Vector3(158, 452, 1.0), Vector3(110, 487, 1.1)]      # stars in the door by night
+
 func _draw_gap(on: Node2D) -> void:
 	if door <= 0.0:
 		return
@@ -543,7 +546,29 @@ func _draw_gap(on: Node2D) -> void:
 	if night != null and night.amount > 0.0:
 		c = c.lerp(Color(1.0, 0.78, 0.4) if place == "street" else Color(0.14, 0.24, 0.42), night.amount)
 	var dark := c.darkened(0.25)
-	on.draw_polygon(q, PackedColorArray([c, c, dark, dark]))
+	# what is really there: a piece of the picture of the other place ("beyond": the place, the corner of the piece, its
+	# pixels for one of ours); it is far, so it does not lean with the frame
+	var see: Array = data["door"]["beyond"]
+	var far: Texture2D = beyond.call(see[0]) if beyond.is_valid() else null
+	if far == null:
+		on.draw_polygon(q, PackedColorArray([c, c, dark, dark]))
+	else:
+		var from := Vector2(minf(q[0].x, q[3].x), minf(q[0].y, q[1].y))
+		var uv := PackedVector2Array()
+		for p in q:
+			uv.append(((see[1] as Vector2) + (p - from) * float(see[2])) / Places.ALL[see[0]]["size"])
+		var n: float = night.amount if night != null else 0.0
+		var up := Color(0.62, 0.55, 0.52).lerp(Color(1.0, 0.86, 0.62), n) if place == "street" else Color.WHITE.lerp(Color(0.72, 0.92, 1.0), n)
+		# (by night the glass of the shut door shines on the sky there)
+		var high := up if place == "street" else Color.WHITE.lerp(Color(0.34, 0.38, 0.52), n)
+		on.draw_polygon(q, PackedColorArray([high, high, up, up]), uv, far)
+		if place == "store":
+			for s: Vector3 in SKY:
+				on.draw_circle(Vector2(s.x, s.y), s.z, Color(1, 1, 1, n), true, -1.0, true)
+			# the wall is thick: the post and the sill
+			on.draw_colored_polygon(PackedVector2Array([q[0], q[0] + Vector2(7, 1), q[3] + Vector2(8, -3), q[3]]), Color8(74, 30, 24))
+			on.draw_colored_polygon(PackedVector2Array([q[3], q[3] + Vector2(8, -10), q[2] + Vector2(0, -7), q[2]]), Color8(120, 62, 40))
+			on.draw_polyline(PackedVector2Array([q[0] + Vector2(7, 1), q[3] + Vector2(8, -10), q[2] + Vector2(0, -7)]), Color(0.08, 0.03, 0.02), data["size"].x / 1200.0, true)
 	on.draw_polyline(PackedVector2Array([q[0], q[1], q[2], q[3], q[0]]), Color(0.08, 0.03, 0.02), data["size"].x / 900.0, true)
 
 

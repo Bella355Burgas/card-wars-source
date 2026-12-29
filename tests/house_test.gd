@@ -1209,6 +1209,8 @@ func _neptr() -> void:
 		h.others["марси"] = a
 		h._enter(a, place)
 		a.start(Walk.still(place, "floor", Places.ALL[place]["start"]), h.clock)
+		if h.scene.data.has("door"):
+			_ok(place + ": the other place is seen through the door", h.scene.beyond.call(h.scene.data["door"]["beyond"][0]) != null)
 		var plan: Dictionary = N.plan(place, 8000 + i)
 		_ok(place + ": two pies in a stay, two minutes from one to the other", plan["bakes"].size() == 2 and absf(plan["bakes"][1] - plan["bakes"][0] - 120.0) < 5.0 and plan["legs"][-1][1] < N.slot - 4.6, str(plan["bakes"]))
 		var bad := []
@@ -1243,7 +1245,7 @@ func _neptr() -> void:
 		# a click on him: the pie is for us, however we run
 		await _until(func(): return ne.can(), 45.0)
 		await _wait(4.0)
-		await _until(func(): return h.me.position.distance_to(ne.position) > h.me.d * 1.3, 3.0)      # past us, else the click is on us
+		await _until(func(): return h.me.position.distance_to(ne.position) > h.me.d * 1.3 and a.position.distance_to(ne.position) > a.d * 1.6 and ne.can(), 12.0)      # past us, else the click is on us
 		var at_him: Vector2 = ne.position + Vector2(0, -300.0 * ne.k)
 		h.cam_hold = false
 		await _see(at_him)

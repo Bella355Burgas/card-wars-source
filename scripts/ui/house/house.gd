@@ -336,6 +336,7 @@ func _show(p: String) -> void:
 	if scene.marcy != null:
 		scene.marcy.says.connect(_marcy_says)
 	scene.neptr.on_door = _open_door
+	scene.beyond = func(p2: String): return textures.get(p2)
 	_dark(true)
 	if scene.tv != null:
 		_tv_on()

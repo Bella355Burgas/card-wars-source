@@ -331,6 +331,10 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 			p.merge({"mid": Vector2(0, -0.56), "legs": false, "hand": [Vector2(-0.47, -0.4), Vector2(0.47, -0.4)]}, true)
 		elif seat in ["die", "fridge"]:
 			may = ["head", "hips"]          # it stands there: on the die it jumps for a number, from the fridge it throws
+			if seat == "fridge":
+				var on: Dictionary = a.Places.seat_of(w.place, seat)
+				p["rim_"] = on["rim"]
+				p["yaw"] = on["look"]
 			if now - throw_at < THROWN:
 				_throw(p, now - throw_at)
 				may = []
@@ -398,6 +402,10 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 			for what: String in ["hand", "foot"]:
 				p[what][i] = p["mid"] + (p[what][i] - p["mid"]).limit_length(lerpf(1.0, HALF * 0.95, inside))
 	_shape(p)
+	var rim: float = p.get("rim_", 0.0)
+	if rim != 0.0:
+		for i in 2:
+			p["foot"][i].y += p["foot"][i].x * rim
 	# where the knees and the elbows are, and where the feet point
 	p["kj"] = []
 	var turn := _turn(p)
@@ -412,7 +420,9 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 		if not p.has("sits"):
 			# in the air a foot stands across its shin
 			var shin: Vector2 = (_with(p["foot"][i], p["mid"], turn) - p["kj"][i]).normalized()
-			p["toev"][i] = (p["toev"][i] as Vector2).lerp(shin.rotated(-PI * 0.5 * signf(p["toe"][i])), smoothstep(0.03, 0.09, -p["foot"][i].y))
+			p["toev"][i] = (p["toev"][i] as Vector2).lerp(shin.rotated(-PI * 0.5 * signf(p["toe"][i])), smoothstep(0.03, 0.09, -p["foot"][i].y + p["foot"][i].x * rim))
+			if rim != 0.0 and absf(p["foot"][i].y - p["foot"][i].x * rim) < 0.03:
+				p["toev"][i] = Vector2(1.0, rim).normalized() * p["toe"][i]
 		var arm := _shoulder(p, i)
 		p["ej"].append((arm + _with(p["hand"][i], p["mid"], turn)) * 0.5 + Vector2(p["elbow"][i] * 1.6, p.get("drop", 0.0)))
 		if p.has("bow") and p["bow"][0] == i:

@@ -23,6 +23,34 @@ const ATLAS2 := {
 	"grand_prix": Rect2(472, 452, 303, 440),
 	"rainicorn": Rect2(783, 452, 477, 440),
 }
+const HEROES3 := "res://assets/modes/heroes3.png"      # and the rest of the heroes who can go for a run
+const ATLAS3 := {
+	"abracadaniel": Rect2(4, 4, 218, 340),
+	"banana_man": Rect2(230, 4, 171, 340),
+	"betty": Rect2(409, 4, 109, 340),
+	"billy": Rect2(526, 4, 240, 340),
+	"choose_goose": Rect2(774, 4, 158, 340),
+	"cinnamon_bun": Rect2(940, 4, 327, 340),
+	"death": Rect2(1275, 4, 139, 340),
+	"ghost_princess": Rect2(1422, 4, 154, 340),
+	"grob_gob_glob_grod": Rect2(1584, 4, 204, 340),
+	"huntress_wizard": Rect2(1796, 4, 140, 340),
+	"ice_queen": Rect2(4, 352, 305, 340),
+	"james_baxter": Rect2(317, 352, 201, 340),
+	"muscle_princess": Rect2(526, 352, 269, 340),
+	"neptr": Rect2(803, 352, 286, 340),
+	"party_god": Rect2(1097, 352, 325, 340),
+	"simon_petrikov": Rect2(1430, 352, 285, 340),
+	"starchy": Rect2(4, 700, 352, 340),
+	"susan_strong": Rect2(364, 700, 183, 340),
+	"the_stag": Rect2(555, 700, 198, 340),
+	"tree_trunks": Rect2(761, 700, 370, 340),
+	"turtle_princess": Rect2(1139, 700, 178, 340),
+	"vampire_king": Rect2(1325, 700, 195, 340),
+	"cosmic_owl": Rect2(1528, 700, 400, 284),
+	"hot_dog_princess": Rect2(4, 1048, 400, 195),
+	"the_snail": Rect2(412, 1048, 170, 169),
+}
 ## Where a hero is on the sheet.
 const ATLAS := {
 	"finn": Rect2(4, 4, 264, 485),
@@ -56,9 +84,14 @@ static func make(mode: String, data := {}) -> Scene:
 
 ## The pictures a scene needs before it is made.
 static func pictures(mode: String) -> Array:
-	if mode.begins_with("train:"):
-		return [HEROES, HEROES2]
+	if mode == "train:run":
+		return [HEROES, HEROES2, HEROES3]
 	return [HEROES] if mode.begins_with("quick:") else [HEROES, MUGS]
+
+
+## Where a hero is cut out: [the sheet, the part of it], empty when it is not.
+static func cut_out(id: String) -> Array:
+	return Ride._cut(id)
 
 
 static func _make(mode: String) -> Scene:
@@ -67,9 +100,6 @@ static func _make(mode: String) -> Scene:
 		"quick:4": return Volley.new()
 		"quick:3": return Crown.new()
 		"train:run": return Ride.new()
-		"train:day": return Day.new()
-		"train:table": return Podium.new()
-		"train:records": return Forever.new()
 		"Рейтинг": return Rank.new()
 		"Быстрая игра": return Quick.new()
 		"Бесконечный поезд": return Train.new()
@@ -574,7 +604,7 @@ class Train extends Scene:
 					var x := i * 86.0 + 40.0
 					var y: float = y_at.call(x)
 					s += R(x - 2.5, y - 13, 5, 16, 1, "#6b4a3a") + (P("M%.1f,%.1f l11,20 h-22 Z M%.1f,%.1f l14,20 h-28 Z" % [x, y - 40, x, y - 28], "#3f7a5a") if i % 2 == 0 else C(x, y - 21, 11, "#4f8a5e") + C(x - 3, y - 25, 5, "#6fae74", NS))
-			for n in 2:
+			for n in maxi(2, ceili((r - l) / WIDE) + 1):
 				hills.append([bit(0, -30, WIDE, 150, s, Vector2(0, rail - 46.0), land), n, layer])
 		bit(l, rail + 9, r - l, b - rail - 9, R(l - 5, rail + 9, r - l + 10, b, 0, "#8f5f4c") + R(l - 5, rail + 9, r - l + 10, 7, 0, "#b98060", NS), Vector2.ZERO, land)
 		for i in int((r - l) / 26.0) + 2:
@@ -591,12 +621,10 @@ class Train extends Scene:
 				continue
 			var car := Node2D.new()
 			main.add_child(car)
-			_aboard(car, n)
 			if n < 2:
 				bit(0, -3, 20, 6, R(0, -3, 20, 6, 2, "#5d5a63"), Vector2(w * 0.5 - 10, -16), car)
 			var o := Bit.new()
-			var pic := _wagon(n)
-			o.tex = load(pic) if ResourceLoader.exists(pic) else null
+			o.tex = load(WAGON) if ResourceLoader.exists(WAGON) else null
 			o.rect = Rect2(-w / 2, -high_car - 1, w, high_car)
 			o.material = mat
 			o.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -605,13 +633,6 @@ class Train extends Scene:
 				var s := C(0, 0, 7.6, "#6d6a74") + C(0, 0, 2.6, "#d8d3c4") + P("M0,-6 V-3.4 M0,6 V3.4 M-6,0 H-3.4 M6,0 H3.4", "none", " stroke='#d8d3c4' stroke-width='1.8'")
 				wheels.append(bit(-7.6, -7.6, 15.2, 15.2, s, Vector2(x * part, -7.6), car))
 			cars.append([car, o, n * (w + 6.0), n])
-
-	func _wagon(_n: int) -> String:
-		return WAGON
-
-	## Who rides on a wagon, behind its picture.
-	func _aboard(_car: Node2D, _n: int) -> void:
-		pass
 
 	## The sun or the moon at its hour, the colours of the sky and of the land.
 	func _look_at_the_clock() -> void:
@@ -648,6 +669,16 @@ class Train extends Scene:
 		main.modulate = Color(0.68, 0.72, 0.95).lerp(warm, lit)
 
 	func tick(u: float, _e: float) -> void:
+		_land(u)
+		for c: Array in cars:
+			var car: Node2D = c[0]
+			car.position = Vector2(c[2], rail)
+			var o: Bit = c[1]
+			o.position.y = -1.3 * absf(sway(u, 6.0, 0.13 * int(c[3])))
+			o.rotation = 0.007 * sway(u, 6.0, 0.2 * int(c[3]))
+
+	## The sky, the hills, the rails, the wheels and the smoke.
+	func _land(u: float) -> void:
 		_look_at_the_clock()
 		float_up(stars, u)
 		beams.rotation = u * TAU / 14.0
@@ -660,12 +691,6 @@ class Train extends Scene:
 			o.position = Vector2(l + x + WIDE * int(m[1]), rail - 46.0)
 		for i in ties.size():
 			(ties[i] as Bit).position = Vector2(l - 26.0 + 26.0 * i + 26.0 * fposmod(-u * 60.0, 1.0), rail + 6)
-		for c: Array in cars:
-			var car: Node2D = c[0]
-			car.position = Vector2(c[2], rail)
-			var o: Bit = c[1]
-			o.position.y = -1.3 * absf(sway(u, 6.0, 0.13 * int(c[3])))
-			o.rotation = 0.007 * sway(u, 6.0, 0.2 * int(c[3]))
 		for w: Bit in wheels:
 			w.rotation = u * TAU * 18.0
 		for i in smoke.size():
@@ -1317,49 +1342,87 @@ class Crown extends Scene:
 
 # ================================================================ the window «Бесконечный поезд»
 
-## The run: the hero of the saved run rides on the roof (a new run: Finn, with his friends), the red
-## wagon of a boss is ahead. The hills, the wheels and the sky by the clock are the Train's.
+## The run: an endless train goes through the window, on its roofs all the heroes who can be taken for a
+## run, each on a wagon of its own. Only the wagons in sight exist: one that has left at the right comes
+## back at the left with the next heroes. The hills, the wheels and the sky by the clock are the Train's.
 class Ride extends Train:
-	var riders := []
+	const DRIFT := 2.6                   # wagons that go by in a loop
+	const GAP := 6.0
+	const TURNED := ["monica", "rainicorn"]
+	const FLOAT := ["cosmic_owl", "party_god", "ghost_princess", "lsp", "prismo"]
+	const SMALL := {"the_snail": 0.5, "gunter": 0.66, "me_mow": 0.5, "cake": 0.72, "jake": 0.86, "bmo": 0.72, "ricardio": 0.66,
+		"hot_dog_princess": 0.62, "peppermint_butler": 0.66, "baby_finn_and_jake": 0.9, "starchy": 0.8, "neptr": 0.82, "pb": 0.95}
+	const HEROES_IN_ORDER := ["finn", "jake", "marceline", "bmo", "tree_trunks", "ice_king", "gunter", "fionna", "cake", "neptr",
+		"pb", "lich", "banana_man", "lsp", "simon_petrikov", "the_snail", "cinnamon_bun", "flame_princess", "huntress_wizard",
+		"james_baxter", "susan_strong", "me_mow", "lemongrab", "prismo", "turtle_princess", "magic_man", "billy", "rainicorn",
+		"peppermint_butler", "ice_queen", "abracadaniel", "cosmic_owl", "betty", "muscle_princess", "charlie", "jake_2x2",
+		"vampire_king", "hot_dog_princess", "ricardio", "mr_fox", "choose_goose", "fern", "monica", "party_god", "death",
+		"grand_prix", "ghost_princess", "starchy", "grob_gob_glob_grod", "baby_finn_and_jake", "the_stag"]
+	var order := []
+	var riders := []                     # a wagon: who is on it
+	var number := []                     # a wagon: which one of the endless train it is
 	var wind := []
 	var flying := []
 	var bush := []
 	var halo: Bit
+	var turns := 0.0
+	var _u := -1.0
+	var _sheets := {}
+	var _asked := {}
+	var hops := {}                       # a place that was tapped -> how much of its jump is left
+
+	static func _cut(id: String) -> Array:
+		if ATLAS.has(id):
+			return [HEROES, ATLAS[id]]
+		if ATLAS2.has(id):
+			return [HEROES2, ATLAS2[id]]
+		return [HEROES3, ATLAS3[id]] if ATLAS3.has(id) else []
 
 	func _init() -> void:
 		super()
 		rail = 70.0
-		high_car = 100.0
 		soft_beams = true
 
-	func _wagon(n: int) -> String:
-		return "res://assets/run/wagon_boss.png" if n == 2 else WAGON
-
-	func _aboard(car: Node2D, n: int) -> void:
-		if absi(n) > 1:
-			return
-		var who := String(data.get("hero", "finn"))
-		if not (ATLAS.has(who) or ATLAS2.has(who)):
-			who = "finn"
-		var id := who
-		if n != 0:
-			var pals := ["jake", "bmo", "gunter"].filter(func(x): return x != who)
-			id = pals[0 if n < 0 else 1]
-		else:
-			halo = glow(60, "#fff3b8", Vector2(0, -high_car - 14.0), car)
-		var h := 80.0 if n == 0 else 58.0
-		var from: Rect2 = ATLAS[id] if ATLAS.has(id) else ATLAS2[id]
-		h = minf(h, 100.0 * from.size.y / from.size.x)
-		# On the upper roof; the bow of the wagon is before the feet.
-		var o := hero(id, h, Vector2(0, -high_car * 0.8), car, id in ["monica", "rainicorn"])
-		riders.append([o, n, o.position])
-
 	func build() -> void:
+		high_car = float(data.get("high", 88.0))      # room for a title over the riders
+		var who := String(data.get("hero", "finn"))
+		order = HEROES_IN_ORDER.duplicate()
+		if order.has(who):                   # our hero goes first
+			order.erase(who)
+			order.push_front(who)
 		for i in 6:
 			wind.append(bit(-30, -2, 60, 4, P("M-28,0 H28", "none", " stroke='#ffffff' stroke-opacity='.55' stroke-width='2.4'")))
-		for i in 3:
+		for i in 2:
 			flying.append(back_card(15.0, main))
-		super()
+		var w := high_car * 320.0 / 255.0
+		var part := high_car / 114.0
+		var wheel := C(0, 0, 7.6, "#6d6a74") + C(0, 0, 2.6, "#d8d3c4") + P("M0,-6 V-3.4 M0,6 V3.4 M-6,0 H-3.4 M6,0 H3.4", "none", " stroke='#d8d3c4' stroke-width='1.8'")
+		for i in ceili((r - l) / (w + GAP)) + 1:
+			var car := Node2D.new()
+			main.add_child(car)
+			var who_n := Node2D.new()
+			car.add_child(who_n)
+			for q in 2:
+				var o := Bit.new()
+				o.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+				o.material = mat
+				if q == 0:
+					o.position = Vector2(1.5, 1.2)
+					o.modulate = Color(0.1, 0.04, 0.1, 0.34)
+				who_n.add_child(o)
+			riders.append({"node": who_n, "id": "", "sheet": "", "at": Vector2.ZERO, "high": 0.0, "ph": fposmod(i * 0.377, 1.0)})
+			number.append(1 << 30)
+			bit(0, -3, 20, 6, R(0, -3, 20, 6, 2, "#5d5a63"), Vector2(w * 0.5 - 10, -16), car)
+			var body := Bit.new()
+			body.rect = Rect2(-w / 2, -high_car - 1, w, high_car)
+			body.material = mat
+			body.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+			car.add_child(body)
+			for x in [-47.0, -26.0, 26.0, 47.0]:
+				wheels.append(bit(-7.6, -7.6, 15.2, 15.2, wheel, Vector2(x * part, -7.6), car))
+			cars.append([car, body])
+		halo = glow(52, "#fff3b8", Vector2.ZERO, main)
+		main.move_child(halo, 0)
 		# Bushes close to the eye go by the fastest.
 		for i in 5:
 			var s := ""
@@ -1367,270 +1430,124 @@ class Ride extends Train:
 				s += C(-32.0 + 16.0 * j, 8.0 - 9.0 * sin((j + 0.7) / 5.4 * PI), 14, "#3f7a4a", NS)
 			bush.append(bit(-48, -18, 96, 44, s + R(-46, 8, 92, 20, 8, "#3f7a4a", NS)))
 
+	## Another wagon with other heroes comes into the window.
+	func _board(i: int, n: int) -> void:
+		number[i] = n
+		var pic := "res://assets/run/wagon_boss.png" if posmod(n, 5) == 3 else WAGON
+		var body: Bit = cars[i][1]
+		body.tex = load(pic) if ResourceLoader.exists(pic) else null
+		body.queue_redraw()
+		var id: String = order[posmod(n, order.size())]
+		var p: Dictionary = riders[i]
+		hops.erase(p["node"])
+		var cut := _cut(id)
+		var from: Rect2 = cut[1]
+		var h := 84.0 * float(SMALL.get(id, 1.0)) * high_car * 0.01
+		h = minf(h, high_car * 1.18 * from.size.y / from.size.x)
+		var wide := h * from.size.x / from.size.y
+		p["id"] = id
+		p["high"] = h
+		# On the upper roof; the bow of the wagon is before the feet.
+		p["at"] = Vector2(0, -high_car * 0.8 - (5.0 if id in FLOAT else 0.0))
+		for o: Bit in p["node"].get_children():
+			o.from = from
+			o.rect = Rect2(-wide * 0.5, -h, wide, h)
+			o.scale.x = -1.0 if id in TURNED else 1.0
+		p["sheet"] = cut[0]
+		p["node"].visible = false
+		_seat(p)
+
+	## The big sheets of the heroes are read beside the game: whoever is not there yet steps out in a moment,
+	## and the window opens without a hitch.
+	func _seat(p: Dictionary) -> void:
+		var path: String = p["sheet"]
+		if not _sheets.has(path):
+			if not _asked.has(path):
+				_asked[path] = true
+				ResourceLoader.load_threaded_request(path)
+			if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				return
+			_sheets[path] = load(path)
+		p["sheet"] = ""
+		p["node"].visible = true
+		for o: Bit in p["node"].get_children():
+			o.tex = _sheets[path]
+			o.queue_redraw()
+
+	## A tap on a rider (a point of the scene): it jumps. False: nobody is there.
+	func poke(at: Vector2) -> bool:
+		for p: Dictionary in riders:
+			var n: Node2D = p["node"]
+			if Rect2(-26, -float(p["high"]), 52, p["high"]).has_point(n.get_global_transform().affine_inverse() * at):
+				hops[n] = 1.0
+				return true
+		return false
+
 	func tick(u: float, e: float) -> void:
-		super(u, e)
-		halo.modulate.a = 0.55 + 0.2 * sway(u, 3.0)
-		for m: Array in riders:
-			var o: Node2D = m[0]
-			var n: int = m[1]
-			var hop := absf(sway(u, 6.0, 0.13 * n))
-			o.position = m[2] + Vector2(0, -2.6 * hop)
-			o.rotation = -0.04 + 0.035 * sway(u, 6.0, 0.2 * n + 0.1)
-			o.scale = Vector2(1.0 + 0.015 * hop, 1.0 - 0.02 * hop)
+		var step := fposmod(u - _u, 1.0) if _u >= 0.0 else 0.0
+		if step > 0.5:
+			step = 0.0                       # set back: a calm device
+		turns += step
+		_u = u
+		var w := high_car * 320.0 / 255.0 + GAP
+		var mid := cars.size() / 2
+		var span := w * cars.size()
+		var left := l - w * 0.5
+		# The wagon of our hero begins in the middle.
+		var start := fposmod(-left - w * mid, w)
+		mid = roundi((-left - start) / w)
+		halo.visible = false
+		for i in cars.size():
+			var way := start + i * w + turns * DRIFT * w
+			var lap := floori(way / span)
+			# Those who come in at the left are the next ones.
+			var n := mid - i + lap * cars.size()
+			if number[i] != n:
+				_board(i, n)
+			var car: Node2D = cars[i][0]
+			car.position = Vector2(left + way - lap * span, rail)
+			var o: Bit = cars[i][1]
+			var ph := 0.13 * (n % 7)
+			o.position.y = -1.3 * absf(sway(u, 6.0, ph))
+			o.rotation = 0.007 * sway(u, 6.0, ph + 0.1)
+			if posmod(n, order.size()) == 0:
+				halo.visible = true
+				halo.position = car.position + Vector2(0, -high_car - 14.0)
+				halo.modulate.a = 0.55 + 0.2 * sway(u, 3.0)
+			var p: Dictionary = riders[i]
+			if p["sheet"] != "":
+				_seat(p)
+			var node: Node2D = p["node"]
+			var hop := absf(sway(u, 5.0, p["ph"]))
+			# Now and then somebody jumps for joy.
+			var joy := hump(fposmod(u + float(p["ph"]) * 2.7, 1.0), 0.0, 0.07)
+			if hops.has(node):
+				hops[node] = float(hops[node]) - step * 18.0
+				joy = maxf(joy, 1.6 * sin(clampf(hops[node], 0.0, 1.0) * PI))
+				if hops[node] <= 0.0:
+					hops.erase(node)
+			node.position = p["at"] + Vector2(0, -2.2 * hop - 9.0 * joy)
+			if p["id"] in FLOAT:
+				node.position.y += 3.0 * sway(u, 2.0, p["ph"])
+			node.rotation = -0.03 + 0.045 * sway(u, 5.0, float(p["ph"]) + 0.1) + 0.12 * joy * sway(u, 20.0)
+			node.scale = Vector2(1.0 + 0.015 * hop - 0.03 * joy, 1.0 - 0.02 * hop + 0.05 * joy)
+		_land(u)
 		for i in wind.size():
 			var q := fposmod(u * 7.0 + i * 0.377, 1.0)
 			wind[i].position = Vector2(lerpf(r + 40.0, l - 40.0, q), -92.0 + 118.0 * fposmod(i * 0.618, 1.0))
 			wind[i].modulate.a = 0.7 * sin(q * PI)
 		for i in flying.size():
-			# Cards the wind takes from the wagons.
-			var q := fposmod(u * 2.0 + i / 3.0, 1.0)
+			# Now and then the wind takes a card or two over the whole sky, from the right corner to the left one:
+			# once in three loops, the second card in every other flight.
+			var way := turns - 0.35 - 0.035 * i
+			var flight := floori(way / 3.0)
+			var q := (way - flight * 3.0) / 0.36
 			var o: Node2D = flying[i]
-			o.position = Vector2(lerpf(r * 0.5, l - 20.0, q), -58.0 - 26.0 * sin(q * PI + i) + 10.0 * sin((q * 3.0 + i * 0.3) * TAU))
-			o.rotation = 1.2 * sin((q * 2.0 + i * 0.4) * TAU)
-			o.scale.x = cos((q * 3.0 + i * 0.2) * TAU)
-			o.modulate.a = smoothstep(0.0, 0.12, q)
-		var span := r - l + 130.0
+			o.visible = q < 1.0 and (i == 0 or posmod(flight, 2) == 0)
+			if o.visible:
+				o.position = Vector2(lerpf(r + 16.0, l - 16.0, q), lerpf(t + 14.0, t + 26.0, q) + 34.0 * sin(q * PI) * (0.8 + 0.3 * i) + 5.0 * sin(q * 3.0 * TAU))
+				o.rotation = -q * TAU * 1.5 + i
+				o.scale.x = cos((q * 4.0 + i * 0.2) * TAU)
+		var all := r - l + 130.0
 		for i in bush.size():
-			bush[i].position = Vector2(l - 60.0 + fposmod(i * span / 5.0 - u * 5.0 * span, span), b - 5.0)
-
-
-## The train of the day: its hero in a spotlight before the wagon, and today's page of a calendar.
-## Any hero fits. When the train is played, the page has a green tick.
-class Day extends Scene:
-	var star_: Node2D
-	var car: Node2D
-	var page: Node2D
-	var rays: Bit
-	var flags := []
-	var bits_ := []
-	var ring: Bit
-
-	func _init() -> void:
-		period = 8.0
-
-	func back() -> void:
-		var c := Color(String(data.get("color", "#ffb03a")))
-		# Bright whatever the hero's colour is.
-		var top := Color.from_hsv(c.h, clampf(c.s, 0.35, 0.72), 0.78)
-		var low := Color.from_hsv(c.h, clampf(c.s * 0.6, 0.2, 0.5), 0.98)
-		sky("#" + top.to_html(false), "#" + low.to_html(false))
-		rays = sunburst(16, 270.0, 0.24, Vector2(l * 0.4, -10), root)
-		bit(l, 70, r - l, b - 70, R(l - 5, 72, r - l + 10, 60, 0, "#a56a48") + R(l - 5, 72, r - l + 10, 8, 0, "#d49a6a", NS), Vector2.ZERO, root)
-
-	func build() -> void:
-		car = Node2D.new()
-		main.add_child(car)
-		var w := 150.0
-		var h := w * 264.0 / 320.0
-		var o := Bit.new()
-		o.tex = load(WAGON) if ResourceLoader.exists(WAGON) else null
-		o.rect = Rect2(-w / 2, -h, w, h)
-		o.material = mat
-		o.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-		car.add_child(o)
-		for x in [-56.0, -32.0, 32.0, 56.0]:
-			bit(-9, -9, 18, 18, C(0, 0, 9, "#6d6a74") + C(0, 0, 3, "#d8d3c4"), Vector2(x, -8), car)
-		ring = glow(88, "#fffbe0", Vector2(l * 0.4, -14), main)
-		var who := String(data.get("hero", "finn"))
-		star_ = Node2D.new()
-		star_.position = Vector2(l * 0.4, 88)
-		main.add_child(star_)
-		if ATLAS.has(who) or ATLAS2.has(who):
-			var from: Rect2 = ATLAS[who] if ATLAS.has(who) else ATLAS2[who]
-			hero(who, minf(166.0, 176.0 * from.size.y / from.size.x), Vector2.ZERO, star_, who in ["monica", "rainicorn"])
-		else:
-			_portrait(who)
-		# The calendar.
-		page = Node2D.new()
-		page.position = Vector2(r * 0.55, -74)
-		main.add_child(page)
-		var s := R(-37, 0, 74, 84, 5, "#fffaf0") + P("M-37,22 V5 Q-37,0 -32,0 H32 Q37,0 37,5 V22 Z", "#e2483f")
-		s += R(-22, -7, 6, 14, 3, "#d8d3c4") + R(16, -7, 6, 14, 3, "#d8d3c4") + P("M37,70 L23,84 H32 Q37,84 37,79 Z", "#e2d6bd")
-		bit(-37, -8, 74, 94, s, Vector2.ZERO, page)
-		var num := Node2D.new()
-		num.material = mat
-		var text := str(int(data.get("day", 1)))
-		var font: Font = load("res://assets/fonts/display_font.tres")
-		num.draw.connect(func():
-			# Drawn big and made small: the letters stay sharp on any screen.
-			num.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE * 0.25)
-			var wide := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 188).x
-			num.draw_string(font, Vector2(-wide * 0.5, 272), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 188, Color(INK)))
-		num.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-		page.add_child(num)
-		if data.get("done", false):
-			bit(-34, -30, 72, 62, P("M-24,2 L-7,20 L28,-20", "none", " stroke='#24592c' stroke-width='17'") + P("M-24,2 L-7,20 L28,-20", "none", " stroke='#63cf5a' stroke-width='10'"), Vector2(2, 54), page)
-		# Flags over all.
-		for i in 11:
-			var q := (i + 0.5) / 11.0
-			var f := bit(-9, 0, 18, 20, P("M-8,0 H8 L0,18 Z", ["#ff6a5a", "#ffd34f", "#5fc4ff", "#8fe07a"][i % 4]), Vector2(lerpf(l, r, q), t + 5.0 + 11.0 * sin(q * PI * 3.0) * sin(q * PI * 3.0)))
-			flags.append(f)
-		for i in 12:
-			bits_.append(bit(-4, -3, 8, 6, R(-3.5, -2.5, 7, 5, 1, ["#ff6a5a", "#ffd34f", "#5fc4ff", "#8fe07a", "#ffffff"][i % 5], NS)))
-
-	## A hero without a cut out picture: the picture of the card, in a frame.
-	func _portrait(id: String) -> void:
-		var path: String = load("res://scripts/core/card_db.gd").hero_image(id)
-		var o := Bit.new()
-		o.tex = load(path) if ResourceLoader.exists(path) else null
-		if o.tex != null:
-			var z := o.tex.get_size()
-			o.from = Rect2(z * Vector2(0.032, 0.137), z * Vector2(0.936, 0.608))
-		o.rect = Rect2(-74, -146, 148, 132)
-		o.material = mat
-		o.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-		bit(-80, -152, 160, 144, R(-80, -152, 160, 144, 6, "#f7eeda"), Vector2.ZERO, star_)
-		star_.add_child(o)
-
-	func tick(u: float, _e: float) -> void:
-		var calm := 0.4 if data.get("done", false) else 1.0
-		rays.rotation = u * TAU / 16.0
-		ring.modulate.a = 0.5 + 0.2 * sway(u, 2.0)
-		car.position = Vector2(r * 0.12, 74.0 - 1.4 * absf(sway(u, 6.0)))
-		star_.position.y = 88.0 - 5.0 * calm * absf(sway(u, 3.0))
-		star_.rotation = 0.035 * calm * sway(u, 1.0)
-		star_.scale = Vector2(1.0 + 0.012 * sway(u, 6.0), 1.0 - 0.012 * sway(u, 6.0))
-		page.rotation = 0.07 * sway(u, 2.0) + 0.05
-		for i in flags.size():
-			flags[i].rotation = 0.16 * sway(u, 3.0, i * 0.13)
-		for i in bits_.size():
-			var q := fposmod(u + i * 0.29, 1.0)
-			var o: Bit = bits_[i]
-			o.position = Vector2(lerpf(l, r, fposmod(i * 0.618, 1.0)) + 8.0 * sin((q * 2.0 + i * 0.2) * TAU), lerpf(t - 6.0, 90.0, q))
-			o.rotation = q * TAU * 2.0
-			o.scale.y = cos((q * 4.0 + i * 0.1) * TAU)
-
-
-## The table of the day: three heroes on the steps, a list with bars beside them.
-class Podium extends Scene:
-	var pals := []
-	var bars := []
-	var rays: Bit
-	var paper_: Node2D
-	var conf := []
-	var home := []
-
-	func _init() -> void:
-		period = 8.0
-
-	func back() -> void:
-		sky("#4fa8f0", "#bfe6ff")
-		rays = sunburst(18, minf(half * 1.5, 190.0), 0.45, Vector2(-half * 0.5, -4), root, true)
-
-	func build() -> void:
-		var x := -half * 0.5
-		for i in 12:
-			conf.append(bit(-3, -2.5, 6, 5, R(-2.6, -2, 5.2, 4, 1, ["#ff6a5a", "#ffd34f", "#ffffff", "#8fe07a"][i % 4], NS)))
-		var step := minf(52.0, half * 0.27)
-		home = [Vector2(x, 15), Vector2(x - step, 23), Vector2(x + step, 28)]
-		for i in [1, 2, 0]:
-			var p: Vector2 = home[i]
-			var col: String = ["#ffcf3f", "#d5dbe6", "#e0975a"][i]
-			bit(-step * 0.5, 0, step, 60, R(-step * 0.5, 0, step, 70, 2, col) + R(-step * 0.5 + 2, 2, step - 4, 4, 1, "#ffffff", " fill-opacity='.55'" + NS), p)
-		for i in 3:
-			pals.append(hero(["fionna", "lemongrab", "magic_man"][i], [55.0, 50.0, 50.0][i], home[i]))
-		paper_ = Node2D.new()
-		paper_.position = Vector2(half * 0.5, -6)
-		main.add_child(paper_)
-		var w := minf(half * 0.62, 130.0)
-		bit(-w / 2, -36, w, 82, R(-w / 2, -36, w, 82, 4, "#fff8e6") + R(-14, -41, 28, 9, 2, "#e8dcae", " fill-opacity='.9'" + NS), Vector2.ZERO, paper_)
-		for i in 4:
-			var y := -24.0 + 14.5 * i
-			bit(-6, -6, 12, 12, C(0, 0, 5, ["#ffcf3f", "#d5dbe6", "#e0975a", "#a9cfa0"][i], " stroke-width='1.6'"), Vector2(-w / 2 + 11, y), paper_)
-			var long: float = (w - 30.0) * [1.0, 0.8, 0.62, 0.45][i]
-			var o := bit(0, -3.4, long, 6.8, R(0, -3.4, long, 6.8, 3.4, ["#f0a92c", "#8fa3c4", "#c9794a", "#7fb574"][i], NS), Vector2(-w / 2 + 21, y), paper_)
-			bars.append(o)
-
-	func tick(u: float, _e: float) -> void:
-		rays.rotation = u * TAU / 18.0
-		paper_.rotation = 0.03 * sway(u, 1.0)
-		for i in 3:
-			pals[i].position = home[i] + Vector2(0, -3.0 * absf(sway(u, 4.0, i * 0.17)) * (1.0 if i == 0 else 0.6))
-			pals[i].rotation = 0.04 * sway(u, 2.0, i * 0.3)
-		for i in bars.size():
-			# The results grow a little, one after the other.
-			bars[i].scale.x = 0.9 + 0.1 * sway(u, 2.0, -0.1 * i)
-		for i in conf.size():
-			var q := fposmod(u * 1.0 + i * 0.29, 1.0)
-			conf[i].position = Vector2(lerpf(l, r, fposmod(i * 0.618, 1.0)) + 5.0 * sin((q * 2.0 + i * 0.2) * TAU), lerpf(-56.0, 50.0, q))
-			conf[i].rotation = q * TAU * 2.0
-			conf[i].scale.y = cos((q * 3.0 + i * 0.1) * TAU)
-
-
-## The records of all time: Prismo in his room outside time, a gold cup, and a small wagon that runs
-## round and round the rails of infinity.
-class Forever extends Scene:
-	var prismo: Node2D
-	var cup: Node2D
-	var cars := []
-	var stars := []
-	var rays: Bit
-	var loop := Vector2.ZERO
-	var at := Vector2.ZERO
-
-	func _init() -> void:
-		period = 9.0
-
-	func back() -> void:
-		var s := ""
-		for i in 9:
-			s += P("M%.1f,-55 V55" % lerpf(l, r, i / 8.0), "none", " stroke='#ffffff' stroke-opacity='.1' stroke-width='1.4'")
-		for i in 4:
-			s += P("M%.1f,%.1f H%.1f" % [l - 5, -36.0 + 26.0 * i, r + 5], "none", " stroke='#ffffff' stroke-opacity='.1' stroke-width='1.4'")
-		sky("#4a2a8c", "#e0689c", s)
-		rays = sunburst(16, minf(half * 1.3, 190.0), 0.34, Vector2(-half * 0.02, -8), root, true)
-
-	func _rail(q: float) -> Vector2:
-		var a := q * TAU
-		return at + Vector2(loop.x * sin(a), loop.y * sin(a * 2.0))
-
-	func build() -> void:
-		at = Vector2(half * 0.56, -12)
-		loop = Vector2(minf(half * 0.36, 88.0), 23.0)
-		stars = motes(9, star(3.6, 0.38, 4, "#fff3cf", NS), 4, Rect2(l, -48, r - l, 90))
-		prismo = hero("prismo", 100.0, Vector2(-half * 0.6, 54))
-		prismo.modulate = Color(1.25, 1.12, 1.16)
-		var d := ""
-		for i in 65:
-			var p := _rail(i / 64.0) - at
-			d += "%s%.2f,%.2f " % ["M" if i == 0 else "L", p.x, p.y]
-		var tie := ""
-		for i in 36:
-			var p := _rail(i / 36.0) - at
-			var n := (_rail(i / 36.0 + 0.004) - _rail(i / 36.0)).normalized().orthogonal() * 5.4
-			tie += "M%.2f,%.2f L%.2f,%.2f " % [p.x - n.x, p.y - n.y, p.x + n.x, p.y + n.y]
-		var m := loop + Vector2(9, 9)
-		bit(-m.x, -m.y, m.x * 2, m.y * 2, P(tie, "none", " stroke='#7a4a34' stroke-width='3'") + P(d, "none", " stroke='#3b2921' stroke-width='6.6'") + P(d, "none", " stroke='#ffd34f' stroke-width='3.4'"), at)
-		for i in 3:
-			var n := Node2D.new()
-			main.add_child(n)
-			var o := Bit.new()
-			var pic := "res://assets/run/wagon_boss.png" if i == 0 else WAGON
-			o.tex = load(pic) if ResourceLoader.exists(pic) else null
-			o.rect = Rect2(-11, -16.5, 22, 18.2)
-			o.material = mat
-			o.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-			n.add_child(o)
-			cars.append(n)
-		cup = Node2D.new()
-		cup.position = Vector2(-half * 0.02, 4)
-		main.add_child(cup)
-		glow(40, "#fff0a8", Vector2(0, -14), cup)
-		var s := P("M-15,-30 C-31,-30 -29,-7 -11,-8 M15,-30 C31,-30 29,-7 11,-8", "none", " stroke='%s' stroke-width='6.4'" % INK) + P("M-15,-30 C-31,-30 -29,-7 -11,-8 M15,-30 C31,-30 29,-7 11,-8", "none", " stroke='#ffcf3f' stroke-width='3'")
-		s += P("M-17,-35 H17 C17,-12 10,-1 3,1 V9 H11 V16 H-11 V9 H-3 V1 C-10,-1 -17,-12 -17,-35 Z", "#ffcf3f") + P("M-12,-31 C-12,-17 -9,-10 -6,-6", "none", " stroke='#fff6cf' stroke-width='3.4'")
-		bit(-30, -38, 60, 56, s + "<g transform='translate(1,-19)'>%s</g>" % star(8, 0.45, 5, "#fff6cf", " stroke-width='1.6'"), Vector2.ZERO, cup)
-
-	func tick(u: float, _e: float) -> void:
-		float_up(stars, u)
-		rays.rotation = u * TAU / 16.0
-		prismo.position.y = 54.0 + 2.5 * sway(u, 2.0)
-		prismo.rotation = 0.03 * sway(u, 1.0)
-		cup.position.y = 4.0 + 3.0 * sway(u, 2.0, 0.3)
-		cup.rotation = 0.05 * sway(u, 1.0, 0.2)
-		for i in cars.size():
-			var q := fposmod(u * 2.0 - 0.062 * i * 84.0 / loop.x, 1.0)
-			var p := _rail(q)
-			var v := _rail(q + 0.004) - p
-			cars[i].position = p
-			# It never stands on its head: it leans with the rail and goes back turned round.
-			cars[i].rotation = clampf(atan2(v.y, absf(v.x)), -0.9, 0.9) * (1.0 if v.x >= 0.0 else -1.0)
+			bush[i].position = Vector2(l - 60.0 + fposmod(i * all / 5.0 - u * 5.0 * all, all), b - 5.0)

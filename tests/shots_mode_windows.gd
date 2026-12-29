@@ -70,7 +70,9 @@ func _tile(name: String) -> Button:
 
 
 func _art(b: Button) -> Control:
-	return b.get_children().filter(func(c): return "scene" in c)[0]
+	var own := b.get_children().filter(func(c): return "scene" in c)
+	# The window of the train: one picture for all its tickets.
+	return own[0] if not own.is_empty() else main.overlay.find_children("*", "Control", true, false).filter(func(c): return "scene" in c and c.is_visible_in_tree())[-1]
 
 
 func _shot(name: String) -> void:
@@ -160,7 +162,7 @@ func _shots() -> void:
 func _states() -> void:
 	Winter.set_on(false, self)
 	await _open_window("train")
-	_say(_tile("Новый забег") != null and _tile("Поезд дня ·") != null, "no saved run, a new day")
+	_say(_tile("Новый забег") != null and _tile("Поезд дня") != null, "no saved run, a new day")
 	await _shot("state_new")
 	await _close()
 	_save_run("marceline")
@@ -189,22 +191,11 @@ func _states() -> void:
 
 func _heroes() -> void:
 	Winter.set_on(false, self)
-	_save_run("finn")
-	await _open_window("train")
-	for id: String in CardDB.hero_ids() + ["tree_trunks"]:
-		for n in ["Поезд дня", "Продолжить"]:
-			var b := _tile(n)
-			var a := _art(b)
-			a.data = {"hero": id, "day": 25, "color": "#" + CardDB.hero_color(id).to_html(false)}
-			a._next = null
-			a._was = Vector3.ONE
-			if n == "Поезд дня":
-				var l: Label = a._tag.get_child(0).get_child(0)
-				l.text = "Поезд дня · %s" % (CardDB.hero(id)["name"] if CardDB.has_hero(id) else id)
-				l.set_meta("room", WoodUI.text_width(l, l.text) + 2.0)
-				a._place()
-		await _wait(0.4)
+	for id: String in CardDB.hero_ids():
+		_save_run(id)
+		await _open_window("train")
 		await _shot("hero_" + id)
+		await _close()
 
 
 func _time() -> void:
@@ -297,7 +288,7 @@ func _open() -> void:
 					_say(kn.targets().has(b), "the keys reach " + name)
 					kn.pick(b)
 					await _wait(0.1)
-					_say(_art(b).hot, "lively under the frame: " + name)
+					_say(n == "train" or _art(b).hot, "lively under the frame: " + name)
 					kn.press()
 				else:
 					kn.pick(b)

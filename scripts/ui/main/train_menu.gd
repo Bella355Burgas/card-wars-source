@@ -15,6 +15,8 @@ const DailyBoard = preload("res://scripts/net/daily_board.gd")
 const DailyScreen = preload("res://scripts/ui/daily_screen.gd")
 const FitCenter = preload("res://scripts/ui/fit_center.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
+const Parts = preload("res://scripts/ui/main/draft_parts.gd")
+const TrainParts = preload("res://scripts/ui/main/train_parts.gd")
 const AlltimeScreen = preload("res://scripts/ui/train_alltime_screen.gd")
 
 const PROOF_PATH := "user://daily_proof.gz"
@@ -30,77 +32,161 @@ func _init(main: Main) -> void:
 
 
 ## The roguelike: the menu of the train. The saved run goes on, or a new one starts with the
-## hero picked; the train of the day is the same for everybody, once a day.
+## hero picked; the train of the day is the same for everybody, once a day. The train goes by in the
+## window, the ways to ride it lie before it as tickets (train_parts.gd).
 func open_run() -> void:
 	m._close_play_menu()
 	var saved = TrainRun.new()
 	var has_run: bool = saved.restore()
 	var state := _daily_state()
-	var phone := Phone.active
-	var root := m._overlay_root(Color(0.02, 0.01, 0.05, 0.72))
-	var center := FitCenter.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.add_child(center)
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", m._panel_box())
-	center.add_child(panel)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 14 if phone else 18)
-	panel.add_child(v)
-	var back := WoodUI.button("Назад", WoodUI.BACK, 28, Vector2(220, 62))
-	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	back.pressed.connect(func():
-		m._close_overlay(root)
-		m._back_to_play())
-	v.add_child(m._phone_header("Бесконечный поезд", back) if phone else m._title("Бесконечный поезд"))
-	var open := func(what: Callable):
-		m._close_overlay(root)
-		what.call()
-	var gap := 10 if phone else 18
-	var width := m.room_w(1130.0 if phone else 1360.0 * WoodUI.font_scale)
-	var high := 390.0 * WoodUI.font_scale
-	var low := 160.0 * WoodUI.font_scale
-	if phone:
-		# The two rows share the height the header leaves; the pictures of the low one need room too.
-		var room := FitCenter.safe_rect(m).size.y - 152.0
-		low = clampf(room * 0.34, Phone.TOUCH, 120.0)
-		high = clampf(room - low, 130.0, 300.0)
-	var add := func(row: HBoxContainer, tile: Button, part: float):
-		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tile.size_flags_stretch_ratio = part
-		row.add_child(tile)
-	var big := HBoxContainer.new()
-	big.custom_minimum_size = Vector2(width, high)
-	big.add_theme_constant_override("separation", gap)
-	v.add_child(big)
-	add.call(big, m._mode_tile("Продолжить забег" if has_run else "Новый забег", Main.RUN_COLOR, open.bind(func():
+	var ph := Phone.active
+	var date := TrainRun.daily_date()
+	var best := int(m._load_setting("run", "best", 0))
+	var root := m._overlay_root(Color(0.03, 0.02, 0.07, 0.8))
+	var win := Control.new()
+	win.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(win)
+	var bg := Parts.Ground.new()
+	bg.sides([TrainParts.NIGHT])
+	win.add_child(bg)
+	var scene := TrainParts.ride(saved.hero_card if has_run else "finn")
+	win.add_child(scene)
+	var going := [false]
+	var tickets: Array = []
+	# A stack of tickets: a press tears the top one off, then its window opens.
+	var add := func(game: String, face: TrainParts.Face, what: Callable) -> TrainParts.Ticket:
+		face.no = int(m._load_setting("train", "no_" + face.kind, 1))
+		var t := TrainParts.Ticket.new(face)
+		t.turn = tickets.size()
+		t.set_meta("game", game)
+		t.pressed.connect(func():
+			if going[0]:
+				return
+			going[0] = true
+			m._save_setting("train", "no_" + face.kind, face.no + 1)
+			root.create_tween().tween_callback(func():
+				m._close_overlay(root)
+				what.call()).set_delay(maxf(t.tear(), 0.3)))
+		win.add_child(t)
+		tickets.append(t)
+		return t
+	var mine: String = saved.hero_card if has_run else CardDB.loadout_card(_run_hero())
+	var run_f := TrainParts.Face.new()
+	run_f.kind = "run"
+	run_f.color = Color("#46b85a")
+	run_f.title = "Продолжить забег" if has_run else "Новый забег"
+	run_f.sub = String(CardDB.hero_card(mine)["name"]) if has_run else "Выбери героя и поезжай"
+	run_f.heroes = [mine]
+	run_f.cells = [["вагон", str(saved.passed + 1)], ["здоровье", str(saved.hp)]] if has_run else [["откуда", "1"], ["куда", "∞"]]
+	if best > 0:
+		run_f.cells.append(["рекорд", str(best)])
+	var run_t: TrainParts.Ticket = add.call(run_f.title, run_f, func():
 		if has_run:
 			saved.note_load()
 			m.run = saved
 			show_run()
 		else:
-			m.show_hero_select("run")), false, "train:run", {"hero": saved.deck_id} if has_run else {}), 1.45)
-	var date := TrainRun.daily_date()
+			m.show_hero_select("run"))
+	run_t.mouse_entered.connect(func(): scene.hot = true)
+	run_t.mouse_exited.connect(func(): scene.hot = false)
+	var day_text: String = {"new": "Поезд дня", "continue": "Продолжить поезд дня", "done": "Поезд дня сыгран"}[state]
+	var seen := String(m._load_setting("train", "day_seen", ""))
+	if seen == "":
+		seen = Time.get_date_string_from_unix_time(int(Time.get_unix_time_from_system()) - 86400)
+	var new_day := seen != date
+	var day_f := _day_face(date, state)
+	var day: TrainParts.Ticket = add.call(day_text, _day_face(seen, "old") if new_day else day_f, start_daily)
+	if state == "done":
+		day.disabled = true
+		day.mouse_default_cursor_shape = Control.CURSOR_ARROW
+	if new_day:
+		# The ticket of the last day comes off and today's one is under it.
+		m._save_setting("train", "day_seen", date)
+		day_f.no = int(m._load_setting("train", "no_day", 1)) + 1
+		m._save_setting("train", "no_day", day_f.no)
+		day.lay(day_f)
+		day.create_tween().tween_callback(day.tear).set_delay(0.95)
+	var table_f := TrainParts.Face.new()
+	table_f.kind = "table"
+	table_f.color = Color("#3f8fe8")
+	table_f.title = "Таблица дня"
+	table_f.heroes = ["fionna", "lemongrab", "magic_man"]
+	var table: TrainParts.Ticket = add.call("Таблица дня", table_f, show_daily_board)
+	var crown_f := TrainParts.Face.new()
+	crown_f.kind = "crown"
+	crown_f.color = Color("#9a5fe0")
+	crown_f.title = "Рекорды за всё время"
+	crown_f.heroes = ["prismo"]
+	var records: TrainParts.Ticket = add.call("Рекорды за всё время", crown_f, show_alltime_board)
+	var title := WoodUI.title_tag("Бесконечный поезд", 26 if ph else 38)
+	win.add_child(title)
+	var back := WoodUI.button("Назад", WoodUI.BACK, 20 if ph else 28, Vector2(160, 58), false)
+	back.pressed.connect(func():
+		m._close_overlay(root)
+		m._back_to_play())
+	win.add_child(back)
+	var place := func():
+		var safe := FitCenter.safe_rect(m, 5.0 if ph else 16.0)
+		var sz := safe.size if ph else Vector2(1500, 900)
+		win.size = sz
+		win.pivot_offset = sz * 0.5
+		win.scale = Vector2.ONE * minf(1.0, minf(safe.size.x / sz.x, safe.size.y / sz.y))
+		win.position = (safe.get_center() - sz * 0.5).floor()
+		bg.size = sz
+		title.reset_size()
+		var pad := 10.0 if ph else 26.0
+		var gap := 8.0 if ph else 20.0
+		var y := sz.y * 0.52 if ph else 478.0          # where the tickets begin, a little over the picture
+		var end := sz.y - pad if ph else sz.y - 108.0
+		TrainParts.put(scene, pad, pad, sz.x - pad * 2.0, y - pad + (20.0 if ph else 34.0))
+		var w := sz.x - pad * 2.0 - gap * 2.0
+		var parts: Array = [w * 0.41, w * 0.34, w * 0.25]
+		TrainParts.put(run_t, pad, y, parts[0], end - y)
+		TrainParts.put(day, pad + parts[0] + gap, y, parts[1], end - y)
+		var half := (end - y - gap) * 0.5
+		TrainParts.put(table, sz.x - pad - parts[2], y, parts[2], half)
+		TrainParts.put(records, sz.x - pad - parts[2], y + half + gap, parts[2], half)
+		if ph:
+			title.position = Vector2((sz.x - title.size.x) * 0.5, pad + 6.0).floor()
+			TrainParts.put(back, pad + 6.0, pad + 6.0, 150.0, 58.0)
+		else:
+			title.position = Vector2((sz.x - title.size.x) * 0.5, -16.0).floor()
+			TrainParts.put(back, sz.x * 0.5 - 120.0, sz.y - 92.0, 240.0, 72.0)
+	place.call()
+	root.resized.connect(place)
+	var k := win.scale
+	win.scale = k * 0.93
+	win.create_tween().tween_property(win, "scale", k, 0.26).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	# The tickets are dealt one after another.
+	var i := 0
+	for t: Control in [run_t, day, table, records]:
+		t.modulate.a = 0.0
+		var tw := t.create_tween()
+		tw.tween_interval(0.1 + 0.07 * i)
+		tw.tween_property(t, "modulate:a", 1.0, 0.16)
+		i += 1
+
+
+## The ticket of the train of a day. `state`: as _daily_state(), "old": a day that is over.
+func _day_face(date: String, state: String) -> TrainParts.Face:
 	var hero := TrainRun.daily_deck(date)
-	var day_text: String = {"new": "Поезд дня · %s" % CardDB.hero(hero)["name"],
-		"continue": "Продолжить поезд дня", "done": "Поезд дня сыгран"}[state]
-	var day := m._mode_tile(day_text, UI.ORANGE, open.bind(start_daily), false, "train:day",
-		{"hero": hero, "color": "#" + CardDB.hero_color(hero).to_html(false), "day": int(date.get_slice("-", 2)), "done": state == "done"})
-	day.disabled = state == "done"
-	if day.disabled:
-		day.modulate = Color(0.8, 0.8, 0.8)
-	add.call(big, day, 1.0)
-	var small := HBoxContainer.new()
-	small.add_theme_constant_override("separation", gap)
-	v.add_child(small)
-	var tiles := [m._mode_tile("Таблица дня", UI.BLUE, open.bind(show_daily_board), true, "train:table"),
-		m._mode_tile("Рекорды за всё время", Color(0.16, 0.6, 0.56), open.bind(show_alltime_board), true, "train:records")]
-	for tile: Button in tiles:
-		tile.custom_minimum_size.y = low
-		add.call(small, tile, 1.0)
-	if not phone:
-		v.add_child(back)
-	m._pop_in(v)
+	var f := TrainParts.Face.new()
+	f.kind = "day"
+	var c := CardDB.hero_color(hero)
+	f.color = Color.from_hsv(c.h, clampf(c.s, 0.5, 0.8), 0.9) if c.s > 0.12 else Color("#ef8a3a")
+	f.title = "Продолжить" if state == "continue" else "Поезд дня"
+	f.sub = String(CardDB.hero(hero)["name"])
+	f.heroes = [hero]
+	f.day = int(date.get_slice("-", 2))
+	f.month = TrainParts.MONTHS[clampi(int(date.get_slice("-", 1)) - 1, 0, 11)]
+	f.cells = [["попытка", "одна"]]
+	if state == "continue":
+		f.cells = [["поезд дня", "в пути"]]
+	elif state == "done":
+		f.cells = [["новый билет", "завтра"]]
+	if state in ["done", "old"] and str(m._load_setting("daily", "done", "")) == date:
+		f.stamp = TrainParts.wagons_text(int(m._load_setting("daily", "score", 0)))
+	return f
 
 
 ## "new": not played today, "continue": a train of today is going on, "done": played (or its
@@ -136,15 +222,17 @@ func start_daily() -> void:
 
 ## The table of the day over the game.
 func show_daily_board() -> void:
-	var root := m._overlay_root(Color(0.03, 0.02, 0.07, 1.0))
-	root.add_child(WoodUI.table())
+	var root := m._overlay_root(Color(0.03, 0.02, 0.07, 0.8))
 	var center := FitCenter.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(center)
 	var screen = DailyScreen.new()
 	screen.setup(m.net.relay_url, TrainRun.daily_date(), m.account, _send_pending)
 	center.add_child(screen)
-	screen.closed.connect(func(): m._close_overlay(root))
+	screen.closed.connect(func():
+		m._close_overlay(root)
+		if m.run_screen == null or not is_instance_valid(m.run_screen):     # opened from the menu of the train
+			open_run())
 	screen.login_requested.connect(func():
 		m._close_overlay(root)
 		m.show_login(show_daily_board))
@@ -153,8 +241,7 @@ func show_daily_board() -> void:
 ## «Рекорды за всё время»: the best run of every player (train_alltime_screen.gd), over the game.
 ## `-- --mock-train-board` on the command line fills it with made-up rows (until the server has it).
 func show_alltime_board() -> void:
-	var root := m._overlay_root(Color(0.03, 0.02, 0.07, 1.0))
-	root.add_child(WoodUI.table())
+	var root := m._overlay_root(Color(0.03, 0.02, 0.07, 0.8))
 	var center := FitCenter.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(center)

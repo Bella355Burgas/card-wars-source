@@ -1,7 +1,8 @@
 extends SceneTree
 ## A short film of the new windows, by a pointer that moves and clicks like a hand:
 ##   godot --path . --resolution 1920x1080 --write-movie x.avi --fixed-fps 60 -s res://tests/video_tour.gd -- <part> --relay ws://127.0.0.1:9
-## `part`: rank (the bans and the pick), ai, hotseat, teams, three, net (own hero, the rooms, the meeting), aivsai, replays. Give it an APPDATA of its own.
+## `part`: rank (the bans and the pick), ai, hotseat, teams, three, net (own hero, the rooms, the meeting), aivsai, replays,
+## train, records (with --mock-train-board), space (the network window), spy, sand, quick. Give it an APPDATA of its own.
 
 var main
 var CardDB
@@ -291,3 +292,125 @@ func _rank() -> void:
 	main.net.tour["heroes"] = ["prismo", "marceline"]
 	d.update()
 	await _wait(2.8)
+
+
+## The day goes by while the train is on the screen.
+func _hours(from: float, to: float, sec: float) -> void:
+	var Train = load("res://scripts/ui/main/mode_scenes.gd").Train
+	create_tween().tween_method(func(v: float): Train.fake_hour = fposmod(v, 24.0), from, to, sec)
+
+
+## The train: the used ticket, the new hero, his ride; the records.
+func _train() -> void:
+	for p in ["user://run.json", "user://run_daily.json"]:
+		DirAccess.remove_absolute(p)
+	var TrainRun = load("res://scripts/train/train_run.gd")
+	for it in [["run", "last_hero", "fionna"], ["run", "last_passed", 12], ["run", "best", 27], ["run", "open", 7], ["run", "level", 1], ["run", "hero", "finn"],
+			["daily", "started", ""], ["daily", "done", ""], ["train", "day_seen", TrainRun.daily_date()]]:
+		main._save_setting(it[0], it[1], it[2])
+	_hours(14.6, 17.6, 26.0)
+	await _play("Бесконечный поезд")
+	await _wait(2.4)
+	await _go(_button("Поезд дня").get_global_rect().get_center(), 0.5)
+	await _wait(0.7)
+	await _click(_button("Новый забег"), Vector2(0.4, 0.5))
+	await _wait(1.7)
+	var s = _screen()
+	await _click(s._tiles["ice_king"])
+	await _wait(1.3)
+	await _go(s._decks["fionna"]["panel"].get_global_rect().get_center(), 0.4)
+	await _wait(0.4)
+	await _click(s._tab_hero)
+	await _wait(0.6)
+	await _click(s._tiles["marceline"])
+	await _wait(1.2)
+	for i in 2:
+		await _click(s._hard["more"])
+		await _wait(0.45)
+	await _wait(0.5)
+	await _click(_button("В путь!"))
+	await _wait(2.6)
+
+
+func _records() -> void:
+	DirAccess.remove_absolute("user://run.json")
+	_hours(19.0, 20.0, 12.0)
+	await _play("Бесконечный поезд")
+	await _wait(0.6)
+	await _click(_button("Рекорды за всё время"), Vector2(0.4, 0.5))
+	await _wait(3.4)
+
+
+## «Игра по сети»: the planets, the hero in the phone, a friend comes.
+func _space() -> void:
+	main._close_play_menu()
+	await _click(_button("Играть"))
+	await _wait(0.8)
+	await _go(_button("По сети").get_global_rect().get_center())
+	await _wait(0.3)
+	main._close_play_menu()
+	main.show_net_lobby()
+	main._lobby_code.text = "FINN"
+	main.lobby._watch_label.text = "Наблюдатель: JAKE24"
+	main.lobby._watch_copy.visible = true
+	main.lobby._set_lobby_status("Комната создана")
+	await _wait(2.0)
+	for name in ["1 на 1", "2 на 2", "На троих"]:
+		await _go(_button(name).get_global_rect().get_center(), 0.45)
+		await _wait(0.65)
+	await _go(Vector2(1465, 420), 0.5)
+	await _wait(1.8)
+
+
+func _spy() -> void:
+	await _play("Наблюдать")
+	await _go(Vector2(1290, 560), 0.6)
+	await _wait(3.0)
+
+
+func _sand() -> void:
+	main._last_heroes = ["finn", "bmo"]
+	await _play("Песочница")
+	await _wait(1.6)
+	for name in ["1 на 1", "2 на 2"]:
+		await _go(_button(name).get_global_rect().get_center(), 0.45)
+		await _wait(0.6)
+	await _click(_button("На троих"))
+	await _wait(1.3)
+	var s = _screen()
+	await _click(s._tiles["gunter"])
+	await _wait(1.0)
+	await _click(_button("Начать"))
+	await _go(Vector2(1760, 980), 0.3)
+	await _wait(1.75)
+
+
+## «Быстрая игра»: the evening at the tree fort, the search on the rug.
+func _quick() -> void:
+	main.account.token = "x"
+	main.social.link_up = true
+	main._last_heroes = ["finn", "jake"]
+	await _play("Быстрая игра")
+	await _wait(1.6)
+	for name in ["На троих", "2 на 2", "1 на 1"]:
+		await _go(_button(name).get_global_rect().get_center(), 0.45)
+		await _wait(0.7)
+	var b := _button("1 на 1")
+	for c in b.pressed.get_connections():      # no server here: the press only shows
+		b.pressed.disconnect(c["callable"])
+	await _click(b)
+	main.ranked._show_search("q2")
+	_film_clock()
+	await _go(Vector2(1100, 1000), 0.4)
+	await _wait(4.2)
+	main.ranked._search_found = true
+	await _wait(1.6)
+
+
+## The search counts the seconds of the film: a frame takes longer to record than to show.
+func _film_clock() -> void:
+	var ms := 0.0
+	while main.ranked._search != null:
+		main.ranked._search_t0 = Time.get_ticks_msec() - int(ms)
+		await process_frame
+		ms += 1000.0 / 60.0

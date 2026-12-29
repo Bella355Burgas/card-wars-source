@@ -7,6 +7,8 @@ const Main = preload("res://scripts/ui/main.gd")
 const UI = preload("res://scripts/ui/ui_kit.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 const FitCenter = preload("res://scripts/ui/fit_center.gd")
+const ModeArt = preload("res://scripts/ui/main/mode_art.gd")
+const TrainParts = preload("res://scripts/ui/main/train_parts.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
 const Leaderboard = preload("res://scripts/ui/main/leaderboard.gd")
 const RankDraft = preload("res://scripts/ui/main/rank_draft.gd")
@@ -267,29 +269,142 @@ func _find_rank() -> void:
 
 # ================================================================ the quick game
 
+## An evening at the tree fort (mode_scenes.gd Camp): every rug with friends on it is a table.
 func show_quick() -> void:
 	if _need_account():
 		return
-	var v := _window("Быстрая игра")
-	var row := HBoxContainer.new()
-	row.custom_minimum_size.x = m.room_w(1130.0 if Phone.active else 1360.0 * WoodUI.font_scale)
-	row.add_theme_constant_override("separation", 10 if Phone.active else 18)
-	v.add_child(row)
-	# A phone: the height the header and the note leave.
-	var high := 430.0 * WoodUI.font_scale
-	if Phone.active:
-		high = clampf(FitCenter.safe_rect(m).size.y - 150.0 - 40.0 * WoodUI.font_scale, 150.0, 330.0)
-	for f: Array in [["1 на 1", 2, UI.GREEN, 1.18], ["2 на 2", 4, UI.BLUE, 1.0], ["На троих", 3, UI.ORANGE, 1.0]]:
-		var b: Button = m._mode_tile(f[0], f[2], _find_quick.bind(f[1]), false, "quick:%d" % f[1])
-		b.custom_minimum_size.y = high
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.size_flags_stretch_ratio = f[3]
-		row.add_child(b)
-	var note := WoodUI.label("Без рейтинга. Любые колоды, можно без героя", 22, UI.CREAM, 5, UI.UI_FONT)
+	var root := m._overlay_root(Color(0.02, 0.01, 0.05, 0.6))
+	_root = root
+	var ph := Phone.active
+	var win := Control.new()
+	win.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(win)
+	var places := {}
+	var art := ModeArt.window("window:quick", places)
+	win.add_child(art)
+	var tables := [["1 на 1", 2, ["marceline", "pb"]], ["2 на 2", 4, ["bmo", "lsp", "finn", "jake"]], ["На троих", 3, ["cinnamon_bun", "gunter", "tree_trunks"]]]
+	var spots: Array = []
+	for i in tables.size():
+		var b := ModeArt.spot(art, i, tables[i][0], _find_quick.bind(tables[i][1]))
+		win.add_child(b)
+		spots.append(b)
+	var note := WoodUI.label("Без рейтинга. Любые колоды, можно без героя", 17 if ph else 24, Color.WHITE, 7, UI.UI_FONT)
 	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(note)
-	_back_button(v)
-	m._pop_in(v)
+	WoodUI.fit_text(note)
+	win.add_child(note)
+	var title := WoodUI.title_tag("Быстрая игра", 26 if ph else 38)
+	win.add_child(title)
+	var back := WoodUI.button("Назад", WoodUI.BACK, 20 if ph else 28, Vector2(150, 58), false)
+	back.pressed.connect(func():
+		_cancel_search()
+		_close_window()
+		m._back_to_play())
+	win.add_child(back)
+	var at := {}                         # where the search of a table stands: its number -> [x, foot]
+	root.set_meta("search", func(n: int) -> Control:
+		var i: int = [2, 4, 3].find(n)
+		places["busy"] = i
+		return _rug_search(win, spots, i, at, places))
+	_scene_window(root, win, Vector2(1240, 700), func(sz: Vector2):
+		title.reset_size()
+		var foot := sz.y * (0.7 if ph else 0.68)
+		var w := (sz.x - 30.0) / 3.0
+		places["spots"] = []
+		places["ground"] = sz.y * 0.5
+		places["wire"] = [26.0, sz.x - 26.0, sz.y * (0.17 if ph else 0.13)]
+		places["fire"] = [15.0 + w, foot - (20.0 if ph else 28.0), 70.0 if ph else 96.0]
+		places["stump"] = [15.0 + w * 2.0, foot - (20.0 if ph else 28.0), 60.0 if ph else 82.0]
+		for i in 3:
+			var x := 15.0 + w * (i + 0.5)
+			places["spots"].append([x, foot, tables[i][2], w * 0.98, 118.0 if ph else 152.0])
+			at[i] = Vector2(x, foot)
+			TrainParts.put(spots[i], x - w * 0.5 + 6.0, foot - (170.0 if ph else 220.0), w - 12.0, 250.0 if ph else 324.0)
+		TrainParts.put(art, 0.0, 0.0, sz.x, sz.y)
+		title.position = Vector2((sz.x - title.size.x) * 0.5, 6.0 if ph else -18.0).floor()
+		if ph:
+			TrainParts.put(back, 10.0, 10.0, 150.0, 58.0)
+			TrainParts.put(note, 20.0, sz.y - 40.0, sz.x - 40.0, 30.0)
+		else:
+			TrainParts.put(note, 20.0, sz.y - 116.0, sz.x - 40.0, 34.0)
+			TrainParts.put(back, sz.x * 0.5 - 130.0, sz.y - 78.0, 260.0, 64.0))
+
+
+## The search goes on the rug of its table: the seconds, «Отмена» in the place of the name.
+func _rug_search(win: Control, spots: Array, i: int, at: Dictionary, places: Dictionary) -> Control:
+	var ph := Phone.active
+	var box := Control.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	win.add_child(box)
+	var plate := PanelContainer.new()
+	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := WoodUI.card(WoodUI.PAPER, 0.0, i + 3)
+	sb.radius = 10.0
+	sb.content_margin_left = 12.0 if ph else 18.0
+	sb.content_margin_right = sb.content_margin_left
+	sb.content_margin_top = 0.0 if ph else 2.0
+	sb.content_margin_bottom = 1.0 if ph else 4.0
+	plate.add_theme_stylebox_override("panel", sb)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", -6)
+	plate.add_child(v)
+	var head := WoodUI.text("Соперник найден", 15 if ph else 19, WoodUI.INK, false)
+	var clock := WoodUI.text("0:00", 22 if ph else 30, WoodUI.INK, true)
+	for q: Label in [head, clock]:
+		q.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(q)
+	box.add_child(plate)
+	# The plate has the width of its longer text from the start: nothing moves when the text changes.
+	head.custom_minimum_size.x = maxf(WoodUI.text_width(head, "Соперник найден"), WoodUI.text_width(head, "Ищем соперника")) + 2.0
+	var stop := WoodUI.button("Отмена", UI.PURPLE, 18 if ph else 22, Vector2(130, 58 if ph else 48), false)
+	stop.pressed.connect(_cancel_search)
+	box.add_child(stop)
+	var lay := func():
+		var p: Vector2 = at[i]
+		plate.reset_size()
+		plate.position = (p + Vector2(-plate.size.x * 0.5, (16.0 if ph else 14.0) - plate.size.y * 0.5)).floor()
+		TrainParts.put(stop, p.x - 75.0, p.y + (44.0 if ph else 54.0), 150.0, 58.0 if ph else 48.0)
+	lay.call()
+	win.resized.connect(lay)
+	for j in spots.size():
+		spots[j].disabled = true
+		spots[j].mouse_filter = Control.MOUSE_FILTER_IGNORE
+		spots[j].get_child(0).modulate.a = 0.0 if j == i else 0.55
+	box.set_meta("text", head)
+	box.set_meta("clock", clock)
+	box.set_meta("end", func():
+		win.resized.disconnect(lay)
+		places["busy"] = -1
+		for b: Button in spots:
+			b.disabled = false
+			b.mouse_filter = Control.MOUSE_FILTER_STOP
+			b.get_child(0).modulate.a = 1.0
+		box.queue_free())
+	return box
+
+
+## The player leaves the queue of the quick game.
+func _cancel_search() -> void:
+	if _search_kind.begins_with("q"):
+		m.social.ask({"op": "q_cancel"})
+		_close_search()
+
+
+## A window that is one living picture: `lay` puts its things for the size it gets, `big` on a
+## computer, the whole screen of a phone.
+func _scene_window(root: Control, win: Control, big: Vector2, lay: Callable) -> void:
+	var place := func():
+		var safe := FitCenter.safe_rect(m, 5.0 if Phone.active else 16.0)
+		var sz := safe.size if Phone.active else big
+		win.size = sz
+		win.pivot_offset = sz * 0.5
+		win.scale = Vector2.ONE * minf(1.0, minf(safe.size.x / sz.x, safe.size.y / sz.y))
+		win.position = (safe.get_center() - sz * 0.5).floor()
+		lay.call(sz)
+	place.call()
+	root.resized.connect(place)
+	var k := win.scale
+	win.scale = k * 0.93
+	win.create_tween().tween_property(win, "scale", k, 0.26).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 func _find_quick(n: int) -> void:
@@ -307,6 +422,10 @@ func _show_search(kind: String) -> void:
 	_search_kind = kind
 	_search_t0 = Time.get_ticks_msec()
 	_search_found = false
+	if kind != "rank" and _root != null and is_instance_valid(_root) and _root.has_meta("search"):
+		_search = _root.get_meta("search").call(int(kind.right(1)))
+		_search_tick(_search)
+		return
 	var title: String = "Рейтинг" if kind == "rank" else {"q2": "1 на 1", "q3": "На троих", "q4": "2 на 2"}[kind]
 	var root: Control = m._message_overlay(title, "Ищем соперника\n0:00")
 	_search = root
@@ -322,13 +441,20 @@ func _search_tick(root: Control) -> void:
 	while root == _search and is_instance_valid(root):
 		var sec := (Time.get_ticks_msec() - _search_t0) / 1000
 		var head := "Соперник найден. Ждём комнату" if _search_found else "Ищем соперника"
-		root.get_meta("text").text = "%s\n%d:%02d" % [head, sec / 60, sec % 60]
+		if root.has_meta("clock"):       # on the rug of the quick game: short
+			root.get_meta("text").text = "Соперник найден" if _search_found else "Ищем соперника"
+			root.get_meta("clock").text = "%d:%02d" % [sec / 60, sec % 60]
+		else:
+			root.get_meta("text").text = "%s\n%d:%02d" % [head, sec / 60, sec % 60]
 		await m.get_tree().create_timer(0.5).timeout
 
 
 func _close_search() -> void:
 	if _search != null and is_instance_valid(_search):
-		m._close_overlay(_search)
+		if _search.has_meta("clock"):
+			_search.get_meta("end").call()
+		else:
+			m._close_overlay(_search)
 	_search = null
 	_search_kind = ""
 

@@ -249,6 +249,18 @@ func _p_rank() -> void:
 	main.ranked.show_quick()
 	await _wait(0.5)
 	await _check("quick")
+	# The search goes on the rug, «Отмена» gives the names back.
+	main.ranked._show_search("q4")
+	await _wait(0.5)
+	over = main.ranked._root
+	_ok(over.visible and main.ranked._search.get_parent().get_parent() == over, "the search stays in the window")
+	await _check("quick_search")
+	await _still("quick_search_clock", over, func(): main.ranked._search_t0 -= 1000 * 60 * 7 + 28000; await _wait(0.6))
+	await _still("quick_search_found", over, func(): main.ranked._search_found = true; await _wait(0.6))
+	_button(over, "Отмена").pressed.emit()
+	await _wait(0.4)
+	_ok(main.ranked._search == null and main.ranked._search_kind == "" and _button(over, "Отмена") == null, "the search is off")
+	await _check("quick_again")
 	main.ranked._close_window()
 	await _close_overlays()
 	main.ranked._show_search("rank")
@@ -582,3 +594,9 @@ func _snow_ok(name: String) -> void:
 		if n.is_in_group("winter") and n.get_parent() is Button and n.scale != Vector2.ONE:
 			print("FAIL %s: the snow of «%s» is not on it" % [name, n.get_parent().text])
 			fails += 1
+
+
+func _ok(good: bool, what: String) -> void:
+	if not good:
+		fails += 1
+		print("FAIL ", what)

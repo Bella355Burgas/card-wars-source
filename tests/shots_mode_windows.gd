@@ -283,6 +283,14 @@ func _click(at: Vector2, touch: bool) -> void:
 		await _wait(0.1)
 
 
+## A table of «Быстрая игра»: its friends hop (mode_scenes.gd Stage.hover).
+func _lifted(b: Button) -> bool:
+	for o in b.get_parent().get_children():
+		if o.get("mode") == "window:quick":
+			return o.scene != null and o.scene.hover >= 0
+	return false
+
+
 ## Every tile by every way: what opened after it is on the picture and in the line.
 func _open() -> void:
 	var kn = root.get_node("KeyNav")
@@ -308,7 +316,7 @@ func _open() -> void:
 					_say(kn.targets().has(b), "the keys reach " + name)
 					kn.pick(b)
 					await _wait(0.1)
-					_say(n == "train" or _art(b).hot, "lively under the frame: " + name)
+					_say(n == "train" or _lifted(b), "lively under the frame: " + name)
 					kn.press()
 				else:
 					kn.pick(b)

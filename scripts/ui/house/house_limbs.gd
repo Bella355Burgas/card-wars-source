@@ -303,6 +303,14 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 		key = "climb"
 	elif kind == "hop":
 		_jump(p, s, l, t, d)
+		if l.has("grabs"):
+			# up to the knob of the gramophone: it has it in its hands before the jump is over
+			var to: float = smoothstep(0.35, 0.75, (t - l["t"]) / l["s"])
+			p["wide"] = true
+			p["behind"] = true
+			for i in 2:
+				p["hand"][i] = (p["hand"][i] as Vector2).lerp((w.Gram.knob(0.0) - (s["p"] as Vector2)) / d + Vector2((i * 2.0 - 1.0) * 0.07, 0.02), to)
+				p["elbow"][i] = lerpf(p["elbow"][i], (i * 2.0 - 1.0) * 0.1, to)
 		if l.has("yelp") and w.place != "tree":
 			p["hot"] = 1.0
 			p["flame"] = 1.0

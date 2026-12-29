@@ -471,6 +471,7 @@ func _to_crank(zone: String, p: Vector2, turn: float, moving: bool) -> void:
 	var d := Places.diameter(place, Gram.FOOT.y)
 	var up := Gram.feet(0.0, d)
 	_jump(up, Gram.FOOT.y - up.y, 1.0, "", 1.0, 0.18)
+	legs[-1]["grabs"] = true
 	_now = {"zone": "floor", "p": Gram.FOOT, "lift": 0.0, "seat": ""}
 	_add({"kind": "crank", "d": d}, Gram.LAST)
 	for i in range(queue_leg, legs.size()):

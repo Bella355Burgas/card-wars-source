@@ -404,7 +404,10 @@ func _do_crank() -> void:
 	var G = Walk.Gram
 	h.me.start(Walk.still("living", "floor", Vector2(820, 640)), h.clock)
 	await _wait(0.4)
-	_ok("nothing is drawn while nobody turns it", not gram.visible)
+	var draws := [0]
+	gram.draw.connect(func(): draws[0] += 1)
+	await _wait(0.5)
+	_ok("the crank is there, and not drawn anew while nobody turns it", gram.visible and draws[0] == 0, str(draws))
 	var song: String = sfx._music_id
 	var kids: int = h.scene.get_child_count()
 	await _tap(Vector2(749, 412))
@@ -437,7 +440,9 @@ func _do_crank() -> void:
 	_ok("the next song, and only when it has gone round", not early and sfx._music_id != song and sfx.menu_song == sfx._music_id, "%s %s %s" % [song, sfx._music_id, sfx.menu_song])
 	_ok("notes", notes > 0, str(notes))
 	await _until(func(): return h.scene.get_child_count() <= kids, 7.0)
-	_ok("they are gone, nothing is drawn again", h.scene.get_child_count() <= kids and not gram.visible, "%d %d" % [h.scene.get_child_count(), kids])
+	draws[0] = 0
+	await _wait(0.5)
+	_ok("they are gone, nothing is drawn again", h.scene.get_child_count() <= kids and gram.visible and draws[0] == 0, "%d %d %s" % [h.scene.get_child_count(), kids, draws])
 	# the other one turns it: we see it, our song stays; we click meanwhile and only come to look
 	song = sfx._music_id
 	h._send_to(a, {"k": "crank", "zone": "floor", "p": Vector2(800, 630)})

@@ -5,8 +5,8 @@ extends Node2D
 ## in the room see the one at the crank and the notes.
 ##
 ## The way there is a walk (house_walk.gd _to_crank), all that moves here is counted from the seconds of its leg "crank".
-## While nobody turns it nothing is drawn: the painted crank of living.jpg is seen. Else gramophone.png (tests/house_gram_cut.gd)
-## covers that one, and this one is drawn over it.
+## The painted crank of living.jpg is never seen: gramophone.png (tests/house_gram_cut.gd) covers it, and this one is drawn over
+## that, always the same one. It is drawn anew only while it turns.
 
 const UI = preload("res://scripts/ui/ui_kit.gd")
 const PATCH := Vector2(714, 401)
@@ -38,7 +38,6 @@ var _patch: Texture2D = null
 func setup(top: int) -> void:
 	_patch = load("res://assets/house/gramophone.png")
 	z_index = 1
-	visible = false
 	_over = Node2D.new()
 	_over.z_index = top - 30
 	_over.z_as_relative = false
@@ -54,7 +53,6 @@ func light(on: bool) -> void:
 	if on == hover:
 		return
 	hover = on
-	visible = on or _u >= 0.0
 	queue_redraw()
 
 
@@ -129,7 +127,6 @@ func turn(u: float, mine: bool) -> bool:
 		_rang = 0
 	if u >= 0.0 or _u >= 0.0:
 		_u = u
-		visible = u >= 0.0 or hover
 		queue_redraw()
 		_over.queue_redraw()
 	return rings

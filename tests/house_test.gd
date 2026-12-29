@@ -1279,6 +1279,15 @@ func _neptr() -> void:
 		a.start(Walk.still(place, "floor", N.WAYS[place]["spots"][1]), h.clock)
 		await _wait(0.3)
 		ne._order = {}                   # the clock goes back now
+		if place == "kitchen":
+			# on his way out he is behind the trunk before he touches it
+			var out_: Array = plan["legs"].filter(func(g): return g[3] == N.WAYS[place]["hide"])[0]
+			var zs := {}
+			for u in 30:
+				_at_stay(8000 + i, lerpf(out_[0] + 0.05, out_[1] - 0.05, u / 29.0))
+				ne.tick(h.clock)
+				zs[ne.z_index] = true
+			_ok("kitchen: one layer all the way behind the trunk", zs.size() == 1 and zs.keys()[0] < h.scene._z_of("trunk_c"), str(zs.keys()))
 		var on_them := 0
 		var before := 0
 		var steps := 0

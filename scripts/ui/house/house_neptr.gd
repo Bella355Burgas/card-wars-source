@@ -42,14 +42,14 @@ const FLEES := 4.4
 const HOP := 0.45                    # seconds of his hop when somebody has pushed him, then he bakes
 
 ## "spots": where he drives, only over the bare floor, his tracks do not climb on anything; "gate", "hide": the way out of
-## sight (with "door": out at the door); "skin": left of this x a skin lies on the floor down to this y; "land": where the leg puts him down and takes
+## sight (with "door": out at the door; "behind": all this way he is behind what hides him, he would touch its edge before that); "skin": left of this x a skin lies on the floor down to this y; "land": where the leg puts him down and takes
 ## him; "root": where it comes from, "over": the point over its hole that it rises to first, "down", "top": the ways out under and over the place, [points, the size of an avatar
 ## at the end]; "coil": the leg comes out from behind him on this side; "pass": the way of the leg when it only goes through; "leg": how thick it is in the store.
 const WAYS := {
 	"street": {"spots": [Vector2(870, 1000), Vector2(985, 1022), Vector2(1240, 1012), Vector2(1120, 1036), Vector2(1350, 1008)], "gate": Vector2(872, 912), "hide": Vector2(857, 857), "door": true},
 	"store": {"coil": 1.0, "spots": [Vector2(540, 810), Vector2(720, 770), Vector2(900, 760), Vector2(1080, 800), Vector2(1240, 830)], "gate": Vector2(135, 880), "hide": Vector2(97, 708), "door": true,
 		"land": Vector2(1452, 838), "top": [[Vector2(1500, 560), Vector2(1548, 300), Vector2(1556, 30)], 72.0], "pass": [Vector2.ZERO, Vector2(1564, 320), Vector2(1604, 60)], "leg": 0.4},
-	"kitchen": {"coil": 1.0, "spots": [Vector2(560, 610), Vector2(720, 640), Vector2(900, 610), Vector2(1000, 690), Vector2(800, 700)], "gate": Vector2(1010, 580), "hide": Vector2(1215, 500),
+	"kitchen": {"coil": 1.0, "spots": [Vector2(560, 610), Vector2(720, 640), Vector2(900, 610), Vector2(1000, 690), Vector2(800, 700)], "gate": Vector2(1010, 580), "hide": Vector2(1215, 500), "behind": true,
 		"land": Vector2(650, 625), "root": Vector2(394, 580), "over": Vector2(396, 425), "down": [[Vector2(560, 380), Vector2(404, 400), Vector2(396, 612)], 60.0], "top": [[Vector2(600, 420), Vector2(530, 200), Vector2(462, -110)], 68.0], "pass": [Vector2(404, 440), Vector2(560, 200), Vector2(462, -60)]},
 	"living": {"skin": Vector2(850, 656), "coil": -1.0, "spots": [Vector2(480, 668), Vector2(640, 690), Vector2(780, 660), Vector2(880, 650), Vector2(900, 705)], "gate": Vector2(930, 640), "hide": Vector2(1180, 610),
 		"land": Vector2(850, 690), "root": Vector2(1130, 980), "down": [[Vector2(920, 560), Vector2(1130, 700), Vector2(1130, 1060)], 146.0], "top": [[Vector2(960, 480), Vector2(1210, 420), Vector2(1230, -190)], 146.0], "pass": [Vector2(1120, 700), Vector2(1250, 400), Vector2(1230, -80)]},
@@ -858,6 +858,9 @@ func tick(now: float) -> void:
 			z_index = z_for.call({"p": pos, "g": 560.0, "z": "edge"})
 	elif visible:
 		z_index = z_for.call({"p": ground, "g": ground.y, "z": z})
+		var w: Dictionary = WAYS.get(place, RARE)
+		if w.has("behind") and l.is_empty() and Geometry2D.get_closest_point_to_segment(_at, w["gate"], w["hide"]).distance_to(_at) < 0.5:
+			z_index = z_for.call({"p": w["hide"], "g": w["hide"].y, "z": z})
 	if not l.is_empty() or not _line.is_empty():
 		_line = l if place != "store" or l.get("with", false) else {}
 		_back.visible = place != "store" and not l.is_empty()

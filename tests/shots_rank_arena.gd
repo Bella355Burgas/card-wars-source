@@ -1,6 +1,6 @@
 extends SceneTree
 ## The arena of the rank window (rank_arena.gd, rank_fights.gd): pictures, checks, the cost of a frame.
-##   godot --path . --resolution 1920x1080 -s res://tests/shots_rank_arena.gd -- <output_dir> <pc|phone> <shots|checks|time|board|movie> --relay ws://127.0.0.1:9
+##   godot --path . --resolution 1920x1080 -s res://tests/shots_rank_arena.gd -- <output_dir> <pc|phone> <shots|checks|time|board|try> --relay ws://127.0.0.1:9
 ## Made-up players; nothing goes to a server.
 
 const DevAssets = preload("res://scripts/dev_assets.gd")
@@ -18,7 +18,8 @@ func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
 	out_dir = args[0]
 	DirAccess.make_dir_recursive_absolute(out_dir)
-	DisplayServer.window_set_mouse_passthrough(PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(0, 1)]))
+	if args[2] != "try":
+		DisplayServer.window_set_mouse_passthrough(PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(0, 1)]))
 	DevAssets.load_packs()
 	main = load("res://scenes/main.tscn").instantiate()
 	main.phone_layout = args[1] == "phone"
@@ -101,7 +102,7 @@ func _run(what: String) -> void:
 		"checks": await _checks()
 		"time": await _time()
 		"board": await _board()
-		"movie": await _movie()
+		"try": await _try()
 	main.account.token = ""
 	print("ARENA fails=%d" % fails)
 	quit(1 if fails > 0 else 0)
@@ -279,31 +280,43 @@ func _time() -> void:
 	await _measure("no window")
 
 
-## A short film of both windows (with --write-movie).
-func _movie() -> void:
+## To try the windows by hand: made-up players fight, the search goes on until «Отмена».
+func _try() -> void:
 	var r = main.ranked
-	await _wait(2.5)
-	_live([_game(1, "Gunter", "gerk")])
-	await _wait(5.0)
-	_live([_game(1, "Gunter", "gerk"), _game(2, "Bella", "негусь"), _game(3, "Ainurito", "sleepy")])
-	await _wait(5.0)
-	_live([_game(1, "Gunter", "gerk", 0), _game(2, "Bella", "негусь"), _game(3, "Ainurito", "sleepy")])
-	await _wait(3.5)
-	_live([_game(2, "Bella", "негусь", 0), _game(3, "Ainurito", "sleepy", 1)])
-	await _wait(4.5)
-	r._rank_ui["all"].button_pressed = true
-	await _wait(1.6)
-	r._start_search("rank")
-	for i in 270:                         # the seconds of the film, not of the recording
-		r._search_t0 = Time.get_ticks_msec() - roundi(i * 1000.0 / 60.0)
-		await process_frame
-	r._plate._stop.pressed.emit()
-	await _wait(2.2)
-	r.leaderboard.show()
-	r.leaderboard.fill({"op": "r_top", "players": _top()})
-	await _wait(3.0)
-	var scroll: ScrollContainer = r.leaderboard._list.get_parent()
-	create_tween().tween_property(scroll, "scroll_vertical", 700, 2.4).set_trans(Tween.TRANS_SINE)
-	await _wait(3.4)
-	r.leaderboard.close()
-	await _wait(1.5)
+	var social = main.social
+	var seen: Control = null
+	var searched := -1
+	var games := []
+	var next := 0
+	var at := 0.0
+	while true:
+		await _wait(0.25)
+		at += 0.25
+		if r._search_kind != "" and r._search_no != searched:
+			searched = r._search_no
+			social._answers[social._req] = {"op": "s_done", "r": "", "req": social._req}
+		if r.leaderboard.is_open() and r.leaderboard._list.get_child_count() <= 1:
+			r.leaderboard._loading = false
+			r.leaderboard.fill({"op": "r_top", "players": _top()})
+		if r._root == null or not is_instance_valid(r._root) or r._bubbles == null:
+			seen = null
+			continue
+		if r._root != seen:
+			seen = r._root
+			r.bubbles_from(Leaderboard.table({"op": "r_top", "players": _top()}))
+			games = []
+			at = 0.0
+		if fmod(at, 4.0) != 2.0:
+			continue
+		games = games.filter(func(g): return not g.has("win"))
+		if games.size() >= 2 + next % 2:
+			games[0]["win"] = randi() % 2
+		var busy := []
+		for g in games:
+			busy.append_array([g["p"][0]["nick"], g["p"][1]["nick"]])
+		if games.size() < 3:
+			var free: Array = (NICKS.slice(1) + OTHERS).filter(func(n): return not n in busy)
+			free.shuffle()
+			next += 1
+			games.append(_game(1000 + next, free[0], free[1]))
+		_live(games.duplicate(true))

@@ -142,7 +142,15 @@ func show_rank() -> void:
 	win.add_child(idle)
 	_fights.idle = idle
 
-	var board := RankArena.picture("board")
+	var board := Control.new()
+	board.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var plank := WoodUI.paper(Color("#47286a"), 0.0, 9, 3.0)
+	plank.radius = 14.0
+	board.draw.connect(func():
+		for at: float in [44.0, board.size.x - 44.0]:       # it hangs on two ropes
+			board.draw_line(Vector2(at, -board.position.y + 20.0), Vector2(at, 8.0), WoodUI.INK, 8.0, true)
+			board.draw_line(Vector2(at, -board.position.y + 20.0), Vector2(at, 8.0), Color("#a07a55"), 4.0, true)
+		board.draw_style_box(plank, Rect2(Vector2.ZERO, board.size)))
 	win.add_child(board)
 	var name_l := WoodUI.label_fixed("…", 36 if ph else 46, Color.WHITE, 10)
 	var bar := ProgressBar.new()
@@ -207,17 +215,22 @@ func show_rank() -> void:
 	soon.pressed.connect(func(): tell.call("Этот режим станет доступен в будущих обновлениях"))
 
 	# «Игра со всеми рангами»: the server matches this one with any rank; a hint by a hover or a tap.
-	# «Игра со всеми рангами» is a lever: a picture for each of its two ends.
-	var all_ranks := RankArena.button("lever0", ALL_RANKS, 19 if ph else 23, 0.33, 0.97, "lever1")
-	all_ranks.set_pressed_no_signal(m._load_setting("rank", "all", false))
-	win.add_child(all_ranks)
+	var all_box := PanelContainer.new()
+	var all_sb := WoodUI.paper(Color("#47286a"), 0.0, 21, 3.0)
+	all_sb.radius = 14.0
+	all_sb.content_margin_left = 12.0
+	all_sb.content_margin_right = 12.0
+	all_box.add_theme_stylebox_override("panel", all_sb)
+	var all_ranks: Button = m.lobby._check_button(ALL_RANKS, m._load_setting("rank", "all", false))
+	all_box.add_child(all_ranks)
+	win.add_child(all_box)
 	all_ranks.toggled.connect(func(on: bool):
 		m._save_setting("rank", "all", on)
 		tell.call(ALL_RANKS_HINT))
 	all_ranks.mouse_entered.connect(func(): tell.call(ALL_RANKS_HINT))
 	all_ranks.mouse_exited.connect(func(): tell.call(""))
 	# «Лидерборд»: every player of the season by place (leaderboard.gd), over this window.
-	var top := RankArena.button("lead", "Лидерборд", 24 if ph else 30, 0.2, 0.82)
+	var top := WoodUI.button("Лидерборд", UI.ORANGE, 22 if ph else 28, Vector2(200, 58), false)
 	top.pressed.connect(leaderboard.show)
 	win.add_child(top)
 	var back := WoodUI.button("Назад", WoodUI.BACK, 20 if ph else 26, Vector2(150, 58), false)
@@ -254,9 +267,9 @@ func show_rank() -> void:
 			arena.lay(sz, Vector2(x, maxf(368.0, sz.y - 172.0)))
 			TrainParts.put(back, 10.0, 10.0, 150.0, 58.0)
 			TrainParts.put(chat, sz.x - 140.0, 10.0, 130.0, 58.0)
-			TrainParts.put(board, x - 178.0, 14.0, 356.0, 191.0)
+			TrainParts.put(board, x - 170.0, 46.0, 340.0, 132.0)
 			# The points stand on the bar: a phone has room for one line less.
-			var y := 50.0
+			var y := 52.0
 			for q: Array in [[name_l, 38.0], [bar, 28.0], [rec, 25.0], [season, 25.0]]:
 				var in_ := 40.0 if q[0] == bar else 24.0
 				TrainParts.put(q[0], x - 178.0 + in_, y, 356.0 - in_ * 2.0, q[1])
@@ -264,22 +277,22 @@ func show_rank() -> void:
 			TrainParts.put(pts, x - 146.0, bar.position.y - 1.0, 292.0, 28.0)
 			TrainParts.put(find, x - 358.0, 8.0, 172.0, 251.0)
 			TrainParts.put(soon, x + 186.0, 8.0, 172.0, 251.0)
-			TrainParts.put(all_ranks, x - 326.0, sz.y - 91.0, 326.0, 75.0)
-			TrainParts.put(top, x + 14.0, sz.y - 90.0, 298.0, 73.7)
+			TrainParts.put(all_box, x - 326.0, sz.y - 76.0, 326.0, 60.0)
+			TrainParts.put(top, x + 14.0, sz.y - 76.0, 298.0, 58.0)
 			TrainParts.put(middle, x - 358.0, 0.0, 716.0, sz.y)
 			note.set_meta("foot", Vector2(x, sz.y - 96.0))
 		else:
 			arena.lay(sz, Vector2(x, 505.0))
-			TrainParts.put(board, x - 230.0, 18.0, 460.0, 247.0)
-			var y := 74.0
+			TrainParts.put(board, x - 206.0, 58.0, 412.0, 192.0)
+			var y := 66.0
 			for q: Array in [[name_l, 54.0], [bar, 24.0], [pts, 28.0], [rec, 28.0], [season, 28.0]]:
 				var in_ := 62.0 if q[0] == bar else 30.0
 				TrainParts.put(q[0], x - 230.0 + in_, y, 460.0 - in_ * 2.0, q[1])
 				y += q[1] + (4.0 if q[0] == bar else 0.0)
 			TrainParts.put(find, 26.0, 14.0, 214.0, 312.0)
 			TrainParts.put(soon, sz.x - 240.0, 14.0, 214.0, 312.0)
-			TrainParts.put(all_ranks, x - 402.0, 626.0, 400.0, 92.0)
-			TrainParts.put(top, x + 20.0, 626.0, 372.0, 92.0)
+			TrainParts.put(all_box, x - 388.0, 646.0, 380.0, 58.0)
+			TrainParts.put(top, x + 12.0, 646.0, 340.0, 58.0)
 			TrainParts.put(back, x - 120.0, 722.0, 240.0, 56.0)
 			note.set_meta("foot", Vector2(x, 618.0))
 		TrainParts.put(idle, x - 200.0, arena.middle().y - 22.0, 400.0, 44.0)

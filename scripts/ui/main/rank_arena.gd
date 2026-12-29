@@ -7,7 +7,6 @@ extends Control
 
 const Phone = preload("res://scripts/ui/phone.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
-const UI = preload("res://scripts/ui/ui_kit.gd")
 const TrainParts = preload("res://scripts/ui/main/train_parts.gd")
 const Places = preload("res://scripts/ui/main/rank_arena_places.gd")
 const PICTURE := "res://assets/modes/arena_pc.jpg"
@@ -99,15 +98,17 @@ void fragment() {
 const ROUND := "shader_type canvas_item;
 uniform vec2 room = vec2(100.0);
 uniform float radius = 18.0;
+uniform vec3 tint = vec3(1.0);
 varying vec2 at;
 void vertex() { at = VERTEX; }
 void fragment() {
 	vec2 q = abs(at - room * 0.5) - room * 0.5 + radius;
 	float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
-	COLOR = vec4(texture(TEXTURE, UV).rgb, COLOR.a * clamp(0.5 - d / max(fwidth(d), 0.0001), 0.0, 1.0));
+	COLOR = vec4(texture(TEXTURE, UV).rgb * tint, COLOR.a * clamp(0.5 - d / max(fwidth(d), 0.0001), 0.0, 1.0));
 }"
 
 var shape: Dictionary
+var quiet := false                     # empty and dark: behind a list (set before `lay`)
 var cheer := 0.0                       # 0 calm .. 1 everybody jumps; goes down by itself
 var _shown := -1.0
 var _pic: Control
@@ -165,6 +166,8 @@ func _layer(mat: Material, how: Callable) -> Control:
 ## The size of the window; `sand`: where the middle of the sand is.
 func lay(sz: Vector2, sand: Vector2) -> void:
 	size = sz
+	_folk.visible = not quiet
+	_round.set_shader_parameter("tint", Vector3(0.26, 0.23, 0.32) if quiet else Vector3.ONE)
 	_shift = (sand - shape["at"]).round()
 	_round.set_shader_parameter("room", sz)
 	_round.set_shader_parameter("radius", RADIUS)
@@ -249,7 +252,7 @@ func _draw_folk(c: Control) -> void:
 
 # ================================================================ its things
 
-## A thing of the window, assets/modes/rank_<name>.png: "board", "title", "beam", "flag", "swords" ...
+## A thing of the window, assets/modes/rank_<name>.png: "beam", "flag", "grey", "swords".
 static func texture(name: String) -> Texture2D:
 	return load("res://assets/modes/rank_%s.png" % name)
 
@@ -263,82 +266,22 @@ static func picture(name: String) -> TextureRect:
 	return t
 
 
-## A button that is a picture: it lights up under the mouse and goes down when pressed. `on` is the
-## picture of a switch that is on; `left`, `right`: where its words may be, a part of its width.
-static func button(name: String, words: String, px: int, left: float, right: float, on := "") -> Button:
-	var b := Button.new()
-	b.text = words
-	b.focus_mode = Control.FOCUS_NONE
-	b.toggle_mode = on != ""
-	b.clip_text = not Phone.active
-	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if Phone.active else TextServer.AUTOWRAP_OFF
-	b.add_theme_constant_override("line_spacing", -6)
-	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	b.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	var boxes := []
-	for st in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
-		if st == "focus":
-			b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
-			continue
-		var sb := StyleBoxTexture.new()
-		sb.texture = texture(on if on != "" and st in ["pressed", "hover_pressed"] else name)
-		if st in ["hover", "hover_pressed"]:
-			sb.modulate_color = Color(1.12, 1.12, 1.12)
-		b.add_theme_stylebox_override(st, sb)
-		boxes.append(sb)
-	b.add_theme_font_override("font", WoodUI.BOLD)
-	b.add_theme_font_size_override("font_size", maxi(px, WoodUI.STAGE_FONT_MIN) if Phone.active else px)
-	b.add_theme_color_override("font_outline_color", WoodUI.INK)
-	b.add_theme_constant_override("outline_size", 7)
-	for c: String in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
-		b.add_theme_color_override(c, Color.WHITE)
-	b.resized.connect(func():
-		b.pivot_offset = b.size * 0.5
-		for sb: StyleBoxTexture in boxes:
-			sb.content_margin_left = b.size.x * left
-			sb.content_margin_right = b.size.x * (1.0 - right))
-	b.button_down.connect(func(): b.create_tween().tween_property(b, "scale", Vector2.ONE * 0.96, 0.06))
-	b.button_up.connect(func(): b.create_tween().tween_property(b, "scale", Vector2.ONE, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT))
-	b.mouse_entered.connect(func(): UI.sfx("click"))
-	b.pressed.connect(func(): UI.sfx("press"))
-	return b
-
-
-## The picture stretched by its middle: its edges, `m` units wide, keep their shape.
-static func patch(c: CanvasItem, pic: Texture2D, to: Rect2, m: Vector2) -> void:
-	var ts := pic.get_size()
-	var xs := [0.0, m.x, to.size.x - m.x, to.size.x]
-	var ys := [0.0, m.y, to.size.y - m.y, to.size.y]
-	var us := [0.0, m.x * 2.0, ts.x - m.x * 2.0, ts.x]
-	var vs := [0.0, m.y * 2.0, ts.y - m.y * 2.0, ts.y]
-	for i in 3:
-		for k in 3:
-			c.draw_texture_rect_region(pic, Rect2(to.position + Vector2(xs[i], ys[k]), Vector2(xs[i + 1] - xs[i], ys[k + 1] - ys[k])),
-				Rect2(us[i], vs[k], us[i + 1] - us[i], vs[k + 1] - vs[k]))
-
-
-## The ribbon with the name of the window, over its beam.
+## The name of the window on its paper, over the beam.
 static func title(win: Control, words: String) -> Array:
 	var beam := picture("beamp" if Phone.active else "beam")
-	beam.name = "Beam"                     # sticks out of the window, so does the ribbon
-	var ribbon := picture("title")
-	ribbon.name = "Ribbon"
-	var l := WoodUI.label_fixed(words, 24 if Phone.active else 36, Color.WHITE, 8)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	for c: Control in [beam, ribbon, l]:
-		win.add_child(c)
-	l.name = "Title"
-	return [beam, ribbon, l]
+	beam.name = "Beam"                     # sticks out of the window, so does the paper
+	var tag := WoodUI.title_tag(words, 20 if Phone.active else 38)
+	win.add_child(beam)
+	win.add_child(tag)
+	return [beam, tag]
 
 
 static func lay_title(parts: Array, x: float) -> void:
+	var tag: Control = parts[1]
+	tag.reset_size()
 	if Phone.active:
 		TrainParts.put(parts[0], x - 750.0, -10.0, 1500.0, 58.0)
-		TrainParts.put(parts[1], x - 112.0, -9.0, 224.0, 57.0)
-		TrainParts.put(parts[2], x - 80.0, -8.0, 160.0, 50.0)
+		tag.position = Vector2(x - tag.size.x * 0.5, 0.0).floor()
 	else:
 		TrainParts.put(parts[0], x - 525.0, -14.0, 1050.0, 58.0)
-		TrainParts.put(parts[1], x - 151.0, -34.0, 302.0, 84.0)
-		TrainParts.put(parts[2], x - 122.0, -33.0, 244.0, 72.0)
-	WoodUI.fit_text(parts[2])
+		tag.position = Vector2(x - tag.size.x * 0.5, -26.0).floor()

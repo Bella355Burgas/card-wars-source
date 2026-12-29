@@ -2,8 +2,8 @@ extends RefCounted
 ## The leaderboard of the ranked games: «Лидерборд» in the rank window (ranked.gd). Every player with more
 ## than one ranked game this season, by place: the mark of the place (a gold crown, a silver «2», a
 ## bronze «3», then the number), the avatar, the nick, the stage and the points of the season; our own
-## row is lit, and pinned under the list when it is not in it. The window is the arena of the rank window
-## (rank_arena.gd): the first three stand on the pedestals before it, the list is in a gold frame.
+## row is lit, and pinned under the list when it is not in it. Behind the list is the empty arena of the rank
+## window (rank_arena.gd), in the dark.
 ## The server keeps the table (relay_server.gd «Ranked games», rank_store.gd):
 ##   -> {"op": "r_top", "n": 100}
 ##   <- {"op": "r_top", "players": [{"nick", "av", "st", "pts", "w", "l", "rb", "col"}, ...],
@@ -20,15 +20,13 @@ const Avatar = preload("res://scripts/net/avatar.gd")
 const AvatarView = preload("res://scripts/ui/avatar_view.gd")
 const NickStyle = preload("res://scripts/ui/nick_style.gd")
 const RankArena = preload("res://scripts/ui/main/rank_arena.gd")
-const RankBubbles = preload("res://scripts/ui/main/rank_bubbles.gd")
 const TrainParts = preload("res://scripts/ui/main/train_parts.gd")
 const PlaceBadge = preload("res://scripts/ui/place_badge.gd")
 
 const ASK := {"op": "r_top", "n": 100}
 const MIN_GAMES := 2                 # «more than one game»
-const SIZE := Vector2(1030, 790)     # of the window on a PC; on a phone it is the whole screen
-const PODIUM := Vector2(420, 250)    # the picture of the pedestals; for each of the first three on it:
-const STANDS := [[Vector2(210, 60), 52.0, Rect2(148, 66, 124, 36)], [Vector2(75, 98), 43.0, Rect2(13, 103, 124, 34)], [Vector2(345, 124), 40.0, Rect2(283, 129, 124, 34)]]   # the foot of the bubble, its radius, where the nick is
+const SIZE := Vector2(1030, 790)      # of the window on a PC; on a phone it is the whole screen
+const MINE := Color("#2f6b3f")          # our own row
 const RANK_COLORS := [Color(0.85, 0.55, 0.32), Color(0.78, 0.82, 0.88), Color(1.0, 0.8, 0.3), Color(0.5, 0.88, 1.0)]
 const NO_SERVER := "Лидерборд заработает после обновления сервера"
 
@@ -37,8 +35,6 @@ var _root: Control = null
 var _list: VBoxContainer = null
 var _note: Label = null
 var _pinned: Control = null
-var _podium: Control = null
-var _stars: Array = []               # the bubbles on the pedestals: {"nick", "av", "mat"}
 var _loading := false                # a request of the table is on its way
 
 
@@ -129,17 +125,8 @@ func show() -> void:
 	win.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(win)
 	var arena := RankArena.new()
-	arena.modulate = Color(0.66, 0.6, 0.76)        # the pedestals and the list are before it
+	arena.quiet = true
 	win.add_child(arena)
-	_podium = RankArena.picture("podium")
-	win.add_child(_podium)
-	_stars = []
-	var frame := Control.new()
-	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	frame.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	var pic := RankArena.texture("panel")
-	frame.draw.connect(func(): RankArena.patch(frame, pic, Rect2(Vector2.ZERO, frame.size), Vector2(46, 46)))
-	win.add_child(frame)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
 	win.add_child(v)
@@ -148,7 +135,7 @@ func show() -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(scroll)
 	_list = VBoxContainer.new()
-	_list.add_theme_constant_override("separation", 3)
+	_list.add_theme_constant_override("separation", 6)
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_list)
 	_note = WoodUI.label_fixed("Загрузка", 26, UI.CREAM, 6, UI.UI_FONT)
@@ -169,93 +156,17 @@ func show() -> void:
 	var title := RankArena.title(win, "Лидерборд")
 	m.ranked.scene_window(root, win, SIZE, func(sz: Vector2):
 		RankArena.lay_title(title, sz.x * 0.5)
-		var left := 0.0                             # where the frame begins
 		if ph:
 			arena.lay(sz, Vector2(sz.x * 0.5, maxf(368.0, sz.y - 172.0)))
-			var k := minf(1.0, sz.x * 0.36 / PODIUM.x)
-			left = PODIUM.x * k + 40.0
-			_podium.position = Vector2(24.0, sz.y - 24.0 - PODIUM.y * k)
-			_podium.scale = Vector2.ONE * k
-			TrainParts.put(frame, left, 46.0, sz.x - left - 16.0, sz.y - 46.0 - 84.0)
-			TrainParts.put(back, sz.x - 238.0, sz.y - 78.0, 220.0, 58.0)
-			TrainParts.put(again, sz.x - 474.0, sz.y - 78.0, 220.0, 58.0)
+			TrainParts.put(v, sz.x * 0.5 - 450.0, 54.0, 900.0, sz.y - 54.0 - 84.0)
+			TrainParts.put(again, sz.x * 0.5 - 230.0, sz.y - 76.0, 220.0, 58.0)
+			TrainParts.put(back, sz.x * 0.5 + 10.0, sz.y - 76.0, 220.0, 58.0)
 		else:
 			arena.lay(sz, Vector2(sz.x * 0.5, 505.0))
-			_podium.position = Vector2(14.0, 444.0)
-			TrainParts.put(frame, 446.0, 56.0, 570.0, 650.0)
-			TrainParts.put(again, 290.0, 720.0, 215.0, 56.0)
-			TrainParts.put(back, 525.0, 720.0, 215.0, 56.0)
-		_podium.size = PODIUM
-		var in_ := 20.0 if ph else 23.0
-		TrainParts.put(v, frame.position.x + in_, frame.position.y + in_, frame.size.x - in_ * 2.0, frame.size.y - in_ * 2.0)
-		frame.queue_redraw())
+			TrainParts.put(v, 90.0, 62.0, sz.x - 180.0, 636.0)
+			TrainParts.put(again, sz.x * 0.5 - 230.0, 716.0, 220.0, 58.0)
+			TrainParts.put(back, sz.x * 0.5 + 10.0, 716.0, 220.0, 58.0))
 	refresh()
-
-
-## The first three on their pedestals: the bubble with its crown, the nick on the stone, the points.
-func _stand(rows: Array) -> void:
-	for ch in _podium.get_children():
-		ch.queue_free()
-	_stars = []
-	for i in mini(3, rows.size()):
-		var r: Dictionary = rows[i]
-		var foot: Vector2 = STANDS[i][0]
-		var rad: float = STANDS[i][1]
-		var room := RankBubbles.FAT_FIRST if i == 0 else RankBubbles.FAT
-		var metal: Color = PlaceBadge.METALS[i][1]
-		var mat := ShaderMaterial.new()
-		mat.shader = RankBubbles.SHADER
-		mat.set_shader_parameter("seed", i * 7.0)
-		mat.set_shader_parameter("ring", metal)
-		mat.set_shader_parameter("glow", Color(1.0, 0.78, 0.25, 0.8) if i == 0 else Color(metal, 0.5))
-		mat.set_shader_parameter("room", room)
-		mat.set_shader_parameter("rays", 1.0 if i == 0 else 0.0)
-		mat.set_shader_parameter("px", 0.5 / rad if Phone.active else 1.0 / rad)
-		var quad := TextureRect.new()
-		quad.texture = RankBubbles._white()
-		quad.material = mat
-		quad.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		quad.stretch_mode = TextureRect.STRETCH_SCALE
-		quad.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		var c := foot - Vector2(0, rad)
-		_podium.add_child(quad)
-		quad.position = c - Vector2.ONE * rad * room
-		quad.size = Vector2.ONE * rad * room * 2.0
-		var letter := WoodUI.label_fixed(r["nick"].left(1).to_upper(), roundi(rad), Color.WHITE, 0)
-		letter.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		letter.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		_podium.add_child(letter)
-		letter.position = c - Vector2.ONE * rad
-		letter.size = Vector2.ONE * rad * 2.0
-		_stars.append({"nick": r["nick"], "av": r["av"], "mat": mat, "letter": letter})
-		var crown := PlaceBadge.make(i + 1, rad * 1.1)
-		crown.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-		_podium.add_child(crown)
-		crown.size = Vector2.ONE * rad * 1.1
-		crown.position = c - Vector2(rad * 0.55, rad * 1.82)
-		var name_l := WoodUI.label_fixed(r["nick"], 20, Color.WHITE, 6)
-		NickStyle.apply(name_l, r["rb"], r["col"])
-		var pts := WoodUI.label_fixed(points_text(r["pts"]) + " очк.", 17, PlaceBadge.METALS[i][0], 5)
-		for q: Array in [[name_l, STANDS[i][2]], [pts, Rect2(foot.x - 60.0, 222.0, 120.0, 26.0)]]:
-			var l: Label = q[0]
-			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-			_podium.add_child(l)
-			TrainParts.put(l, q[1].position.x, q[1].position.y, q[1].size.x, q[1].size.y)
-			WoodUI.fit_text(l, 11)
-	_faces()
-
-
-## The avatars on the pedestals; without one, the colour and the first letter of the nick.
-func _faces() -> void:
-	for s: Dictionary in _stars:
-		var tex: Texture2D = Avatar.cached(s["nick"], s["av"])
-		s["letter"].visible = tex == null
-		if tex == null:
-			var img := Image.create(2, 2, false, Image.FORMAT_RGBA8)
-			img.fill(AvatarView.nick_color(s["nick"]))
-			tex = ImageTexture.create_from_image(img)
-		s["mat"].set_shader_parameter("face", tex)
 
 
 ## Asks the server for the table and draws it (once at a time: a second press waits for the answer).
@@ -282,7 +193,6 @@ func close() -> void:
 		m._close_overlay(_root)
 	_root = null
 	_list = null
-	_stars = []
 
 
 ## Draws the answer of the server (or of a test) in the open window.
@@ -295,7 +205,6 @@ func fill(answer: Dictionary) -> void:
 	for ch in _pinned.get_children():
 		ch.queue_free()
 	if answer.get("op") != "r_top":
-		_stand([])
 		var r := String(answer.get("r", ""))
 		# No answer from a server that is up: it does not know r_top yet.
 		_note.text = NO_SERVER if r == "timeout" and m.social.link_up else Main.Social.reason(r)
@@ -304,7 +213,6 @@ func fill(answer: Dictionary) -> void:
 	var nick: String = m.account.nick
 	var rows := table(answer)
 	m.ranked.bubbles_from(rows)          # the bubbles behind the rank window follow the table
-	_stand(rows)
 	_note.visible = rows.is_empty()
 	_note.text = "Пока никто не сыграл больше одной игры в рейтинге"
 	for r: Dictionary in rows:
@@ -319,17 +227,12 @@ func _row(r: Dictionary, mine: bool) -> Control:
 	var place: int = r["place"]
 	var podium := place <= 3
 	var panel := PanelContainer.new()
-	var sb := StyleBoxEmpty.new()
+	var sb := WoodUI.paper(MINE if mine else Color("#47286a"), 0.0, place * 7, 3.0)
+	sb.radius = 12.0
 	sb.content_margin_left = 12.0
 	sb.content_margin_right = 20.0
 	panel.add_theme_stylebox_override("panel", sb)
-	panel.custom_minimum_size.y = 62.0
-	panel.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	var pic := RankArena.texture("row%d" % place if podium else ("rowme" if mine else "row"))
-	panel.draw.connect(func():
-		RankArena.patch(panel, pic, Rect2(Vector2(-3, 0), panel.size + Vector2(6, 0)), Vector2(24, 24))
-		if mine and podium:
-			panel.draw_rect(Rect2(Vector2(5, 6), panel.size - Vector2(10, 12)), Color(0.6, 1.0, 0.65), false, 3.0))
+	panel.custom_minimum_size.y = 60.0
 	panel.set_meta("nick", r["nick"])
 	panel.set_meta("av", r["av"])
 	var h := HBoxContainer.new()
@@ -378,7 +281,6 @@ func _fetch_avatars(rows: Array) -> void:
 	await Avatar.fetch(m.get_tree(), m.net.relay_url, rows)
 	if _list == null or not is_instance_valid(_list):
 		return
-	_faces()
 	for box: Control in [_list, _pinned]:
 		for p in box.get_children():
 			if p.has_meta("face"):

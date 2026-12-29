@@ -95,7 +95,9 @@ func _run() -> void:
 			await _wait(1.6)
 			_ok("%s, %s: we have it" % x, who.mine())
 			if x[0] == "pie":
-				await _until(func(): return h.scene.neptr.can(), 300.0)
+				await _until(func():
+					who.state["since"] = who.unix()      # he may be long on his way: it does not jump down meanwhile (RIDE)
+					return h.scene.neptr.can(), 300.0)
 				h.scene.neptr.order(h.me)
 				await _until(func(): return h.scene.neptr._bake >= 0.0 and not h.scene.neptr._done.has("hit"), 60.0)
 				_ok("he throws", await _until(func(): return h.scene.neptr._done.has("hit"), 90.0))

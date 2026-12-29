@@ -1796,6 +1796,18 @@ func _jake() -> void:
 	await _shot("snail_2")
 	_ok("it is out again", h.me.held != null and h.me.held._body.visible, "%s %s" % [h.pet.state, h.me.walk.end])
 	h.pet.put()
+	# taken after the avatars have moved, as a message of the server comes: never for one frame as big as its picture
+	await _wait(4.0)
+	var odd := [0, 0]
+	h.play._later(0.1, func(): h.pet._take(h.me))
+	h.play._later(2.0, func(): h.pet._put((h.me.position + Vector2(50, 0)).round(), 5.0, 0.0, 1))
+	var from_: float = h.clock
+	while h.clock < from_ + 2.6:
+		await RenderingServer.frame_post_draw
+		var held = h.me.held
+		odd[0] += int(held != null and held.visible and absf(held.scale.y) > 0.6)
+		odd[1] += int(h.scene.snail.visible == (held != null and held.visible))
+	_ok("never too big, never gone for a frame", odd == [0, 0], str(odd))
 	await _wait(1.0)
 
 

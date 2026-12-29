@@ -3332,6 +3332,7 @@ class Ticker extends Node:
 		h._doors()
 		h._lid(delta)
 		h._ice_left()
+		h.pet.laid()
 		h.scene.tick(h.clock, delta)
 		h._camera(delta)
 		h._menu_at()

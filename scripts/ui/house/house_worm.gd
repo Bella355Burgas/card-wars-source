@@ -213,8 +213,7 @@ func _hold(a, lift: bool) -> void:
 	var s = h.scene.shelby
 	var from = s if lift and s != null and s.visible and not a.moving(h.clock) and s.position.distance_to(a.position) < a.d * 2.2 else null
 	a.put_on(Shelby.new(), h.clock, from)
-	if from != null:
-		s.visible = false
+	if from != null:                     # (the one on the floor goes with its next tick, the new one comes with that)
 		UI.sfx("floop", 0.05, -4.0 if a == h.me else -14.0)
 
 
@@ -285,6 +284,7 @@ func _off(place: String, p: Vector2, hide: int, ago: float, how := 1) -> void:
 		s.hop_from = from
 		s.spins = how == 2
 		s.hop_at = h.clock
+		s.tick(h.clock, 0.0)             # there in this very frame
 		UI.sfx("floop", 0.05, -4.0)
 
 

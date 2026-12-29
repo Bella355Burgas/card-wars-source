@@ -289,6 +289,8 @@ func _put(p: Vector2, walk: float, ago: float, how := 0) -> void:
 	state["pause"] = state["at"] + walk - state["tt"]
 	if ago < 1.0 and h.scene != null and h.scene.snail != null:
 		h.scene.snail.poke(h.clock)
+		h.scene.snail.laying = _layer != null
+		h.scene.tick_snail(h.clock, 0.0)      # there in this very frame: the one in the hands is gone in it
 		UI.sfx("place", 0.05, -4.0)
 
 
@@ -352,6 +354,12 @@ func gone() -> void:
 		_layer.unhold()
 	_layer = null
 	forget()
+
+
+## After the avatars: have the hands just let go of it, the one on the floor is there in the same frame.
+func laid() -> void:
+	if _layer != null and h.scene.snail != null and (not is_instance_valid(_layer) or _layer.held == null):
+		h.scene.snail.laying = false
 
 
 func tick() -> void:

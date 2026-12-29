@@ -222,6 +222,14 @@ func _mask(id: String, z: int) -> Node2D:
 	return _layer(func(on: Node2D): on.draw_texture_rect(t, Masks.RECTS[id], false), z)
 
 
+func tick_snail(now: float, delta: float) -> void:
+	if snail == null:
+		return
+	snail.tick(now, delta)
+	if snail.visible:
+		snail.z_index = z_for({"p": snail.position, "g": snail._now["g"], "z": "", "hides": snail._now["hides"]}) if not snail.hops(now) else TOP
+
+
 func add_snail() -> void:
 	if Snail.COVERS.has(place):
 		var part := PackedVector2Array(Snail.COVERS[place])
@@ -740,10 +748,7 @@ func tick(now: float, delta := 0.0) -> void:
 		_swing_glow.visible = not swing.visible
 	if fridge != null:
 		fridge.tick(now)
-	if snail != null:
-		snail.tick(now, delta)
-		if snail.visible:
-			snail.z_index = z_for({"p": snail.position, "g": snail._now["g"], "z": "", "hides": snail._now["hides"]}) if not snail.hops(now) else TOP
+	tick_snail(now, delta)
 	if shelby != null:
 		shelby.tick(now, delta)
 		if shelby.visible:

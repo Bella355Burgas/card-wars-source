@@ -259,6 +259,7 @@ func hold(s, now: float, from = null) -> void:
 		limbs.snail_tall = from.tall() / d
 	s.setup_held(d * 0.5, from.way() if from != null else limbs.snail_side)
 	s.poke(now - 0.2)                 # it is in its shell already
+	s.visible = false                 # till our next tick gives it its place and size: else it is there for one frame, five times as big
 	add_child(s)
 	limbs.snail = true
 	limbs.idle = ""
@@ -290,6 +291,7 @@ func put_on(s, now: float, from = null) -> void:
 		limbs.worm_off = (from.position - position) / d
 		limbs.worm_side = 1.0 if from.position.x >= position.x else -1.0
 	s.setup_held(d * 0.56, signf(from.way()) if from != null else 1.0)
+	s.visible = false                 # as the snail in hold()
 	add_child(s)
 	limbs.idle = ""
 	wake()

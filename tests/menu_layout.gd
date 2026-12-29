@@ -265,17 +265,17 @@ func _p_rank() -> void:
 	var r := {"phase": "ban", "decks": decks, "bans": [[], []], "done": [false, false], "left": 30}
 	main.net.tour = {"names": [LONG_NICK, "Очень_длинный_вт"], "rank": r}
 	main.lobby.show_net_lobby("rank")
-	main.ranked.draft_update()
+	main.ranked.draft.update()
 	await _wait(0.6)
 	await _check("rank_ban")
 	over = main._lobby_root
 	await _still("draft_done", over, func():
 		r["done"] = [true, true]
-		main.ranked.draft_update())
+		main.ranked.draft.update())
 	await _still("draft_play", over, func():
 		r["phase"] = "play"
 		main.net.tour["heroes"] = ["magic_man", "peppermint_butler"] if CardDB.has_hero("magic_man") else [decks[0], decks[1]]
-		main.ranked.draft_update())
+		main.ranked.draft.update())
 	await _check("draft_play")
 	await _still("draft_status", over, func(): main.lobby._set_lobby_status("Соперник отключился. Ждём, пока он подключится снова."))
 	main.net.tour = {}

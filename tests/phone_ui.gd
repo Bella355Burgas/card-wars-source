@@ -672,10 +672,10 @@ func _rank_draft() -> void:
 	var r := {"phase": "ban", "decks": decks, "bans": [[], []], "done": [false, false], "left": 30}
 	main.net.tour = {"names": ["Финн", "Джейк"], "rank": r}
 	main.lobby.show_net_lobby("rank")
-	main.ranked.draft_update()
+	main.ranked.draft.update()
 	await _wait(0.7)
 	await _check("rank_ban")
-	var rk = main.ranked
+	var rk = main.ranked.draft
 	if not phone:
 		main.lobby._close_lobby()
 		await _close_overlays()
@@ -696,7 +696,7 @@ func _rank_draft() -> void:
 		fails += 1
 	r["phase"] = "pick"
 	r["bans"] = [[decks[0], decks[1]], [decks[2]]]
-	main.ranked.draft_update()
+	main.ranked.draft.update()
 	await _wait(0.3)
 	await _check("rank_pick")
 	await _finger_tap(rk._tiles[decks[0]])

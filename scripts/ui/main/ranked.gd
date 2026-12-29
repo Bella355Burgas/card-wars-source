@@ -1,28 +1,21 @@
 extends RefCounted
 ## Ranked games and the quick game (relay_server.gd «Ranked games», rank_store.gd): the rank window,
-## the search for an opponent, the bans and the pick of a ranked match (in the online lobby, mode
-## "rank"), the quick game window. The server keeps the rating, the queue and the bans; this only
+## the search for an opponent, the quick game window; the bans and the pick are in rank_draft.gd. The server keeps the rating, the queue and the bans; this only
 ## shows them. Its functions work on the main screen `m`, which keeps all the state.
 
 const Main = preload("res://scripts/ui/main.gd")
-const CardDB = preload("res://scripts/core/card_db.gd")
 const UI = preload("res://scripts/ui/ui_kit.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 const FitCenter = preload("res://scripts/ui/fit_center.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
 const Leaderboard = preload("res://scripts/ui/main/leaderboard.gd")
+const RankDraft = preload("res://scripts/ui/main/rank_draft.gd")
 
 const RANK_COLORS := [Color(0.85, 0.55, 0.32), Color(0.78, 0.82, 0.88), Color(1.0, 0.8, 0.3), Color(0.5, 0.88, 1.0)]
 const GREY := Color(0.5, 0.5, 0.52)
-const BANS := 2
 const ALL_RANKS := "Игра со всеми рангами"
 const ALL_RANKS_HINT := "Соперник найдётся быстрее, но может быть сильнее.
 Победа над старшим рангом даёт больше очков, поражение отнимает меньше."
-const DRAFT_COLS := 8
-const DRAFT_COLS_PHONE := 11        # a phone: two rows, the whole draft on the screen without scrolling
-const TILE := Vector2(96, 132)
-const TILE_PHONE := Vector2(82, 113)  # a phone: 11 of them across the screen, smaller on a short one (_tile_size)
-const TILE_EDGE_PHONE := 3.0
 
 var m: Main
 var _root: Control = null           # the rank window or the quick game window
@@ -31,19 +24,7 @@ var _search: Control = null         # the search overlay
 var _search_kind := ""              # "rank", or "q2" / "q3" / "q4" (the quick game of so many players)
 var _search_t0 := 0
 var _search_found := false          # quick game: the others wait for the host's room
-# The bans and the pick of a ranked match (in the lobby window).
-var _draft: VBoxContainer = null
-var _head: Label = null
-var _names: Label = null
-var _clock: Label = null
-var _grid: GridContainer = null
-var _ready_btn: Button = null
-var _tiles := {}                    # deck -> PanelContainer
-var _tile_names := {}               # their names: one font (WoodUI.fit_text)
-var _phase := ""
-var _sel: Array = []                # the decks marked now
-var _until := 0                     # msec the phase ends here
-var _ticking := false
+var draft: RankDraft                # the bans and the pick of a ranked match
 
 
 var leaderboard: Leaderboard        # the «Лидерборд» window
@@ -52,6 +33,7 @@ var leaderboard: Leaderboard        # the «Лидерборд» window
 func _init(main: Main) -> void:
 	m = main
 	leaderboard = Leaderboard.new(main)
+	draft = RankDraft.new(main)
 
 
 ## Called once the social link exists (main.gd _ready).
@@ -407,246 +389,10 @@ func _enter_rank(code: String) -> void:
 		m.lobby._set_lobby_status("Не удалось связаться с сервером", Color(1, 0.5, 0.45))
 
 
-# ================================================================ bans and the pick
-
-## The middle of the lobby window of a ranked match.
-func draft_columns(cols: Control) -> void:
-	_draft = VBoxContainer.new()
-	_draft.add_theme_constant_override("separation", 10)
-	cols.add_child(_draft)
-	_names = WoodUI.label("", 26, Color.WHITE, 6, UI.UI_FONT)
-	_names.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	WoodUI.fit_text(_names)
-	_draft.add_child(_names)
-	var top := HBoxContainer.new()
-	top.alignment = BoxContainer.ALIGNMENT_CENTER
-	top.add_theme_constant_override("separation", 24)
-	_draft.add_child(top)
-	_head = WoodUI.label("Соперник найден", 32, Color(1, 0.85, 0.5), 7, UI.UI_FONT)
-	top.add_child(_head)
-	_clock = WoodUI.label("", 32, Color.WHITE, 7, UI.UI_FONT)
-	_clock.custom_minimum_size.x = WoodUI.text_width(_clock, "0:00")
-	top.add_child(_clock)
-	_grid = GridContainer.new()
-	_grid.columns = DRAFT_COLS_PHONE if Phone.active else DRAFT_COLS
-	_grid.add_theme_constant_override("h_separation", 4 if Phone.active else 8)
-	_grid.add_theme_constant_override("v_separation", 8)
-	_grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_draft.add_child(_grid)
-	_ready_btn = WoodUI.button("Готово", UI.GREEN, 28, Vector2(260, 62))
-	_ready_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_ready_btn.pressed.connect(_send_choice)
-	# The button goes away after the press: its place stays, so the decks do not move.
-	var place := CenterContainer.new()
-	place.custom_minimum_size = _ready_btn.custom_minimum_size
-	place.add_child(_ready_btn)
-	if Phone.active:
-		# A phone: by the clock, never below the screen's edge. The line at the left of the clock takes any length.
-		_head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_head.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		_head.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		WoodUI.fit_text(_head)
-		_clock.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		place.size_flags_stretch_ratio = 0.75
-		place.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		top.add_child(place)
-	else:
-		_draft.add_child(place)
-	_tiles = {}
-	_phase = ""
-	_sel = []
-
+# ================================================================ the end of a game
 
 func _mine() -> int:
 	return 0 if m.net.is_host else 1
-
-
-## The room server said how the match stands: the phase, the bans, who is ready.
-func draft_update() -> void:
-	var r: Dictionary = m.net.tour.get("rank", {})
-	if r.is_empty() or _draft == null or not is_instance_valid(_draft):
-		return
-	var t: Dictionary = m.net.tour
-	var me := _mine()
-	_names.text = "%s против %s" % [String(t["names"][me]), String(t["names"][1 - me])]
-	if _tiles.is_empty():
-		for deck: String in r.get("decks", []):
-			if CardDB.has_hero(deck) and CardDB.has_hero_card(deck):
-				var tile := _deck_tile(deck)
-				_grid.add_child(tile)
-				_tiles[deck] = tile
-	var phase := String(r.get("phase", ""))
-	if phase != _phase:
-		_phase = phase
-		_sel = []
-	_until = Time.get_ticks_msec() + int(r.get("left", 0)) * 1000
-	var done: bool = r.get("done", [false, false])[me]
-	var bans: Array = r.get("bans", [[], []])
-	match phase:
-		"ban":
-			_head.text = "Запрети до %d колод" % BANS if not done else "Ждём соперника"
-		"pick":
-			_head.text = "Выбери колоду" if not done else "Ждём соперника"
-		"play":
-			_head.text = "%s против %s" % [_deck_name(String(t["heroes"][me])), _deck_name(String(t["heroes"][1 - me]))]
-	if t.get("over", false):
-		_head.text = "Матч окончен"
-	_ready_btn.visible = phase != "play" and not done and not t.get("over", false)
-	_ready_btn.text = "Без бана" if phase == "ban" and _sel.is_empty() else "Готово"
-	_ready_btn.disabled = phase == "pick" and _sel.size() != 1
-	for deck: String in _tiles:
-		var banned_by := -1
-		for s in 2:
-			if bans.size() > s and bans[s].has(deck):
-				banned_by = s
-		_style_tile(_tiles[deck], deck, banned_by, phase, done)
-	if phase != "play" and not _ticking:
-		_tick()
-	elif phase == "play":
-		_clock.text = ""
-
-
-func _tick() -> void:
-	_ticking = true
-	while _clock != null and is_instance_valid(_clock) and _phase != "play":
-		var left := maxi(0, (_until - Time.get_ticks_msec() + 999) / 1000)
-		_clock.text = "0:%02d" % mini(left, 99) if left < 100 else ""
-		if left <= 2 and not _sel.is_empty():
-			_send_late()
-		await m.get_tree().create_timer(0.25).timeout
-	_ticking = false
-
-
-func _deck_name(deck: String) -> String:
-	return CardDB.hero(CardDB.loadout_deck(deck))["name"] if CardDB.has_hero(CardDB.loadout_deck(deck)) else deck
-
-
-## A phone: the row of decks is as wide as the screen has room for, so the window is not scaled
-## down and its buttons keep the size a finger needs.
-func _tile_size() -> Vector2:
-	if not Phone.active:
-		return TILE
-	var w := floorf((m.room_w(INF) + 4.0) / DRAFT_COLS_PHONE) - 4.0 - 2.0 * TILE_EDGE_PHONE
-	return TILE_PHONE * minf(1.0, w / TILE_PHONE.x)
-
-
-func _deck_tile(deck: String) -> PanelContainer:
-	var tile := PanelContainer.new()
-	tile.mouse_filter = Control.MOUSE_FILTER_STOP
-	tile.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 2)
-	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tile.add_child(col)
-	var tile_size := _tile_size()
-	# A phone is low: both rows of decks stand on the screen with the two lines of their names.
-	var pic: TextureRect = m._hero_card_rect(deck, Vector2(tile_size.x, minf(tile_size.y, 90.0) if Phone.active else tile_size.y))
-	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(pic)
-	var name_l := WoodUI.text(CardDB.hero(deck)["name"], 17 if Phone.active else 15)
-	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	WoodUI.fit_text(name_l, Phone.CAPTION_MIN, 2, Phone.FONT_MIN, _tile_names)
-	name_l.custom_minimum_size.x = tile_size.x
-	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(name_l)
-	var mark := WoodUI.label("", 22, Color.WHITE, 6, UI.UI_FONT)
-	mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	mark.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	WoodUI.fit_text(mark)
-	tile.set_meta("mark", mark)
-	pic.add_child(mark)
-	mark.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	tile.gui_input.connect(func(e: InputEvent):
-		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and not e.pressed:
-			_tap(deck))
-	return tile
-
-
-func _style_tile(tile: PanelContainer, deck: String, banned_by: int, phase: String, done: bool) -> void:
-	var sb := WoodUI.card(WoodUI.PAPER, 0.0, tile.get_index())
-	sb.radius = 10.0
-	sb.line_width = 2.0
-	var picked := _sel.has(deck)
-	if picked:
-		sb.line = UI.RED if phase == "ban" else UI.GREEN
-		sb.line_width = 6.0
-	sb.content_margin_left = TILE_EDGE_PHONE if Phone.active else 5.0
-	sb.content_margin_right = sb.content_margin_left
-	sb.content_margin_top = 5
-	sb.content_margin_bottom = 3
-	tile.add_theme_stylebox_override("panel", sb)
-	var mark: Label = tile.get_meta("mark")
-	var t: Dictionary = m.net.tour
-	var me := _mine()
-	if banned_by >= 0:
-		tile.modulate = Color(0.45, 0.45, 0.45)
-		mark.text = "Бан"
-		mark.label_settings.font_color = Color(1, 0.45, 0.4)
-	else:
-		tile.modulate = Color.WHITE
-		mark.text = ""
-		if phase == "play" and t.get("heroes") is Array:
-			if String(t["heroes"][me]) == deck:
-				mark.text = "Ты"
-				mark.label_settings.font_color = Color(0.6, 1.0, 0.65)
-			elif String(t["heroes"][1 - me]) == deck:
-				mark.text = "Соперник"
-				mark.label_settings.font_color = Color(1, 0.85, 0.5)
-		elif picked and phase == "ban":
-			mark.text = "Бан"
-			mark.label_settings.font_color = Color(1, 0.45, 0.4)
-	tile.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if not done and banned_by < 0 and phase != "play" \
-		else Control.CURSOR_ARROW
-
-
-func _tap(deck: String) -> void:
-	var r: Dictionary = m.net.tour.get("rank", {})
-	if r.is_empty() or r.get("done", [false, false])[_mine()] or m.net.tour.get("over", false):
-		return
-	var phase := String(r.get("phase", ""))
-	if phase == "ban":
-		if _sel.has(deck):
-			_sel.erase(deck)
-		elif _sel.size() < BANS:
-			_sel.append(deck)
-		else:
-			return
-	elif phase == "pick":
-		var bans: Array = r.get("bans", [[], []])
-		if bans.any(func(b): return b.has(deck)):
-			return
-		_sel = [deck]
-	else:
-		return
-	UI.sfx("click")
-	draft_update()
-
-
-## The time is nearly over and the player marked decks but did not press «Готово»: send them,
-## or the server bans nothing and picks a random deck.
-func _send_late() -> void:
-	var r: Dictionary = m.net.tour.get("rank", {})
-	if r.is_empty() or r.get("done", [false, false])[_mine()] or m.net.tour.get("over", false):
-		return
-	if _ready_btn == null or not is_instance_valid(_ready_btn) or not _ready_btn.visible:
-		return
-	_send_choice()
-
-
-func _send_choice() -> void:
-	var r: Dictionary = m.net.tour.get("rank", {})
-	match String(r.get("phase", "")):
-		"ban":
-			m.net.rank_ban(_sel.duplicate())
-		"pick":
-			if _sel.size() != 1:
-				return
-			m.net.rank_pick(String(_sel[0]))
-		_:
-			return
-	_ready_btn.visible = false
-	_head.text = "Ждём соперника"
 
 
 ## Under the buttons at the end of a ranked game: the points it brought, or why none.

@@ -42,6 +42,9 @@ func show_net_lobby(mode := "room") -> void:
 	m._lobby_mode = mode
 	var root := m._overlay_root(Color(0.03, 0.02, 0.07, 0.8))
 	m._lobby_root = root
+	if mode == "rank":
+		m.ranked.draft.open(root)       # a window of its own (rank_draft.gd)
+		return
 	var center := FitCenter.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(center)
@@ -51,7 +54,7 @@ func show_net_lobby(mode := "room") -> void:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", (10 if WoodUI.font_scale < 1.15 else 6) if Phone.active else 16)
 	panel.add_child(v)
-	var head_title := "Рейтинговый матч" if mode == "rank" else "Игра по сети"
+	var head_title := "Игра по сети"
 	var head_at := v.get_child_count()
 	if not Phone.active:
 		v.add_child(m._title(head_title))
@@ -63,9 +66,7 @@ func show_net_lobby(mode := "room") -> void:
 	v.add_child(cols)
 	_cols = cols
 
-	if mode == "rank":
-		m.ranked.draft_columns(cols)
-	elif mode == "room":
+	if mode == "room":
 		_room_columns(cols)
 	else:
 		_lan_columns(cols)
@@ -90,12 +91,8 @@ func show_net_lobby(mode := "room") -> void:
 		show_net_lobby("lan" if mode == "room" else "room"))
 	if Phone.active:
 		# A phone: «Назад» and the other way in on the top line, the room under them goes to the columns.
-		if mode == "rank":
-			other.queue_free()
-			other = null
-		else:
-			other.custom_minimum_size.x = 240
-			WoodUI.fit_text(other)
+		other.custom_minimum_size.x = 240
+		WoodUI.fit_text(other)
 		var head := m._phone_header(head_title, back, other)
 		v.add_child(head)
 		v.move_child(head, head_at)
@@ -104,11 +101,7 @@ func show_net_lobby(mode := "room") -> void:
 	back_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	back_row.add_theme_constant_override("separation", 20)
 	back_row.add_child(back)
-	if mode == "rank":
-		other.queue_free()
-		m._lobby_status.custom_minimum_size = Vector2(0, 40)
-	else:
-		back_row.add_child(other)
+	back_row.add_child(other)
 	v.add_child(back_row)
 
 
@@ -460,7 +453,7 @@ func _on_room_ready(code: String) -> void:
 	if m.net.ranked():
 		_tour_seed = -1
 		_set_lobby_status("")
-		m.ranked.draft_update()
+		m.ranked.draft.update()
 		return
 	if not m.net.tour.is_empty():
 		_tour_seed = -1
@@ -916,6 +909,7 @@ func _abandon_game() -> void:
 
 ## timer: seconds per turn, 0 = no timer (the room creator's choice).
 func start_net_game(seed_value: int, first: int, my_seat: int, heroes: Array, timer := 0, undo := false) -> void:
+	m.ranked.draft.keep()           # a ranked match: the heroes meet while the table is made
 	_close_lobby()
 	if m._game_over_root != null and is_instance_valid(m._game_over_root):
 		m._close_overlay(m._game_over_root)
@@ -971,6 +965,9 @@ func start_net_game(seed_value: int, first: int, my_seat: int, heroes: Array, ti
 		_tour_game = int(m.net.tour["game"])
 		m.net.tour["dispute"] = ""
 		timer_text = "\nТурнир %s, партия %d. Счёт %s.%s" % [m.net.tour.get("label", ""), _tour_game, _tour_score(), timer_text]
+	await m.ranked.draft.versus_over()
+	if m.game != my_game:
+		return
 	await m._curtain(first, "Бросаем монетку…", "Ты играешь за: %s, соперник — %s.\nПервым ходит %s%s!%s" % [me,
 		m.game.players[1 - m.seat].name, fname, " — это ты" if first == m.seat else "", timer_text], "Дальше", true)
 	if m.game != my_game:
@@ -1141,7 +1138,7 @@ func _on_tour_changed(what: String) -> void:
 	if m.net.tour.is_empty():
 		return
 	if m.net.ranked():
-		m.ranked.draft_update()
+		m.ranked.draft.update()
 		if m.game == null and m.net.is_host:
 			_send_start()
 	if what == "settings":

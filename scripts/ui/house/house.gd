@@ -823,6 +823,14 @@ func _input(e: InputEvent) -> void:
 		return
 	if play.locked(me):
 		return
+	if scene.gram != null and scene.gram.hit(at, 10.0 * _unit() if TouchInput.finger else 0.0):
+		if not alone:
+			_let_go(me)
+			play.quit(me, true)
+			pet.forget()
+			worm.forget()
+			_to_crank()
+		return
 	pet.forget()
 	worm.forget()
 	var goal := goal_at(at)
@@ -830,6 +838,45 @@ func _input(e: InputEvent) -> void:
 		_let_go(me)                      # who is led by the hand pulls it away and runs off, who sits on a head jumps off
 		play.quit(me, true)
 	go(goal)
+
+
+## To the gramophone, for the next song; while another one turns it we come and look.
+func _to_crank() -> void:
+	var near: Vector2 = Scene.Gram.FOOT + Vector2(randf_range(-20.0, 90.0), randf_range(95.0, 125.0))
+	var taken: bool = _here().any(func(a): return a != me and a.walk != null and a.walk.queue == "crank" and clock - a.walk_at < a.walk.legs[a.walk.queue_leg + 1]["t"] + Scene.Gram.LAST)
+	go({"k": "go" if taken else "crank", "zone": "floor", "p": Walk.nearest(place, "floor", near).round()})
+
+
+## The one at the crank turns it. Two who have come at the same moment: the other one waits under it.
+func _cranks(delta: float) -> void:
+	if scene.gram == null:
+		return
+	var gram = scene.gram
+	var on: HouseAvatar = null
+	var u := -1.0
+	var come: Array = _here().filter(func(a): return a.walk != null and a.walk.queue == "crank" and a.on_head == null)
+	for a: HouseAvatar in come:
+		var v: float = a.walk.cranks(clock - a.walk_at)
+		if v >= 0.0 and (on == null or a == gram.user):
+			on = a
+			u = v
+	for a: HouseAvatar in come:
+		var hop: float = a.walk.legs[a.walk.queue_leg]["t"]
+		var t: float = clock - a.walk_at
+		if a.rides == a.walk or t + delta < hop:
+			continue
+		if a != on and come.any(func(b): return b != a and b.rides == b.walk and clock - b.walk_at < b.walk.legs[b.walk.queue_leg + 1]["t"] + gram.LAST):
+			a.walk_at = clock - hop + 0.001
+			continue
+		a.rides = a.walk
+	gram.user = on
+	if gram.turn(u, on == me) and on == me:
+		var song: Dictionary = {}
+		if m.get_tree().root.has_node("Sfx"):
+			song = m.get_tree().root.get_node("Sfx").next_song()
+		if not song.is_empty():
+			var text := "%s  %d/%d" % [song["name"], song["n"], song["of"]] if song["n"] > 0 else "Все песни по очереди"
+			UI.float_text(scene, Vector2(640, 215), text, Color(1.0, 0.9, 0.5), 22, 26.0, 2.6)
 
 
 ## On our way to НЕПТР, who drives on meanwhile: after him, a push when we are there. Any other click ends it.
@@ -1016,6 +1063,8 @@ func _sheds(goal: Dictionary, must: bool) -> bool:
 	var foot := Vector2.INF
 	if goal["k"] == "exit" and Places.exit_of(place, goal["id"])["kind"] in ["up", "down"] and goal["id"] != "jake":
 		foot = Places.exit_of(place, goal["id"])["foot"]
+	elif goal["k"] == "crank":
+		foot = Scene.Gram.FOOT
 	elif goal["k"] == "seat" and Places.seat_of(place, goal["id"]).has("step"):
 		foot = Places.exit_of(place, "up")["foot"]
 	elif goal["k"] == "seat" and (goal["id"] == "die" or Places.seat_of(place, goal["id"]).has("rungs")):
@@ -1236,7 +1285,7 @@ func _point() -> void:
 	if top == null:
 		if scene.tree != null and scene.tree.hand(at):
 			hand = true
-		if scene.on_bmo(at) or scene.neptr.hit(at):
+		if scene.on_bmo(at) or scene.neptr.hit(at) or scene.gram != null and scene.gram.hit(at):
 			hand = true
 		for e: Dictionary in scene.data["exits"]:
 			for poly: Array in e["click"]:
@@ -1263,6 +1312,8 @@ func _point() -> void:
 	if id != _hover_exit:
 		_hover_exit = id
 		scene.hover(id)
+	if scene.gram != null:
+		scene.gram.light(top == null and not _watching() and not TouchInput.finger and scene.gram.hit(at))
 
 
 func _landed(leg: Dictionary, a: HouseAvatar) -> void:
@@ -1384,6 +1435,9 @@ func _hop_off(a: HouseAvatar) -> void:
 	var wet: bool = Walk.water(place, zone)      # into the water with them, there each one swims by itself
 	var under: Vector2 = Places.seat_of(place, e["seat"])["from"] if e["seat"] != "" else Vector2(s["p"].x, s["g"] - Places.lift(place, zone))
 	var side := -1.0 if a.get_index() % 2 == 0 else 1.0
+	if play.at_table(b):
+		zone = "table"                   # who sits at the table of the kitchen: down onto it, before them
+		under = Walk.nearest(place, zone, s["p"])
 	var foot: Vector2 = under
 	if wet and not b.walk.legs.is_empty() and b.walk.legs[b.walk._leg(t)].has("b"):
 		under = b.walk.legs[b.walk._leg(t)]["b"]
@@ -1397,7 +1451,7 @@ func _hop_off(a: HouseAvatar) -> void:
 			if good > best + 0.5:
 				best = good
 				foot = p
-	for by: float in ([] if wet else [side, -side]):
+	for by: float in ([] if wet or play.at_table(b) else [side, -side]):
 		foot = Walk.nearest(place, zone, under + Vector2(by * a.d * 0.95, 4)).round()
 		if absf(foot.x - under.x) > a.d * 0.6:
 			break
@@ -2449,6 +2503,8 @@ func _gone(a: HouseAvatar) -> void:
 ##           one goes when he is gone. h_room of the tree has "wear", and "king": ms ago he came, -1: he is not here.
 ##   -> {"op": "h_go", "k": "fire", "z", "x", "y"}: a "go" to that point that is drawn as a leap into the fire before it.
 ##        "z": "bed" is the rug there: who goes to it lies on it. The hats and scarves are by the nick and the day.
+##   -> {"op": "h_go", "k": "crank", "z", "x", "y"}: a "go" to that point that is drawn as a pull at the crank of the gramophone
+##        (living room only) before it. Which song plays is not sent: everyone has their own. The notes are seen by all.
 ##   The stove of the living room at night: the game of the one who has sat on it for too long sends {"op": "h_go",
 ##        "k": "burn", "z", "x", "y"}: a "go" to that point that is drawn as a run in circles before the stove.
 ##   By the hand: -> {"op": "h_hand", "to": nick}   we have taken them by the hand and lead them (we may be led by them
@@ -2498,7 +2554,8 @@ func _gone(a: HouseAvatar) -> void:
 ##        "h_king" and the h_room of the tree have "v": which line the Ice King says, a number of the server.
 ##        h_snail and h_shelby have "new": true when it was just taken or put down: we wait till they stand there in our picture.
 ##        In the bedroom "z": "mat" is Finn's bed and "sheet" Jake's, one stands there; "bed" and "bed2": one lies on them.
-##        Who lies ("z": "bed", "bed2") is left alone: h_act and h_hand to them or from them are answered with "busy".
+##        Who lies ("z": "bed", "bed2") is left alone: h_act and h_hand to them or from them are answered with "busy";
+##        only "five" goes on: the games see to it that the arms reach (house_play.gd ARMS), who is too far away never sends it.
 ##   Nobody is lost:
 ##        An h_in that comes less than ENTER after the last one is done a little later, never dropped.
 ##        <- to all in a place, every 4 s: {"op": "h_who", "p", "n": how many are there, we too, "x": the first 8 signs of the
@@ -2525,7 +2582,7 @@ func _send(op: Dictionary) -> void:
 ## Where we go, not more often than SEND_EVERY; what was sent too early goes later (_flush).
 func _tell(goal: Dictionary) -> void:
 	var op := {"op": "h_go", "k": goal["k"]}
-	if goal["k"] in ["go", "hit", "burn", "fire"]:
+	if goal["k"] in ["go", "hit", "burn", "fire", "crank"]:
 		op["z"] = goal["zone"]
 		op["x"] = int(goal["p"].x)
 		op["y"] = int(goal["p"].y)
@@ -2822,7 +2879,7 @@ func on_server(d: Dictionary) -> void:
 ## What a message says about where a player goes; {} when it is not of this place.
 func _goal(d: Dictionary) -> Dictionary:
 	var k := str(d.get("k", ""))
-	if k in ["go", "hit", "burn", "fire"]:
+	if k in ["go", "hit", "burn", "fire", "crank"]:
 		var zone := str(d.get("z", ""))
 		if scene.data["zones"].has(zone):
 			return {"k": k, "zone": zone, "p": Walk.nearest(place, zone, Vector2(float(d.get("x", 0)), float(d.get("y", 0))))}
@@ -2882,7 +2939,7 @@ func _since(a: HouseAvatar, d: Dictionary) -> void:
 				return
 			continue
 		if w == null:
-			if goal["k"] in ["burn", "fire", "hit"] or did.size() > 1 or goal["k"] == "exit":
+			if goal["k"] in ["burn", "fire", "hit", "crank"] or did.size() > 1 or goal["k"] == "exit":
 				w = _where(one[1])
 				at = then
 				if goal["k"] == "exit":
@@ -3295,6 +3352,7 @@ class Ticker extends Node:
 			h.entered.emit(h.place)
 		h._flush()
 		h._line(delta)
+		h._cranks(delta)
 		h._over_all(delta)
 		h._to_neptr()
 		h._to_hand()

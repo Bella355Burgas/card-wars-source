@@ -63,7 +63,7 @@ func _run() -> void:
 	await _till(9.0)
 	var mine = h.me.walk
 	if does:
-		_ok("nothing to do with one who lies", h.play.can(other).is_empty(), str(h.play.can(other)))
+		_ok("nothing but five with one who lies", h.play.can(other) in [[], ["five"]], str(h.play.can(other)))
 		for what in ["hold", "five", "hug", "game", "head"]:
 			h.play.ask(what, other)          # as if an old game sent it all the same
 			await _wait(0.7)
@@ -106,6 +106,8 @@ func _run() -> void:
 			continue
 		var keeper = h.worm if what == "shelby" else h.pet
 		if does:
+			if what == "shelby":
+				await _until(func(): return h.scene.shelby.ready_(), 14.0)      # it may just be behind something
 			keeper.state["mine"] = -999.0
 			keeper.fetch()
 		var got: bool = await _until(func(): return (by.worm if what == "shelby" else by.held) != null, 20.0)

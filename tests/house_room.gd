@@ -179,6 +179,8 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 				if p["p"] != "tree" or now - int(p.get("fire", -FIRE)) < FIRE or now - broke < SCENE:
 					return
 				p["fire"] = now
+			if go.get("k", "") == "crank" and p["p"] != "living":
+				return
 			if not go.is_empty() and hands.has(nick) and d.get("w") != true:
 				_part(nick)              # their own click: they have pulled the hand away
 			if not go.is_empty() and d.get("w") != true:
@@ -333,7 +335,7 @@ func _act(nick: String, d: Dictionary, now: int) -> void:
 		var to := str(d.get("to", ""))
 		if to == nick or not players.has(to) or players[to]["p"] != p["p"] or now - int(p.get("act", -ACT)) < ACT:
 			return
-		if k == "hug" and (_at_table(nick) or _at_table(to)) or _busy(nick, now) or _busy(to, now) or _lies(nick) or _lies(to) or heads.has(nick) or heads.has(to):
+		if k == "hug" and (_at_table(nick) or _at_table(to)) or _busy(nick, now) or _busy(to, now) or k != "five" and (_lies(nick) or _lies(to)) or heads.has(nick) or heads.has(to):
 			# somebody was the first
 			send.call(nick, {"op": "h_act", "r": "busy", "k": k, "to": to})
 			return
@@ -813,7 +815,7 @@ func _breaks(now: int) -> void:
 
 func _clean(d: Dictionary) -> Dictionary:
 	match str(d.get("k", "")):
-		"go", "hit", "burn", "fire":
+		"go", "hit", "burn", "fire", "crank":
 			if d.get("x") is int and d.get("y") is int:
 				return {"op": "h_go", "k": str(d["k"]), "z": str(d.get("z", "")).left(16), "x": clampi(d["x"], 0, 4000), "y": clampi(d["y"], 0, 4000), "c": _number(d)}
 		"seat", "exit":

@@ -294,6 +294,8 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 			_flees(p, now)
 	elif kind == "burn":
 		_burn(p, s, now)
+	elif kind == "crank":
+		_pulls(p, w, s, t - l["t"], d)
 	elif kind == "fire":
 		_blazes(p, now, t - l["t"])
 	elif kind == "hop" and _climbs(l):
@@ -535,6 +537,22 @@ func _do(p: Dictionary, a, now: float, d: float) -> Vector2:
 	var part := 1.0 - want / far if far < 3.0 else 0.0
 	var shift := by * d * part * float(e["share"]) * on
 	by *= 1.0 - part * float(e["both"]) * on
+	if k in ["five", "hug"] and e["both"] > 0.0:
+		# side by side, both on one line: also one who has stood behind the other
+		var to := Vector2(side * want, clampf(by.y, -0.05, 0.05))
+		var was: Vector2 = (e["with"].base - a.base) / d
+		if absf(was.x) < 0.05:
+			was.x = 0.05 * side
+		shift = (was - to) * d * float(e["share"]) * on
+		by = was.lerp(to, on)
+		part = 1.0
+		far = was.distance_to(to)
+	elif k == "hug" and not low:
+		# on two seats side by side: they move up to each other
+		var gap: Vector2 = (e["theirs"] - e["mine"]) / d
+		var nearer := maxf(0.0, 1.0 - 0.78 / maxf(gap.length(), 0.1))
+		shift = gap * d * nearer * 0.5 * on
+		by = gap * (1.0 - nearer * on)
 	_side = side
 	if not low:
 		# like two coins that turn to each other
@@ -554,6 +572,11 @@ func _do(p: Dictionary, a, now: float, d: float) -> Vector2:
 			var hit := smoothstep(0.3, 0.42, u)
 			var down := smoothstep(0.85, 1.15, u)
 			var at := by * 0.5 + Vector2(0, -0.6 if low or e["both"] < 1.0 else -1.18)
+			if e["both"] <= 0.0:
+				# half way between the two who stay where they are
+				var gap: Vector2 = e["theirs"] - e["mine"]
+				at = (e["mine"] + gap * 0.5 - a.base) / d - Vector2(0, 0.25 * maxf(0.0, 1.0 - gap.length() / d / 1.75))
+				p["wide"] = true
 			p["hand"][i] = rest.lerp(mid + Vector2(-side * 0.02, -0.68), up).lerp(at, hit).lerp(rest, down)
 			p["elbow"][i] = side * 0.07 * (up - hit)
 			p["fore"] = [i]
@@ -979,6 +1002,38 @@ func _blazes(p: Dictionary, now: float, u: float) -> void:
 		p["knee"][i] = side * 0.1 * maxf(0.0, beat * side)
 		p["hand"][i] = p["mid"] + Vector2(side * (0.42 + 0.08 * sin(now * 23.0 + i)), -0.5 + 0.08 * cos(now * 19.0 + i * 2.0))
 		p["elbow"][i] = -side * 0.05
+
+
+## At the crank of the gramophone (house_gramophone.gd): a little one that hangs on it, kicks and strains.
+func _pulls(p: Dictionary, w, s: Dictionary, u: float, d: float) -> void:
+	var G = w.Gram
+	var knob: Vector2 = (G.knob(G.angle(u)) - (s["p"] as Vector2)) / d
+	var bent: float = G.bent(u)
+	var air := 1.0 - smoothstep(G.DOWN - 0.25, G.DOWN, u)
+	var hard := smoothstep(G.TUG, G.TUG + 0.15, u) * (1.0 - smoothstep(G.PUSH, G.LET, u))
+	var held := 1.0 - smoothstep(G.LET - 0.04, G.LET + 0.12, u)
+	var beat := sin(u * 13.0)
+	p["yaw"] = 0.0
+	p["behind"] = true
+	p["wide"] = true
+	p["turn"] = (0.1 * sin(u * 5.0 - 0.6) + 0.035 * sin(u * 41.0) * hard) * air
+	# on the floor it bends its knees under the weight, then throws the crank up
+	var low := smoothstep(G.DOWN - 0.1, G.DOWN + 0.12, u) * (1.0 - smoothstep(G.PUSH - 0.08, G.PUSH + 0.05, u))
+	var glad := smoothstep(G.DONE - 0.05, G.DONE + 0.1, u) * (1.0 - smoothstep(G.LAST - 0.15, G.LAST, u))
+	p["mid"].y += 0.17 * low - 0.05 * smoothstep(G.PUSH, G.LET, u) * held
+	for i in 2:
+		var side := i * 2.0 - 1.0
+		var kick := maxf(0.0, beat * side)
+		p["foot"][i] += Vector2(side * 0.03 + 0.07 * sin(u * 13.0 + i * PI) * hard, -bent * 0.75 - 0.15 * kick * hard) * air
+		p["knee"][i] = side * (0.06 + 0.4 * bent + 0.05 * kick) * air + side * 0.11 * low
+		var free := Vector2(side * 0.4, -0.24)
+		# it wipes its brow and looks how the crank goes round, then both arms go up
+		if i == 1:
+			free = free.lerp(p["mid"] + Vector2(0.2 + 0.07 * sin(u * 11.0), -0.3), smoothstep(G.LET + 0.15, G.LET + 0.4, u) * (1.0 - smoothstep(G.DONE - 0.3, G.DONE - 0.05, u)))
+		free = free.lerp(p["mid"] + Vector2(side * 0.5, -0.5 + 0.06 * sin(u * 17.0)), glad)
+		p["hand"][i] = free.lerp(knob + Vector2(side * 0.07, 0.02), held)
+		p["elbow"][i] = side * lerpf(0.02, 0.03 + 0.3 * bent, held)
+	p["mid"].y -= 0.09 * absf(sin((u - G.DONE) * 12.0)) * glad
 
 
 ## Its ball as two arrows, to the right and down on the avatar, and where the thickness of the coin is seen.

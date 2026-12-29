@@ -33,6 +33,10 @@ const VOICE_GAP := 3.5           # seconds of quiet between two lines of the her
 const VOICE_DB := -2.0
 const MIN_PLAY := 55.0           # seconds a track of a mix plays at least (a short one goes round)
 const XFADE := 3.0               # seconds of the cross-fade from one track of a mix to the next
+## The songs of the gramophone in the living room (house_gramophone.gd): the crank goes from one to the next; after the last one all
+## of them take turns again. The one that was picked goes round in the menu, on this computer only.
+const SONGS := [["menu", "Главная тема"], ["finn", "Финн"], ["jake", "Джейк"], ["bmo", "Бимо"], ["marceline", "Марселин"], ["pb", "Принцесса Бубльгум"],
+	["ice_king", "Снежный король"], ["lsp", "Принцесса Пупырка"], ["lemongrab", "Лимонграб"], ["train", "Поезд"], ["story", "История"]]
 const ONCE := ["story"]          # tracks that do not loop: they play once in a mix
 const SETS := [["Мультик", "cw"], ["Обычные", ""]]
 
@@ -128,6 +132,8 @@ var volume := 0.8                 # linear 0..1, saved to user://settings.cfg
 var button_sound := ""            # a file of BUTTON_SOUNDS, saved to user://settings.cfg
 var sound_set := "cw"             # a set of SETS, saved to user://settings.cfg
 var music_volume := 0.5           # linear 0..1, saved to user://settings.cfg
+var menu_song := ""                # the song of SONGS picked at the gramophone, "" = all in turns; saved to user://settings.cfg
+var _menu_all: Array = []          # all the tracks of the menu
 var voices_on := true             # the heroes speak in a fight, saved to user://settings.cfg
 var _streams: Dictionary = {}     # file name -> AudioStream
 var _players: Array[AudioStreamPlayer] = []
@@ -233,6 +239,11 @@ func play_mix(name: String, tracks: Array, first := "", delay := 0.0, fade_in :=
 	if name == _mix_name:
 		return
 	_mix_name = name
+	if name == "menu":
+		_menu_all = tracks
+		if menu_song != "":
+			tracks = [menu_song]
+			first = menu_song
 	_mix = tracks.filter(func(t): return SoundIndex.TRACKS.has(t))
 	_mix_queue = []
 	if _mix.is_empty():
@@ -241,6 +252,18 @@ func play_mix(name: String, tracks: Array, first := "", delay := 0.0, fade_in :=
 	var id := first if _mix.has(first) else _take_next()
 	_play_track(id, delay, fade_in, fade_out)
 	_schedule(id, delay)
+
+
+## The crank of the gramophone: the next song in the menu, here only. {"n": 1.. (0: all in turns), "of", "name"}.
+func next_song() -> Dictionary:
+	var ids := SONGS.map(func(s): return s[0])
+	var n := ids.find(menu_song if menu_song != "" else _music_id) + 1
+	menu_song = ids[n] if n < ids.size() else ""
+	_save("menu_song", menu_song)
+	if _mix_name == "menu":
+		_mix_name = ""
+		play_mix("menu", _menu_all, "", 0.0, 0.7, 0.5)
+	return {"n": n + 1 if menu_song != "" else 0, "of": ids.size(), "name": SONGS[n][1] if menu_song != "" else ""}
 
 
 ## One track, round and round (no mix).
@@ -316,7 +339,7 @@ func _play_track(id: String, delay: float, fade_in: float, fade_out: float) -> v
 	var deck := _decks[_deck]
 	var stream: AudioStream = load(MUSIC_DIR + id + ".ogg")
 	if stream is AudioStreamOggVorbis:
-		(stream as AudioStreamOggVorbis).loop = not ONCE.has(id)
+		(stream as AudioStreamOggVorbis).loop = not ONCE.has(id) or _mix.size() == 1
 	if _fades.has(deck):
 		(_fades[deck] as Tween).kill()
 	deck.stop()
@@ -482,6 +505,9 @@ func _load_settings() -> void:
 		if SETS.any(func(e): return e[1] == set_id):
 			sound_set = set_id
 		music_volume = clampf(float(cfg.get_value("audio", "music_volume", music_volume)), 0.0, 1.0)
+		var song := String(cfg.get_value("audio", "menu_song", ""))
+		if SONGS.any(func(e): return e[0] == song):
+			menu_song = song
 		voices_on = bool(cfg.get_value("audio", "voices", voices_on))
 	_apply_volume()
 

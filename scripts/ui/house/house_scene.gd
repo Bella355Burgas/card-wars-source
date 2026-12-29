@@ -79,6 +79,8 @@ var _glows := {}                     # exit id -> [ShaderMaterial, ...]
 var _leaf: Node2D = null
 var _gap: Node2D = null
 var beyond := Callable()             # the picture of a place, null if it is not loaded yet: what is seen through the door
+const Gram = preload("res://scripts/ui/house/house_gramophone.gd")
+var gram: Node2D = null              # the gramophone of the living room
 const Die = preload("res://scripts/ui/house/house_die.gd")
 var _die: Node2D = null
 var _die_floor: Node2D = null
@@ -161,6 +163,10 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 		swing.setup(tex, data["size"])
 		swing.z_index = TOP - 20
 		add_child(swing)
+	if place == "living":
+		gram = Gram.new()
+		add_child(gram)
+		gram.setup(TOP)
 	if place == "store":
 		tv = Tv.new()
 		tv.z_index = 1

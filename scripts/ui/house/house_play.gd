@@ -90,13 +90,82 @@ func lies(a: HouseAvatar) -> bool:
 	return a.walk != null and Places.lies(a.walk.end["zone"]) and a.walk.end["seat"] == "" and a.on_head == null
 
 
+## Can both of these go up to each other: on the same floor (in the same water), neither sits nor lies?
+func together(a: HouseAvatar, b: HouseAvatar) -> bool:
+	return a.walk.end["zone"] == b.walk.end["zone"] and [a, b].all(func(x): return stands(x) or x.walk.end["zone"] == "pond" and x.walk.end["seat"] == "" and x.on_head == null)
+
+
+## The middle of the ball of one who is there ("zone", "p", "seat"), and its size.
+func middle(e: Dictionary) -> Dictionary:
+	var lift := Places.lift(h.place, e["zone"])
+	var by := Vector2(0, -Limbs.STAND)
+	var s: Dictionary = Places.seat_of(h.place, e["seat"]) if e.get("seat", "") != "" else {}
+	if not s.is_empty():
+		lift = s["lift"]
+	var d := Places.diameter(h.place, e["p"].y + lift)
+	if s.has("look"):
+		by = Vector2(0, -Limbs.HALF - 0.02) + (s.get("edge", Vector2.ZERO) as Vector2) / d
+	elif Places.lies(e["zone"]):
+		by = Vector2(-0.15, -0.16)
+	elif e["zone"] == "pond":
+		by.y = -0.37
+	return {"p": e["p"] + by * d, "d": d}
+
+
+const ARMS := {"five": 1.75, "hug": 1.45}      # sizes from middle to middle, where one of them does not get up: so far the arms reach
+
+## Do the arms of two who stay where they are, sitting or lying, reach each other?
+func fits(what: String, a: Dictionary, b: Dictionary) -> bool:
+	if what == "hug" and [a, b].any(func(e): return e.get("seat", "") == "" or not Places.seat_of(h.place, e["seat"]).has("look")):
+		return false                     # one hugs standing, or side by side on two seats
+	var m := middle(a)
+	var n := middle(b)
+	return (m["p"] as Vector2).distance_to(n["p"]) < ARMS[what] * minf(m["d"], n["d"])
+
+
+## Where we go to give this one, who sits or lies, five or to hug them; {}: nobody comes so near to them.
+func _spot(what: String, a: HouseAvatar) -> Dictionary:
+	var e: Dictionary = a.walk.end
+	var all := []
+	var zone := "floor"
+	var at: Vector2 = e["p"]
+	if e["seat"] != "":
+		var s := Places.seat_of(h.place, e["seat"])
+		zone = s["zone"]
+		var beside: Dictionary = h._beside({"k": "seat", "id": e["seat"]}, a, h.me)
+		if not beside.is_empty():
+			all.append(beside)
+		if s.has("step"):
+			at = Vector2.INF
+		else:
+			all.append({"k": "go", "zone": zone, "p": s["from"]})
+			at.y += s["lift"]
+	else:
+		for z: String in Places.ALL[h.place]["zones"]:
+			if Places.ALL[h.place]["zones"][z].get("lie", "") == e["zone"]:
+				zone = z
+		if zone == "sheet" and h.me.walk.end["zone"] != "sheet":
+			return {}
+	if at != Vector2.INF:
+		var side_ := 1.0 if h.me.position.x >= a.position.x else -1.0
+		for x: float in [side_, -side_]:
+			all.append({"k": "go", "zone": zone, "p": Walk.nearest(h.place, zone, at + Vector2(x * 0.95, 0.12) * a.own_d).round()})
+	for g: Dictionary in all:
+		var there := {"zone": g["zone"], "p": g["p"], "seat": ""} if g["k"] == "go" else {"zone": Places.seat_of(h.place, g["id"])["zone"], "p": Places.seat_of(h.place, g["id"])["at"], "seat": g["id"]}
+		if fits(what, there, e):
+			return g
+	return {}
+
+
 const FAR := 1.75                    # sizes: farther no arm reaches
 
 ## Can one come so near to it that this is possible? It stays where it is, whoever wants something of it.
 func reach(what: String, a: HouseAvatar) -> bool:
-	if a.walk == null or lies(a):
+	if a.walk == null or lies(a) and what != "five":
 		return false
 	var e: Dictionary = a.walk.end
+	if what in ARMS and a.on_head == null and (e["seat"] != "" or lies(a)):
+		return h.me.walk != null and (h.me.on_head == null and not h.me.moving(h.clock) and fits(what, h.me.walk.end, e) or not _spot(what, a).is_empty())
 	if what == "game" and not _plays(a):
 		return false
 	if e["zone"] == "sheet" and e["seat"] == "" and (h.me.walk == null or h.me.walk.end["zone"] != "sheet") and what != "loose":
@@ -185,6 +254,8 @@ func goal(what: String, a: HouseAvatar) -> Dictionary:
 			if best == Vector2.INF or p.distance_to(to) + a.d * 0.3 < best.distance_to(a.base + Vector2(side_ * 0.82, 0.08) * a.d):
 				best = p
 		return {"k": "go", "zone": "floor", "p": best}
+	if what in ARMS and (e["seat"] != "" or lies(a)):
+		return _spot(what, a)
 	return h._beside({"k": "seat", "id": e["seat"]} if e["seat"] != "" else {"k": "go", "zone": e["zone"], "p": e["p"]}, a, me)
 
 
@@ -200,6 +271,8 @@ func near(what: String, a: HouseAvatar, tries: int) -> bool:
 		return w != Vector2.INF and h._gap(me, a) < (1.0 if tries < 2 else 1.7) and absf(me.base.x - a.base.x) > a.d * (0.5 if tries < 3 else 0.0)
 	if what == "game":
 		return _plays(me) and (tries > 3 or not _plays(a) or _faces(me, a)) and (tries > 0 if not _plays(a) else h._gap(me, a) < (1.8 if tries < 1 or stands(me) and stands(a) else 2.2))
+	if what in ARMS and not together(me, a):
+		return fits(what, me.walk.end, a.walk.end)
 	return h._gap(me, a) < (1.45 if tries < 1 else 2.0) and (absf(me.base.x - a.base.x) > a.d * 0.45 or tries > 1)
 
 
@@ -238,7 +311,9 @@ func act(what: String, a: HouseAvatar, b: HouseAvatar, tries := 0) -> void:
 				if is_instance_valid(a) and is_instance_valid(b):
 					act(what, a, b, tries + 1))
 		return                           # one of them has gone away: the other one does not do it alone
-	if what != "game" and (lies(a) or lies(b) or h._gap(a, b) > 2.6 or a.on_head != null or b.on_head != null):
+	if what in ARMS and not together(a, b) and not fits(what, a.walk.end, b.walk.end) or what not in ["game", "five"] and (lies(a) or lies(b)):
+		return                           # nobody does anything from afar
+	if what != "game" and (h._gap(a, b) > 2.3 or a.on_head != null or b.on_head != null):
 		return
 	if what == "game":
 		_begin(a, b)
@@ -299,8 +374,10 @@ func _pose(what: String, a: HouseAvatar, b: HouseAvatar) -> void:
 	var free := [1.0 if stands(a) or a.walk.end["zone"] == "pond" else 0.0, 1.0 if stands(b) or b.walk.end["zone"] == "pond" else 0.0]
 	if what == "push":
 		free[1] = 0.0
+	elif what in ARMS and not together(a, b):
+		free = [0.0, 0.0]                # both stay where they are, only the arms go
 	var all: float = free[0] + free[1]
-	a.deed = {"k": what, "at": h.clock, "with": b, "share": free[0] / maxf(all, 1.0), "both": minf(all, 1.0), "go": -1.0, "won": 0}
+	a.deed = {"k": what, "at": h.clock, "with": b, "share": free[0] / maxf(all, 1.0), "both": minf(all, 1.0), "go": -1.0, "won": 0, "mine": middle(a.walk.end)["p"], "theirs": middle(b.walk.end)["p"]}
 	a.limbs.idle = ""
 	a._bored_at = INF
 	a.wake()

@@ -80,6 +80,8 @@ var head_at := -99.0
 var head_from := Vector2.ZERO
 var off_head := false                # its way began on a head
 var carries = null                   # who sits on its head
+var own_d := 60.0                    # its size where it stands; "d" is what is drawn
+var _as := 1.0                       # ... so much of that: both are the same size when they hug (_match)
 var deed := {}                       # what it does with another one (house_play.gd): {"k", "at", "with", "share", "both", "go", "won"}
 var _step := Vector2.ZERO
 var _step_at := -9.0
@@ -531,6 +533,20 @@ func _next_bored(now: float) -> float:
 
 
 ## The transforms for this moment; nothing when it stands still.
+## Two who do something with each other meet half way: there both are as big as one is there, not as where they came from.
+func _match(now: float) -> void:
+	var to := 1.0
+	if not deed.is_empty() and is_instance_valid(deed["with"]) and deed["share"] > 0.0:
+		var u: float = now - deed["at"]
+		var last: float = DEEDS.get(deed["k"], 1e9)
+		to = lerpf(1.0, lerpf(own_d, deed["with"].own_d, deed["share"]) / own_d, smoothstep(0.0, 0.3, u) * (1.0 - smoothstep(last - 0.4, last, u)))
+	_as = lerpf(_as, to, 1.0 - exp(-get_process_delta_time() * 16.0))
+	if absf(_as - 1.0) > 0.002:
+		_still = false
+	elif to == 1.0:
+		_as = 1.0
+
+
 func tick(now: float) -> void:
 	_clock = now
 	if _still and burnt_at > -90.0 and not _shook and now - burnt_at > SHAKES - 0.7 and now - burnt_at < SHAKES + 4.0 and walk.end["zone"] != "pond" and not Places.lies(walk.end["zone"]):
@@ -559,7 +575,10 @@ func tick(now: float) -> void:
 	var t := now - walk_at
 	_t = t
 	var s := walk.at(t) if on_head == null else _ridden(now)
-	d = s["d"]
+	own_d = s["d"]
+	_match(now)
+	d = own_d * _as
+	s["d"] = d
 	base = s["p"]
 	var k := d / (R * 2.0)
 	var squash: float = s["squash"]

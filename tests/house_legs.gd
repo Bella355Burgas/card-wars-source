@@ -21,7 +21,7 @@ func _run() -> void:
 	await h.entered
 	h.me.set_player("Финн", _face(0), true)
 
-	var floor_ := {"walk": "living", "ladder": "living", "trunk": "living", "yard": "street", "swing": "street", "seats": "street", "bored": "living", "ice": "kitchen", "store": "kitchen", "hands": "living", "colors": "living", "settings": "living", "bed": "bedroom", "gait": "living", "stove": "living", "fall": "bedroom", "root": "bedroom", "over": "bedroom", "dive": "street", "many": "living", "five": "living", "head": "living", "game": "living", "push": "street", "off": "kitchen", "pond": "street", "nysign": "kitchen", "board": "kitchen", "squares": "living", "tree": "tree", "rug": "tree", "snow": "tree", "fire": "tree", "king": "tree", "crowd": "tree", "throws": "tree", "opens": "tree", "guest": "tree", "switch": "kitchen", "snail": "kitchen", "bather": "street", "grab": "kitchen", "passage": "kitchen", "wet": "street", "chairs": "kitchen", "out": "kitchen"}
+	var floor_ := {"walk": "living", "ladder": "living", "trunk": "living", "yard": "street", "swing": "street", "seats": "street", "bored": "living", "ice": "kitchen", "store": "kitchen", "hands": "living", "colors": "living", "settings": "living", "bed": "bedroom", "gait": "living", "stove": "living", "fall": "bedroom", "root": "bedroom", "over": "bedroom", "dive": "street", "many": "living", "five": "living", "crank": "living", "head": "living", "game": "living", "push": "street", "off": "kitchen", "pond": "street", "nysign": "kitchen", "board": "kitchen", "squares": "living", "tree": "tree", "rug": "tree", "snow": "tree", "fire": "tree", "king": "tree", "crowd": "tree", "throws": "tree", "opens": "tree", "guest": "tree", "switch": "kitchen", "snail": "kitchen", "bather": "street", "grab": "kitchen", "passage": "kitchen", "wet": "street", "chairs": "kitchen", "out": "kitchen"}
 	h._change(floor_[part], {"living": "boards", "street": "door", "kitchen": "trunk", "bedroom": "boards", "tree": "back"}[floor_[part]])
 	await _wait(0.6)
 	await _rest()
@@ -396,6 +396,75 @@ func _mid(a) -> Vector2:
 	return (h.me.position + a.position) * 0.5 - Vector2(0, h.me.d * 0.9)
 
 
+## The gramophone: we run to its crank, hang on it, it goes round, the next song plays, notes come out; then it is another one.
+func _do_crank() -> void:
+	var a = await _two()
+	var gram = h.scene.gram
+	var sfx = root.get_node("Sfx")
+	var G = Walk.Gram
+	h.me.start(Walk.still("living", "floor", Vector2(820, 640)), h.clock)
+	await _wait(0.4)
+	_ok("nothing is drawn while nobody turns it", not gram.visible)
+	var song: String = sfx._music_id
+	var kids: int = h.scene.get_child_count()
+	await _tap(Vector2(749, 412))
+	await _until(func(): return h.me.walk.queue == "crank", 2.0)
+	_ok("a click on the knob: we go to it", h.me.walk.queue == "crank")
+	var off := 0.0
+	var turned := 0.0
+	var was := 0.0
+	var early := false
+	var notes := 0
+	var gap := 0.0
+	while h.me.moving(h.clock):
+		await process_frame
+		var u: float = h.me.walk.cranks(h.clock - h.me.walk_at)
+		if u < 0.0:
+			continue
+		if u > 0.3 and u < G.PUSH:
+			for right in [false, true]:
+				off = maxf(off, (h.me.position + h.me.limbs.hand_at(right)).distance_to(G.knob(G.angle(u))))
+		turned += fposmod(G.angle(u) - was + PI, TAU) - PI
+		was = G.angle(u)
+		early = early or u < G.DONE - 0.05 and sfx._music_id != song
+		notes = maxi(notes, h.scene.get_child_count() - kids)
+		if u > 3.5 and u < 3.55:
+			gap = h.me.position.distance_to(G.FOOT)
+			await _shot("bottom")
+	_ok("the hands stay on the knob", off < 7.0, str(off))
+	_ok("the feet reach the floor", gap < 3.0, str(gap))
+	_ok("it goes round twice", absf(turned - TAU * 2.0) < 0.3, str(turned))
+	_ok("the next song, and only when it has gone round", not early and sfx._music_id != song and sfx.menu_song == sfx._music_id, "%s %s %s" % [song, sfx._music_id, sfx.menu_song])
+	_ok("notes", notes > 0, str(notes))
+	await _until(func(): return h.scene.get_child_count() <= kids, 7.0)
+	_ok("they are gone, nothing is drawn again", h.scene.get_child_count() <= kids and not gram.visible, "%d %d" % [h.scene.get_child_count(), kids])
+	# the other one turns it: we see it, our song stays; we click meanwhile and only come to look
+	song = sfx._music_id
+	h._send_to(a, {"k": "crank", "zone": "floor", "p": Vector2(800, 630)})
+	await _until(func(): return gram.user == a, 8.0)
+	_ok("they are at the crank", gram.user == a and gram.visible)
+	await _tap(Vector2(749, 412))
+	await _wait(0.3)
+	_ok("one at a time", h.me.walk.queue == "")
+	await _until(func(): return not a.moving(h.clock), 9.0)
+	_ok("our song is still ours", sfx._music_id == song)
+	# both at the same moment
+	h._send_to(a, {"k": "crank", "zone": "floor", "p": Vector2(800, 630)})
+	h.go({"k": "crank", "zone": "floor", "p": Vector2(850, 640)})
+	var both := false
+	await _until(func():
+		both = both or a.walk.cranks(h.clock - a.walk_at) >= 0.0 and h.me.walk.cranks(h.clock - h.me.walk_at) >= 0.0
+		return not a.moving(h.clock) and not h.me.moving(h.clock), 22.0)
+	_ok("one after the other", not both and not a.moving(h.clock) and not h.me.moving(h.clock))
+	# all the songs one after the other, then all of them in turns
+	sfx.menu_song = ""
+	sfx._music_id = "none"
+	var all := []
+	for i in sfx.SONGS.size() + 1:
+		all.append(sfx.next_song()["n"])
+	_ok("all the songs", all == range(1, sfx.SONGS.size() + 1) + [0], str(all))
+
+
 func _do_five() -> void:
 	var a = await _two()
 	await _tap(a.middle(), MOUSE_BUTTON_RIGHT)
@@ -410,6 +479,16 @@ func _do_five() -> void:
 		# (one of them may just have begun to do something of boredom: that ends, too)
 		var calm: bool = await _until(func(): return h.me._still and a._still and h.me.deed.is_empty(), 5.0)
 		_ok(k + ": still again", calm, "me %s %s, the other %s %s" % [h.me._still, h.me.limbs.idle, a._still, a.limbs.idle])
+	# one far from us, one near: they meet half way and are as big as each other there, and then as before
+	h.me.start(Walk.still("living", "floor", Vector2(800, 730)), h.clock)
+	a.start(Walk.still("living", "floor", Vector2(830, 672)), h.clock)
+	await _wait(0.3)
+	var sizes := [h.me.d, a.d]
+	h.play.act("hug", h.me, a)
+	await _wait(1.2)
+	_ok("hug: the same size", h.me.deed.get("k", "") == "hug" and absf(h.me.d - a.d) < 0.6 and sizes[0] - sizes[1] > 5.0, "%s %s %s" % [sizes, h.me.d, a.d])
+	await _until(func(): return h.me._still and a._still, 6.0)
+	_ok("... and as before", absf(h.me.d - sizes[0]) < 0.5 and absf(a.d - sizes[1]) < 0.5, "%s %s %s" % [sizes, h.me.d, a.d])
 	# with one who sits, and in the bed
 	h.me.start(Walk.still("living", "floor", Vector2(620, 715)), h.clock)
 	a.start(Walk.still("living", "floor", Vector2.ZERO, "sofa2"), h.clock)
@@ -425,7 +504,42 @@ func _do_five() -> void:
 	a.start(Walk.still("bedroom", "bed", Vector2(1100, 690)), h.clock)
 	h.me.start(Walk.still("bedroom", "bed", Walk.nearest("bedroom", "bed", Vector2(1215, 715))), h.clock)
 	await _wait(0.6)
-	_ok("in the bed: nobody touches who lies there", h.play.can(a).is_empty(), str(h.play.can(a)))
+	_ok("in the bed: only five for one who lies there", h.play.can(a) == ["five"], str(h.play.can(a)))
+	h.play.act("hug", h.me, a)
+	_ok("... no hug", h.me.deed.is_empty())
+	h.play.act("five", h.me, a)
+	_ok("... five, lying side by side", h.me.deed.get("k", "") == "five" and h.me.deed["both"] == 0.0)
+	await _until(func(): return h.me.deed.is_empty(), 3.0)
+	# nobody reaches from afar: another seat that is not beside
+	h._change("living", "up")
+	await _wait(1.0)
+	h._enter(a, "living")
+	for x: Array in [["sofa1", "sofa2", true], ["table", "sofa2", false], ["sofa1", "stove", false]]:
+		h.me.start(Walk.still("living", "", Vector2.ZERO, x[0]), h.clock)
+		a.start(Walk.still("living", "", Vector2.ZERO, x[1]), h.clock)
+		await _wait(0.3)
+		for k: String in ["five", "hug"]:
+			h.play.act(k, h.me, a)
+			_ok("%s from %s to %s: %s" % [k, x[0], x[1], x[2]], h.me.deed.is_empty() != x[2])
+			await _until(func(): return h.me.deed.is_empty() and a.deed.is_empty(), 4.5)
+	_ok("nobody comes near the stove", not h.play.can(a).has("five") and not h.play.can(a).has("hug"), str(h.play.can(a)))
+	# off the head of one who sits at the table of the kitchen: onto the table, never under it
+	h._change("kitchen", "trunk")
+	await _wait(1.0)
+	h._enter(a, "kitchen")
+	for seat: String in ["sofa1", "sofa3", "sofa7"]:
+		a.start(Walk.still("kitchen", "", Vector2.ZERO, seat), h.clock)
+		h.me.start(Walk.still("kitchen", "table", Walk.nearest("kitchen", "table", a.walk.end["p"])), h.clock)
+		await _wait(0.2)
+		h._join_hands("марси", h._key(h.me), true)
+		await _wait(2.3)
+		var sat: bool = h.me.on_head == a
+		h._let_go(h.me, true)
+		var under := false
+		await _until(func():
+			under = under or h.me.z_index < h.scene._z_of("table")
+			return not h.me.moving(h.clock), 4.0)
+		_ok("off the head onto the table: " + seat, sat and not under and h.me.walk.end["zone"] == "table", "%s %s %s" % [sat, under, h.me.walk.end])
 
 
 func _do_head() -> void:

@@ -12,6 +12,7 @@ const Jake = preload("res://scripts/ui/house/house_jake.gd")
 const Swing = preload("res://scripts/ui/house/house_swing.gd")
 const Lift = preload("res://scripts/ui/house/house_lift.gd")
 const Limbs = preload("res://scripts/ui/house/house_limbs.gd")
+const Gram = preload("res://scripts/ui/house/house_gramophone.gd")
 const Flight = preload("res://scripts/ui/house/house_flight.gd")
 const HEARTH := Vector2(1985, 935)   # the New Year room: the floor before the fire, and in it
 const FIRE := Vector2(2000, 806)
@@ -39,7 +40,7 @@ var flies := false                   # with wings, the part of the flight "stage
 var stage := -1
 var rocked := false                  # it has landed on the die, the numbers run
 var told := false                    # what the die has brought has begun (house_fate.gd)
-var queue := ""                      # what carries one at a time on this way: "jake", "swing"
+var queue := ""                      # what carries one at a time on this way: "jake", "swing"; "crank": one at a time, too
 var queue_leg := 0                   # the jump on it: it waits before this one (house.gd _line)
 var begin := {}                      # where it stood before it
 var _now := {}                       # while it is made: where the avatar is
@@ -72,6 +73,12 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 		if from.get("seat", "") != "":
 			w._leave_seat(Places.seat_of(p_place, from["seat"]))
 		w._into_fire(goal["zone"], goal["p"], from.get("turn", 0.0), from.get("moving", false))
+		w.end = w._now
+		return w
+	if goal["k"] == "crank":
+		if from.get("seat", "") != "":
+			w._leave_seat(Places.seat_of(p_place, from["seat"]))
+		w._to_crank(goal["zone"], goal["p"], from.get("turn", 0.0), from.get("moving", false))
 		w.end = w._now
 		return w
 	if goal["k"] == "burn":
@@ -107,6 +114,9 @@ static func plan(p_place: String, from: Dictionary, goal: Dictionary):
 	if from.get("seat", "") == "head":
 		# down from the head of another player, beside them
 		w._jump(from["foot"], Places.lift(p_place, from["zone"]), 1.0, "top", 0.7, 0.3)
+		var onto: String = Places.ALL[p_place]["zones"][from["zone"]].get("on", "")
+		if onto != "":
+			w.legs[-1]["z2"] = "over:" + onto        # onto the table, onto a bed: not behind it at the end
 		w.legs[-1]["locked"] = true
 		from = w._now
 	if from.get("seat", "") != "" and goal["k"] == "exit" and Places.exit_of(p_place, goal["id"]).get("trunk", false) and Places.seat_of(p_place, from["seat"]).has("step"):
@@ -453,6 +463,30 @@ func _into_fire(zone: String, p: Vector2, turn: float, moving: bool) -> void:
 	_go(zone, p)
 
 
+## To the gramophone of the living room: onto the knob of its crank, down to the floor with it, and a few steps away.
+func _to_crank(zone: String, p: Vector2, turn: float, moving: bool) -> void:
+	_go("floor", Gram.FOOT, turn, moving)
+	queue = "crank"
+	queue_leg = legs.size()
+	var d := Places.diameter(place, Gram.FOOT.y)
+	var up := Gram.feet(0.0, d)
+	_jump(up, Gram.FOOT.y - up.y, 1.0, "", 1.0, 0.18)
+	_now = {"zone": "floor", "p": Gram.FOOT, "lift": 0.0, "seat": ""}
+	_add({"kind": "crank", "d": d}, Gram.LAST)
+	for i in range(queue_leg, legs.size()):
+		legs[i]["locked"] = true
+		legs[i]["show"] = true
+	_go(zone, p)
+
+
+## Seconds it has the crank in its hands (or watches it go round), -1: it does not.
+func cranks(t: float) -> float:
+	if queue != "crank" or t < 0.0 or t >= length:
+		return -1.0
+	var l: Dictionary = legs[_leg(t)]
+	return t - l["t"] if l["kind"] == "crank" else -1.0
+
+
 ## How far on the circle, in radians from its near side, and where that is; first fast, then slower.
 static func lap(o: Rect2, k: float) -> Dictionary:
 	var a := TAU * LAPS * (1.0 - pow(1.0 - k, 1.45))
@@ -761,6 +795,9 @@ func at(t: float) -> Dictionary:
 		var r := lap(l["round"], k)
 		var wide := Places.diameter(place, r["p"].y)
 		return {"p": r["p"], "g": r["p"].y, "h": 0.0, "d": wide, "turn": 0.0, "squash": 0.0, "z": "", "leg": i, "a": r["a"], "way": r["a"] * l["round"].size.x * 0.42 / wide / 6.2, "dir": Vector2(cos(r["a"]), 0.0), "cool": k}
+	if l["kind"] == "crank":
+		var on_: Vector2 = Gram.feet(t - l["t"], l["d"])
+		return {"p": on_, "g": Gram.FOOT.y, "h": Gram.FOOT.y - on_.y, "d": l["d"], "turn": 0.0, "squash": 0.0, "z": "", "leg": i, "bare": true}
 	if l["kind"] == "fire":
 		# from one foot to the other, it is hot
 		var hot := absf(sin((t - l["t"]) * 7.0))

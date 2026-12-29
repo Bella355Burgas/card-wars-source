@@ -2542,6 +2542,7 @@ func _gone(a: HouseAvatar) -> void:
 			_bot_in(a, e["to"], e["at"], a.floor_no)
 
 
+# TODO(server): put tests/house_room.gd into the relay and say "house": true in s_ok. Step by step: HOUSE.md.
 ## The house on the server (tests/house_room.gd is the whole of its side). It keeps for each player the place and
 ## where they went last, and sends every change to those in the same place only. Points are pixels of the picture.
 ##   -> {"op": "h_in", "p": place, "e": exit}    we came into a place by its exit ("" = we are there: the start).

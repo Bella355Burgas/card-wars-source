@@ -73,12 +73,8 @@ const ZOOMS := [1.0, 1.15, 1.3, 1.5]
 const SLOT_COLORS := [Color(0.35, 0.75, 1.0), Color(1.0, 0.62, 0.25), Color(0.4, 0.95, 0.75), Color(1.0, 0.4, 0.45)]
 const TEAMS_SLOTS := ["Ты", "Соперник 1", "Напарник", "Соперник 2"]   # 2 на 2 seats: 0 and 2 against 1 and 3
 const THREE_SLOTS := ["Ты", "Соперник 1", "Соперник 2"]
-# Hero selection: the seats column, the hero card in the grid, the grid margin, the text panel.
-const SEAT_W := 460
-const HERO_TILE := Vector2(112, 154)
+# The margin round a grid of the hero selection.
 const PAGE_MARGIN := 10
-const INFO_H := 176
-const NOTE_MIN_FONT := 18      # the note's text never takes a smaller font than this (with «Шрифт»)
 
 var backdrop: Control
 var _music_now := "-"              # the music playing (Sfx.MUSIC id, "" none): _update_music
@@ -1645,10 +1641,6 @@ func _run_open() -> int:
 
 func _run_level() -> int:
 	return train_menu._run_level()
-
-
-func _difficulty_picker(width := 430) -> Control:
-	return train_menu._difficulty_picker(width)
 
 
 func _run_records() -> Dictionary:

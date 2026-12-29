@@ -41,13 +41,12 @@ func _press(text: String) -> bool:
 	return false
 
 
-## The two arrows of the difficulty picker (left, right) in the open hero selection; [] when it is not there.
-func _picker_arrows() -> Array:
-	for l in root.find_children("*", "Label", true, false):
-		if l.text.begins_with("Сложность ") and l.is_visible_in_tree() and l.get_parent().get_parent() is HBoxContainer and l.get_parent().get_parent().get_child_count() == 3:
-			var box: Node = l.get_parent().get_parent()
-			if box.get_child(0) is Button:
-				return [box.get_child(0), box.get_child(2)]
+## The two arrows of the difficulty (left, right) in the open hero selection; [] when it is not there.
+func _picker_arrows(main) -> Array:
+	for r in main.overlay.get_children():
+		if r.has_meta("pick_screen") and r.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+			var hard: Dictionary = r.get_meta("pick_screen")._hard
+			return [] if hard.is_empty() else [hard["less"], hard["more"]]
 	return []
 
 
@@ -105,10 +104,13 @@ func _run() -> void:
 	# Nothing open yet: no choice of the level before the run.
 	main.show_hero_select("run")
 	await _wait(0.8)
-	_check(_picker_arrows().is_empty() and main._run_open() == 0, "no level picker before a locomotive is beaten")
+	_check(_picker_arrows(main).is_empty() and main._run_open() == 0, "no level picker before a locomotive is beaten")
 	await _shot("select_closed")
 	_press("Назад")
 	await _wait(0.4)
+	for c in main.overlay.get_children():      # back in the menu of the train
+		main._close_overlay(c)
+	await _wait(0.3)
 
 	# A locomotive of a plain run is beaten: level 1 opens, the line says so.
 	var run := TrainRun.new()
@@ -134,7 +136,7 @@ func _run() -> void:
 	main.show_hero_select("run")
 	await _wait(0.8)
 	await _shot("select_level1")
-	var arrows := _picker_arrows()
+	var arrows := _picker_arrows(main)
 	_check(arrows.size() == 2 and arrows[0].disabled and not arrows[1].disabled, "level 0 is picked, the right arrow is free")
 	arrows[1].pressed.emit()
 	_check(main._run_level() == 1 and arrows[1].disabled and not arrows[0].disabled, "the arrow picks level 1 and stops there")

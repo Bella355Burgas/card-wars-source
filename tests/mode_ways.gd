@@ -9,10 +9,12 @@ var phone := false
 var only := ""
 var main
 var fails := 0
+var CardDB
 
 
 func _initialize() -> void:
 	await process_frame
+	CardDB = load("res://scripts/core/card_db.gd")
 	var args := OS.get_cmdline_user_args()
 	out_dir = args[0]
 	phone = args.size() > 1 and args[1] == "phone"
@@ -153,11 +155,25 @@ func _train() -> void:
 				main.run = null
 				main.show_title()
 			"Новый забег":
-				_say(_button("В путь!") != null, "a guest picks the hero of a run")
+				_say(_button("В путь!") != null and _picker() != null, "a guest picks the hero of a run")
+				await _press("Назад")
+				await _wait(1.0)
+				_say(_button("Поезд дня") != null, "back to the tickets")
+				await _press(name, Vector2(0.4, 0.5))
+				await _wait(1.6)
+				var ps = _picker()
+				await _click(ps._tiles["ice_king"])
+				await _wait(0.6)
+				var ride = ps._ride.scene
+				_say(ps.picks[0].contains("ice_king") and ride.order[ride.home] == "ice_king", "the hero that is picked rides the train")
+				await _shot("train_decks")
+				_say(ps._decks.keys().all(func(d): return not CardDB.is_custom(d)) and not ps._decks.is_empty(), "only ready decks for a run")
+				ps._go_step("hero")
+				await _wait(0.4)
 				await _shot("train_hero")
 				await _press("В путь!")
 				await _wait(1.5)
-				_say(main.run != null and main.run_screen != null, "a guest's run starts")
+				_say(main.run != null and main.run_screen != null and main.run.hero_card == "ice_king", "a guest's run starts with that hero")
 				main.train_menu._close_run_screen()
 				main.run = null
 				main.show_title()

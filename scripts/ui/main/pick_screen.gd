@@ -1,6 +1,6 @@
 extends RefCounted
-## The choice of heroes and decks before a game (hero_select.gd opens it for the modes of TITLES; the
-## train keeps the old window). One window over the menu in the look of the bans
+## The choice of heroes and decks before a game (hero_select.gd opens it) and of the hero of a run: there
+## the train goes by behind the player. One window over the menu in the look of the bans
 ## (rank_draft.gd, its parts are draft_parts.gd): the players at the top, under them every hero as a
 ## whole picture or every deck as a fan of cards, then the ability and «В бой!», after which the
 ## heroes meet (meeting.gd). What the picks mean and how a game starts is in hero_select.gd.
@@ -16,15 +16,17 @@ const DeckTiles = preload("res://scripts/ui/deck_tiles.gd")
 const AILevels = preload("res://scripts/ai/ai_levels.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
 const Parts = preload("res://scripts/ui/main/draft_parts.gd")
+const TrainParts = preload("res://scripts/ui/main/train_parts.gd")
+const TrainRun = preload("res://scripts/train/train_run.gd")
 
 const TITLES := {"ai": "Против ИИ", "hotseat": "На одном устройстве", "aivsai": "ИИ против ИИ",
-	"teams": "2 на 2", "three": "На троих", "net": "Твой герой",
+	"teams": "2 на 2", "three": "На троих", "net": "Твой герой", "run": "Бесконечный поезд",
 	"sandbox": "Песочница", "sandbox_teams": "Песочница 2 на 2", "sandbox_three": "Песочница на троих"}
 const NAMES := {"ai": ["Ты", "ИИ"], "hotseat": ["Игрок 1", "Игрок 2"], "aivsai": ["ИИ 1", "ИИ 2"],
-	"teams": Main.TEAMS_SLOTS, "three": Main.THREE_SLOTS, "net": ["Ты"],
+	"teams": Main.TEAMS_SLOTS, "three": Main.THREE_SLOTS, "net": ["Ты"], "run": ["Ты"],
 	"sandbox": ["Ты", "Соперник"], "sandbox_teams": Main.TEAMS_SLOTS, "sandbox_three": Main.THREE_SLOTS}
 const SHORT := {"ai": ["Ты", "ИИ"], "hotseat": ["1", "2"], "aivsai": ["ИИ 1", "ИИ 2"],
-	"teams": ["Ты", "Соп. 1", "Друг", "Соп. 2"], "three": ["Ты", "Соп. 1", "Соп. 2"], "net": ["Ты"],
+	"teams": ["Ты", "Соп. 1", "Друг", "Соп. 2"], "three": ["Ты", "Соп. 1", "Соп. 2"], "net": ["Ты"], "run": ["Ты"],
 	"sandbox": ["Ты", "Соп."], "sandbox_teams": ["Ты", "Соп. 1", "Друг", "Соп. 2"], "sandbox_three": ["Ты", "Соп. 1", "Соп. 2"]}
 const AI_SEATS := {"ai": [1], "aivsai": [0, 1], "teams": [1, 2, 3], "three": [1, 2]}
 const SIZE := Vector2(1680, 1000)     # the window on a PC (a phone gives it the whole screen)
@@ -39,6 +41,8 @@ var randoms: Array = []
 var active := 0
 var step := "hero"
 var _sand := false                    # the sandbox: every seat is played from here, nothing of it counts
+var _ride: Control = null             # the train of a run
+var _hard := {}                       # its difficulty: {"less", "more": buttons, "name", "text": labels}, {} when none is open
 var _names: Array
 var _ss := {}                         # seats of 2 на 2 and на троих (main.gd seat_state), {} in other modes
 var _levels: Array
@@ -83,6 +87,7 @@ class Seat extends Button:
 	var color := Color.WHITE
 	var nick := ""
 	var on := false
+	var solid := false                # over a picture
 	var deck_btn: Button = null       # a PC: the deck's name, a tap opens the decks
 	var buttons := {}                 # "random", "hero", "who", "level"
 	var _pic := Control.new()
@@ -208,7 +213,7 @@ class Seat extends Button:
 	func _draw() -> void:
 		var r := Rect2(Vector2.ZERO, size)
 		var pts := PaperBox.outline(r, 14.0 if Phone.active else 22.0, 1.0, 9)
-		draw_colored_polygon(pts, Color(0.12, 0.04, 0.12, 0.62 if on else 0.4))
+		draw_colored_polygon(pts, Color(0.12, 0.04, 0.16, 0.86) if solid else Color(0.12, 0.04, 0.12, 0.62 if on else 0.4))
 		pts.append(pts[0])
 		if on:
 			draw_polyline(pts, WoodUI.INK, 8.0 if Phone.active else 11.0, true)
@@ -270,6 +275,8 @@ func open() -> void:
 		var pick: String
 		if _sand:
 			pick = before[i]
+		elif mode == "run":
+			pick = m._run_hero()
 		else:
 			pick = m.my_hero if mode == "net" else (_ss["heroes"][i] if not _ss.is_empty() else m._last_heroes[i])
 		picks.append(h._legal_pick(pick))
@@ -282,6 +289,11 @@ func open() -> void:
 	_bg = Parts.Ground.new()
 	win.add_child(_bg)
 	_bg.sides(ground(mode))
+	if mode == "run":
+		_ride = TrainParts.ride(CardDB.loadout_card(picks[0]))
+		win.add_child(_ride)
+		if m._run_open() > 0:
+			_add_difficulty()
 	for i in _names.size():
 		_add_seat(i)
 	if _names.size() % 2 == 0 and not ph:
@@ -310,7 +322,7 @@ func open() -> void:
 	_back = WoodUI.button("Назад", WoodUI.BACK, 20 if ph else 26, Vector2(110, 58), false)
 	_back.pressed.connect(_leave)
 	win.add_child(_back)
-	_go = WoodUI.button("Готово" if mode == "net" else ("Начать" if _sand else "В бой!"), WoodUI.GO, 26 if ph else 38, Vector2(200, 58), false)
+	_go = WoodUI.button({"net": "Готово", "run": "В путь!"}.get(mode, "Начать" if _sand else "В бой!"), WoodUI.GO, 26 if ph else 38, Vector2(200, 58), false)
 	_go.set_meta("kn_primary", true)              # E presses it (key_nav.gd)
 	_go.pressed.connect(_done)
 	win.add_child(_go)
@@ -339,6 +351,8 @@ static func ground(kind: String) -> Array:
 			return [Main.SLOT_COLORS[0], Main.SLOT_COLORS[3]]
 		"net":                          # only the player's own hero
 			return [Main.SLOT_COLORS[0]]
+		"run":
+			return [TrainParts.NIGHT]
 	return [Main.SLOT_COLORS[0], Main.SLOT_COLORS[1]]
 
 
@@ -346,6 +360,7 @@ func _add_seat(i: int) -> void:
 	var ph := Phone.active
 	var s := Seat.new()
 	s.color = Main.SLOT_COLORS[i]
+	s.solid = mode == "run"
 	s.nick = _nick if i == 0 else ""
 	s.pressed.connect(func():
 		active = i
@@ -379,6 +394,8 @@ func _add_seat(i: int) -> void:
 		if _names.size() > 1 and randoms[i] and not ph:
 			active = (i + 1) % _names.size()
 			step = "hero")
+	if mode == "run":                 # a run has its own hero
+		return
 	add.call("hero", "С героем", WoodUI.ORANGE, func():
 		if CardDB.is_no_hero(picks[i]):
 			picks[i] = h._legal_pick(CardDB.with_hero(picks[i], _last_card.get(i, "")))
@@ -395,6 +412,37 @@ func _add_seat(i: int) -> void:
 		add.call("level", "Средний", Color(0.28, 0.24, 0.34), func():
 			_levels[i] = AILevels.shift(_levels[i], 1)
 			m._save_setting("ai" if _ss.is_empty() else mode, "level_%d" % i, _levels[i]))
+
+
+## "Сложность 3" with arrows over the open levels, under it the penalty this level adds.
+func _add_difficulty() -> void:
+	var ph := Phone.active
+	for id: String in ["less", "more"]:
+		var b := WoodUI.button("◀" if id == "less" else "▶", WoodUI.BLUE, 20 if ph else 24, Vector2(58, 54), false)
+		b.pressed.connect(func():
+			m._save_setting("run", "level", clampi(m._run_level() + (-1 if id == "less" else 1), 0, m._run_open()))
+			UI.sfx("select")
+			_show_difficulty())
+		win.add_child(b)
+		_hard[id] = b
+	for id: String in ["name", "text"]:
+		var l := WoodUI.label("", (19 if ph else 28) if id == "name" else (15 if ph else 19), Color("#ffd84d") if id == "name" else Color.WHITE, 7, null if id == "name" else UI.UI_FONT, false)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		WoodUI.fit_text(l, Phone.FONT_MIN if ph else 13)
+		win.add_child(l)
+		_hard[id] = l
+	_hard["text"].mouse_filter = Control.MOUSE_FILTER_STOP
+	_show_difficulty()
+
+
+func _show_difficulty() -> void:
+	var lv: int = m._run_level()
+	_hard["name"].text = "Сложность %d" % lv
+	_hard["text"].text = TrainRun.difficulty_text(lv) if lv > 0 else "Без штрафов"
+	_hard["text"].tooltip_text = "\n".join(TrainRun.difficulty_lines(lv))
+	_hard["less"].disabled = lv <= 0
+	_hard["more"].disabled = lv >= m._run_open()
 
 
 func _add_pages() -> void:
@@ -451,7 +499,8 @@ func _build_decks() -> void:
 		_deck_grid.remove_child(ch)
 		ch.queue_free()
 	_decks.clear()
-	for d: String in h._deck_choices() + [""]:
+	# A run is played with a ready deck.
+	for d: String in (CardDB.hero_ids() if mode == "run" else h._deck_choices() + [""]):
 		if _shown != "deck":
 			await m.get_tree().process_frame
 		if turn != _build or not is_instance_valid(root) or not is_instance_valid(_deck_grid):
@@ -501,6 +550,10 @@ func _place() -> void:
 	var top := pad if ph else 46.0
 	var n := _seats.size()
 	var head := 74.0 if ph else 178.0
+	var tall := head                     # the players; a run: with the train behind them
+	if _ride != null:
+		tall = 100.0 if ph else 236.0
+		TrainParts.put(_ride, pad, pad, sz.x - pad * 2.0, top + tall - pad)
 	var mid := gap if ph or _vs == null else 84.0       # «VS» between the two sides
 	var w := (sz.x - pad * 2.0 - gap * (n - 1) - (mid - gap)) / n
 	if n == 1:
@@ -510,6 +563,9 @@ func _place() -> void:
 		var s: Seat = _seats[order[slot]]
 		s.size = Vector2(w, head).floor()
 		s.position = Vector2((sz.x - w) * 0.5 if n == 1 else pad + slot * (w + gap) + (mid - gap if slot >= n / 2 else 0.0), top).floor()
+		if _ride != null:
+			s.size.x = 330.0 if ph else 620.0
+			s.position = Vector2(pad + (12.0 if ph else 26.0), top + (tall - head) * 0.5).floor()
 		s.place()
 		if not ph:
 			_place_buttons(s)
@@ -522,7 +578,7 @@ func _place() -> void:
 	_title.reset_size()
 	_title.position = Vector2((sz.x - _title.size.x) * 0.5, -16.0).floor()
 	# The steps; on a phone the picking player's buttons stand beside them.
-	var y := top + head + gap
+	var y := top + tall + gap
 	var th := 58.0 if ph else 54.0
 	var tw := 122.0 if ph else 230.0
 	var tx := pad if ph else sz.x * 0.5 - tw - 6.0
@@ -542,6 +598,14 @@ func _place() -> void:
 					s.buttons[id].position = Vector2(x, y)
 					s.buttons[id].size = Vector2(bw, th)
 					x -= 6.0
+	if not _hard.is_empty():
+		# On a phone between the steps and «Случайно», on a PC at the right.
+		var from := tx + 6.0 if ph else sz.x - pad - 560.0
+		var to := sz.x - pad - (130.0 if ph else 0.0)
+		TrainParts.put(_hard["less"], from, y, 58.0, th)
+		TrainParts.put(_hard["more"], to - 58.0, y, 58.0, th)
+		TrainParts.put(_hard["name"], from + 64.0, y - 1.0, to - from - 128.0, th * 0.54)
+		TrainParts.put(_hard["text"], from + 64.0, y + th * 0.5, to - from - 128.0, th * 0.5)
 	y += th + (4.0 if ph else 8.0)
 	var foot := 78.0 if ph else 112.0
 	var fy := sz.y - pad - foot + (2.0 if ph else 6.0)
@@ -627,7 +691,8 @@ func _refresh() -> void:
 		for id: String in s.buttons:
 			s.buttons[id].visible = (not ph or i == active) and (id != "level" or ai)
 		s.buttons["random"].text = "Вручную" if randoms[i] else "Случайно"
-		s.buttons["hero"].text = "Без героя" if CardDB.is_no_hero(picks[i]) and not randoms[i] else "С героем"
+		if s.buttons.has("hero"):
+			s.buttons["hero"].text = "Без героя" if CardDB.is_no_hero(picks[i]) and not randoms[i] else "С героем"
 		if s.buttons.has("who"):
 			s.buttons["who"].text = "ИИ" if ai else "Человек"
 		if ai:
@@ -635,6 +700,8 @@ func _refresh() -> void:
 			s.buttons["level"].text = ("Бот: " if n == 2 and not ph else "") + String(level["name"])
 			for c in ["font_color", "font_hover_color", "font_pressed_color"]:
 				s.buttons["level"].add_theme_color_override(c, level["color"])
+	if _ride != null and _ride.scene != null and not randoms[0]:
+		_ride.scene.lead(CardDB.loadout_card(picks[0]))
 	for id: String in _tiles:
 		_tiles[id].set_marks(_marks(func(i: int) -> bool: return CardDB.loadout_card(picks[i]) == id))
 	for d: String in _decks:
@@ -789,6 +856,8 @@ func _leave() -> void:
 		h._net_root = null
 	if _sand:
 		m.sandbox_start.show_tables()
+	elif mode == "run":
+		m.open_run()
 	elif mode != "net":
 		m._back_to_play()
 
@@ -796,7 +865,7 @@ func _leave() -> void:
 func _done() -> void:
 	if root.is_queued_for_deletion() or root.mouse_filter == Control.MOUSE_FILTER_IGNORE:
 		return
-	if mode == "net":
+	if mode in ["net", "run"]:
 		m._close_overlay(root)
 		if root == h._net_root:
 			h._net_root = null

@@ -1900,6 +1900,7 @@ class Ride extends Train:
 	var _u := -1.0
 	var _sheets := {}
 	var _asked := {}
+	var home := 0                        # the place of our hero in the order
 	var hops := {}                       # a place that was tapped -> how much of its jump is left
 
 	static func _cut(id: String) -> Array:
@@ -2005,6 +2006,29 @@ class Ride extends Train:
 			o.tex = _sheets[path]
 			o.queue_redraw()
 
+	## Our hero is another one now: it changes places with who rides in the middle, and jumps.
+	func lead(who: String) -> void:
+		if _cut(who).is_empty() or order.is_empty() or (home < order.size() and order[home] == who):
+			return
+		var near := -1
+		for i in cars.size():
+			if number[i] != 1 << 30 and (near < 0 or absf(cars[i][0].position.x - (l + r) * 0.5) < absf(cars[near][0].position.x - (l + r) * 0.5)):
+				near = i
+		var old := order.find(who)
+		if near < 0:
+			if old > 0:
+				order[old] = order[0]
+			order[0] = who
+			return
+		home = posmod(number[near], order.size())
+		if old >= 0:
+			order[old] = order[home]
+		order[home] = who
+		for i in cars.size():
+			if number[i] != 1 << 30 and posmod(number[i], order.size()) in [home, old]:
+				_board(i, number[i])
+		hops[riders[near]["node"]] = 1.0
+
 	## A tap on a rider (a point of the scene): it jumps. False: nobody is there.
 	func poke(at: Vector2) -> bool:
 		for p: Dictionary in riders:
@@ -2041,7 +2065,7 @@ class Ride extends Train:
 			var ph := 0.13 * (n % 7)
 			o.position.y = -1.3 * absf(sway(u, 6.0, ph))
 			o.rotation = 0.007 * sway(u, 6.0, ph + 0.1)
-			if posmod(n, order.size()) == 0:
+			if posmod(n, order.size()) == home:
 				halo.visible = true
 				halo.position = car.position + Vector2(0, -high_car - 14.0)
 				halo.modulate.a = 0.55 + 0.2 * sway(u, 3.0)

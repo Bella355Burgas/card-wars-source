@@ -370,46 +370,6 @@ func _run_level() -> int:
 	return clampi(int(m._load_setting("run", "level", 0)), 0, _run_open())
 
 
-## "Сложность 3" with arrows over the open levels, and the penalty that level adds under it.
-func _difficulty_picker(width := 430) -> Control:
-	var box := HBoxContainer.new()
-	box.add_theme_constant_override("separation", 8)
-	var prev := WoodUI.button("◀", WoodUI.BLUE, 24, Vector2(56, 56))
-	var next := WoodUI.button("▶", WoodUI.BLUE, 24, Vector2(56, 56))
-	var text := VBoxContainer.new()
-	text.add_theme_constant_override("separation", 0)
-	text.custom_minimum_size = Vector2(width, 0)
-	text.mouse_filter = Control.MOUSE_FILTER_STOP
-	var name_l := WoodUI.text("", 30, RunScreen.GOLD, true, 8)
-	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var penalty_l := WoodUI.text("", 22, WoodUI.PAPER, false, 5)
-	penalty_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	penalty_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	penalty_l.custom_minimum_size = Vector2(width, 56)
-	for l: Label in [name_l, penalty_l]:
-		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		text.add_child(l)
-	var refresh := func():
-		var lv := _run_level()
-		name_l.text = "Сложность %d" % lv
-		penalty_l.text = TrainRun.difficulty_text(lv) if lv > 0 else "Без штрафов"
-		text.tooltip_text = "
-".join(TrainRun.difficulty_lines(lv))
-		prev.disabled = lv <= 0
-		next.disabled = lv >= _run_open()
-	for dir in [-1, 1]:
-		var step: int = dir
-		(prev if dir < 0 else next).pressed.connect(func():
-			m._save_setting("run", "level", clampi(_run_level() + step, 0, _run_open()))
-			UI.sfx("select")
-			refresh.call())
-	box.add_child(prev)
-	box.add_child(text)
-	box.add_child(next)
-	refresh.call()
-	return box
-
-
 ## The records of the ordinary runs: the best of all, of the run's deck, of the run's difficulty, and
 ## the open levels. They are all in the game settings.
 func _run_records() -> Dictionary:

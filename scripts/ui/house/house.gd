@@ -2669,7 +2669,7 @@ func _gone(a: HouseAvatar) -> void:
 ##        and our game waits beside them for their turn, 10 s at most.
 ##   The colours: "l" in h_in is the look of our legs (house_limbs.gd: 0..999), h_in to the others and the rows of
 ##        h_room have it.
-##   The television of the store (house_tv.gd): to each one who comes into the store, and to all there when it changes:
+##   LATER, not now (HouseScene.tv_shows is off, the games drop this message): the television of the store (house_tv.gd): to each one who comes into the store, and to all there when it changes:
 ##        <- {"op": "h_tv", "all": [{"c": watch code, "n": [nick, nick]}, ...]}   the matches that go on now between two
 ##           people (never against the AI) and that anybody may watch, a tournament's first; [] when there are none.
 ##           The game shows the first one, by the usual {"op": "watch", "code"} on a link of its own (net.gd), and closes

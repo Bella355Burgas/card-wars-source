@@ -659,6 +659,21 @@ func _tv() -> void:
 	what = "tv"
 	await _wait(0.8)
 	await _rest()
+	_ok("it is only a thing of the picture", h.scene.tv == null)
+	await _tap(Vector2(793.6, 572.0))
+	await _wait(0.1)
+	await _rest()
+	await _shot("tv_thing")
+	_ok("a click on its dark glass: we sit on it", h.is_open() and main.board == null and h.me.walk.end["seat"] == "computer", str(h.me.walk.end))
+	# what waits for later (HouseScene.tv_shows)
+	h.scene.get_script().tv_shows = true
+	h._change("street", "door")
+	await _wait(1.0)
+	await _rest()
+	h._change("store", "door")
+	what = "tv"
+	await _wait(0.8)
+	await _rest()
 	var tv = h.scene.tv
 	_ok("no match: the screen is dark", tv.now_on.is_empty() and tv._on == 0.0 and not tv.hit(tv.middle()))
 	h._play_tape(tv)
@@ -692,6 +707,7 @@ func _tv() -> void:
 ## The same through a server of our own: the list in the store, the television watches by the code, a step is taken back,
 ## then the match ends and the next one comes; out of the store the link is closed.
 func _tv_net() -> void:
+	h.scene.get_script().tv_shows = true
 	what = "tvnet"
 	var Replay = load("res://scripts/core/replay.gd")
 	var d: Dictionary = Replay.read("res://tests/data/house_tv.cwreplay")

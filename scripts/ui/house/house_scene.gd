@@ -53,7 +53,8 @@ var shelby: Shelby = null
 var swing: Swing = null
 var fridge: Fridge = null
 var lift: Lift = null                # Jake in the rooms over the first floor
-var tv: Tv = null                    # the old computer of the store shows a match
+static var tv_shows := false         # the old computer of the store shows matches: off, for a tournament later (HOUSE.md)
+var tv: Tv = null                    # ... then this is its screen; now it is only a thing of the picture to sit on
 var neptr: Neptr = null
 var marcy: Marcy = null              # at the windows, some nights
 var james: James = null              # in the yard, now and then
@@ -173,7 +174,7 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 		cakes = Cakes.new()
 		add_child(cakes)
 		cakes.setup(z_for({"p": Cakes.AT, "g": Cakes.AT.y + 78.0, "z": "over:table"}))
-	if place == "store":
+	if place == "store" and tv_shows:
 		tv = Tv.new()
 		tv.z_index = 1
 		add_child(tv)

@@ -80,6 +80,8 @@ var _leaf: Node2D = null
 var _gap: Node2D = null
 var beyond := Callable()             # the picture of a place, null if it is not loaded yet: what is seen through the door
 const Gram = preload("res://scripts/ui/house/house_gramophone.gd")
+const Cakes = preload("res://scripts/ui/house/house_pancakes.gd")
+var cakes: Node2D = null             # the pancakes on the table of the kitchen
 var gram: Node2D = null              # the gramophone of the living room
 const Die = preload("res://scripts/ui/house/house_die.gd")
 var _die: Node2D = null
@@ -167,6 +169,10 @@ func setup(p_place: String, p_tex: Texture2D, menu: Texture2D) -> void:
 		gram = Gram.new()
 		add_child(gram)
 		gram.setup(TOP)
+	if place == "kitchen":
+		cakes = Cakes.new()
+		add_child(cakes)
+		cakes.setup(z_for({"p": Cakes.AT, "g": Cakes.AT.y + 78.0, "z": "over:table"}))
 	if place == "store":
 		tv = Tv.new()
 		tv.z_index = 1

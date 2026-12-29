@@ -43,6 +43,8 @@ const CALLS := 9.0                   # so long we roll after НЕПТР
 const KNOCKS := 3                    # so often one knocks at the lid of the fridge from inside before it opens
 const ASKS := 12.0                   # so long Jake waits for the answer, then it is the second floor
 const STEPS := ["step1", "step2", "step0", "step3", "step4"]      # the boards of the trunk one stops on, the best first; one player on each
+var _cakes := {"n": 15, "net": false}      # the pancakes that are left; "net": the server counts them
+var _eat_at := -9.0                  # not before that we take the next one
 var _by_trunk := false              # all of them are taken: we stand on the floor before the trunk, the arrows ask up or down there
 var _lands := false                  # ... and have just come: aside from those who stand there
 const SEND_EVERY := 0.3              # seconds between two messages about where we go: the last one goes
@@ -753,6 +755,8 @@ func _input(e: InputEvent) -> void:
 			if me.visible and me.hit(at, 44.0 * _unit()):
 				_ask_me()                # under the cloud one can only say something
 			return
+		if _eat_click(at):
+			return
 		var who := _other_at(at)
 		if me.visible and not busy and (pet.on_held(at) or pet.mine() and me.hit(at, 44.0 * _unit())):
 			_ask_pet()
@@ -802,6 +806,8 @@ func _input(e: InputEvent) -> void:
 		return
 	if _watching():
 		return
+	if _eat_click(at):
+		return
 	if _throw(at):
 		return
 	if scene.tree != null and scene.arrow_hit(at) == "" and scene.tree.click(at):
@@ -842,6 +848,88 @@ func _input(e: InputEvent) -> void:
 		_let_go(me)                      # who is led by the hand pulls it away and runs off, who sits on a head jumps off
 		play.quit(me, true)
 	go(goal)
+
+
+## The pancakes: who sits on the sofa of the kitchen takes one from the pile. False: that was not meant.
+func _eat_click(at: Vector2) -> bool:
+	if scene.cakes == null or not scene.cakes.hit(at, 10.0 * _unit() if TouchInput.finger else 2.0) or not _at_pile(me) or busy or not me.visible:
+		return false
+	if _cakes["n"] <= 0 or me.eats(clock) or clock < _eat_at or not me.deed.is_empty() or play.locked(me) or not pet.hands_free():
+		return true
+	_eat_at = clock + 1.2
+	if not me.walk.end["seat"] in Scene.Cakes.NEAR:
+		_let_go(me, true)                # one goes for it alone
+	if _cakes["net"] and _joined:
+		_send({"op": "h_eat"})
+	else:
+		_eats(me, _cakes["n"] - 1)
+		if _cakes["n"] == 0:
+			_cakes["new"] = me.limbs.eat_at + Scene.Cakes.EAT + 0.6
+	return true
+
+
+func _at_pile(a: HouseAvatar) -> bool:
+	return place == "kitchen" and a.walk != null and a.walk.exit == "" and a.walk.end["seat"].begins_with("sofa") and not a.moving(clock) and a.on_head == null
+
+
+## Somebody has taken one, now so many are left. In our picture they may still be on their way to the sofa.
+func _eats(a: HouseAvatar, left: int) -> void:
+	_cakes["n"] = left
+	if scene.cakes == null:
+		return
+	if a == null:
+		return
+	if _at_pile(a):
+		_takes(a)
+	else:
+		a.set_meta("eats", clock)
+
+
+func _takes(a: HouseAvatar) -> void:
+	var seat: String = a.walk.end["seat"]
+	a.eat(clock, scene.cakes.top(), null if seat in Scene.Cakes.NEAR else Walk.fetch(place, seat), clock)
+
+
+func _cakes_tick() -> void:
+	if scene.cakes == null:
+		return
+	if _cakes.has("new") and _here().any(func(x): return x.eats(clock)):
+		_cakes["new"] = clock + 0.6      # they are eaten first
+	if _cakes.get("new", INF) <= clock:
+		_cakes.erase("new")
+		_new_cakes()
+	for a: HouseAvatar in _here():
+		if a.has_meta("eats") and (_at_pile(a) or clock - a.get_meta("eats") > 3.0):
+			a.remove_meta("eats")
+			if _at_pile(a):
+				_takes(a)
+	if scene.cakes.coming:
+		return
+	# those that somebody is on the way to lie there yet
+	var lie := mini(Scene.Cakes.ALL, _cakes["n"] + _here().filter(func(x): return x.eats(clock) and clock < x.cake_at).size())
+	if lie < scene.cakes.left:
+		UI.sfx("card", 0.08, -10.0)
+	scene.cakes.put(lie)
+
+
+## The last one is eaten: Finn brings a new pile. It counts from the moment it is on the table.
+func _new_cakes() -> void:
+	_cakes["n"] = Scene.Cakes.ALL
+	_eat_at = clock + Scene.Cakes.LANDS
+	if scene.cakes == null:
+		return
+	var on: Node2D = scene.cakes
+	on.brings(root, func(): return world.transform * on.AT, func(): return world.transform.get_scale().x, _finn_says)
+
+
+func _finn_says(what: String) -> void:
+	match what:
+		"up", "throw":
+			UI.sfx("floop", 0.05, -8.0)
+		"laugh":
+			_sound("res://assets/sfx/voices/finn/%s.ogg" % Scene.Cakes.VOICES.pick_random(), -4.0, true)
+		"lands":
+			UI.sfx("land", 0.05, -4.0)
 
 
 ## To the gramophone, for the next song; while another one turns it we come and look.
@@ -1317,6 +1405,8 @@ func _point() -> void:
 	if top == null:
 		if scene.tree != null and scene.tree.hand(at):
 			hand = true
+		if scene.cakes != null and scene.cakes.hit(at) and _at_pile(me):
+			hand = true
 		if scene.on_bmo(at) or scene.neptr.hit(at) or scene.gram != null and scene.gram.hit(at):
 			hand = true
 		for e: Dictionary in scene.data["exits"]:
@@ -1344,6 +1434,8 @@ func _point() -> void:
 	if id != _hover_exit:
 		_hover_exit = id
 		scene.hover(id)
+	if scene.cakes != null:
+		scene.cakes.light(not TouchInput.finger and _cakes["n"] > 0 and _at_pile(me) and not me.eats(clock) and scene.cakes.hit(at))
 	if scene.gram != null:
 		scene.gram.light(top == null and not _watching() and not TouchInput.finger and scene.gram.hit(at))
 
@@ -2492,6 +2584,14 @@ func _gone(a: HouseAvatar) -> void:
 ##        When the first one comes into an empty place where the snail or Shelby is by its clock, it does not stand in the middle
 ##        of the floor: both messages then have "out": true, it comes out of its hiding place "ms" ago (the snail: in "w" ms to
 ##        where its clock stands; Shelby: its visit there begins anew). The snail does so too when who had it is gone.
+##   -> {"op": "h_eat"}   from the sofa of the kitchen: one of the pancakes on the table (house_pancakes.gd), there are 15
+##        <- to all in the kitchen, us too: {"op": "h_eat", "nick", "n": how many are left}
+##        From "sofa6" and "sofa7" one reaches the plate. From the others one gets up, goes to it over the table and comes back,
+##        all games show that by themselves from this "h_eat": for the server the player sits there all the time, and eats
+##        FETCH later (tests/house_room.gd: 3 s; "ms ago" is less than 0 till then).
+##        When the last one is taken, EAT (8.9 s) and a little later: <- to all there {"op": "h_eat", "new": true, "n": 15}: Finn
+##        brings a new pile. h_room of the kitchen has "cakes": [how many are left, {nick: ms ago, who still eats}]. A server that
+##        does not know this has no "cakes" there, then each game counts its own.
 ##   -> {"op": "h_pie"}   we have pushed him   <- to all there, us too: {"op": "h_pie", "nick"}: he bakes one for us,
 ##        not more often than once in PIE there.
 ##   The die ("i": "die") is thrown by the server at every h_go to it: the others get "n" (1..100) in that h_go, we get
@@ -2726,6 +2826,17 @@ func on_server(d: Dictionary) -> void:
 			var ice = d.get("ice")
 			if ice is Array and ice.size() == 2:
 				_store = {"n": clampi(int(ice[0]), 0, ICE_ALL), "at": clock - float(ice[1]) * 0.001}
+			if place == "kitchen":
+				var cakes_ = d.get("cakes")
+				_cakes["net"] = cakes_ is Array and cakes_.size() == 2 and cakes_[1] is Dictionary
+				if _cakes["net"] and scene.cakes != null:
+					_cakes.erase("new")
+					_cakes["n"] = clampi(int(cakes_[0]), 0, Scene.Cakes.ALL)
+					scene.cakes.put(_cakes["n"])
+					for who: String in cakes_[1]:
+						var a = _who(who.to_lower())
+						if a != null and _at_pile(a) and not a.eats(clock):
+							a.eat(clock - float(cakes_[1][who]) * 0.001, scene.cakes.top())
 			# he is upstairs with somebody who went before we came
 			var gone_ = d.get("jake")
 			if gone_ is Array and gone_.size() == 2 and int(gone_[0]) in [1, 2, 3, 4] and not _rides(me):
@@ -2897,6 +3008,12 @@ func on_server(d: Dictionary) -> void:
 			pet.on_server(d)
 		"h_shelby":
 			worm.on_server(d)
+		"h_eat":
+			if place == "kitchen" and _cakes["net"]:
+				if d.get("new") == true:
+					_new_cakes()
+				else:
+					_eats(_who(nick.to_lower()), clampi(int(d.get("n", 0)), 0, Scene.Cakes.ALL))
 		"h_pie":
 			var a: HouseAvatar = me if nick.to_lower() == me.nick.to_lower() else others.get(nick.to_lower())
 			if a != null and a.place == place:
@@ -3389,6 +3506,7 @@ class Ticker extends Node:
 		h._flush()
 		h._line(delta)
 		h._cranks(delta)
+		h._cakes_tick()
 		h._over_all(delta)
 		h._to_neptr()
 		h._to_hand()

@@ -606,6 +606,8 @@ func _show(a: HouseAvatar, b: HouseAvatar, v: Array, won: int, loud: float) -> v
 	var out := Limbs.SHAKE * 3.0 + 0.04
 	var over := func(x: HouseAvatar) -> Vector2: return x.position - Vector2(0, d * 1.62)
 	_later(out, func():
+		if not is_instance_valid(a) or not is_instance_valid(b):
+			return                       # one of them has gone out of the game meanwhile
 		if not a.deed.get("k", "") == "game" and not b.deed.get("k", "") == "game":
 			return
 		UI.sfx("chip", 0.05, loud)
@@ -687,6 +689,8 @@ func _show(a: HouseAvatar, b: HouseAvatar, v: Array, won: int, loud: float) -> v
 			lose.queue_free()))
 	if won != 0:
 		_later(Limbs.ENDS + Limbs.FELL, func():
+			if not is_instance_valid(a) or not is_instance_valid(b):
+				return
 			var x: HouseAvatar = b if won > 0 else a
 			if x.deed.get("k", "") == "game":
 				UI.sfx("land", 0.05, loud)

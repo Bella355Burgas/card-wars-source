@@ -50,6 +50,12 @@ var _fire: Node2D = null             # on its behind
 var _rear := Vector2.INF              # ... its behind: to the side in the picture, and away from us (1) or to us (-1)
 var _cools := -99.0                  # ... it has stopped running then
 var toss := 0.0                      # the die throws it up (house_die.gd)
+var _food: Node2D = null             # the pancake it eats (house_pancakes.gd)
+var _bitten := 0
+var cake_from := Vector2.ZERO         # ... from there, at that moment
+var cake_at := 0.0
+var _fetch_at := 0.0
+var _fetch = null                    # its way over the table to the plate and back
 var held = null                      # the snail (house_pet.gd)
 var worm = null                      # Shelby on its head (house_worm.gd)
 var rain_at := -99.0                 # the die has brought it a cloud then (house_fate.gd)
@@ -168,6 +174,87 @@ func throws(now: float, at: Vector2) -> void:
 	limbs.throw_x = 1.0 if at.x >= position.x else -1.0
 	limbs.idle = ""
 	_still = false
+
+
+## It takes a pancake: that comes from `from`, a point of the picture. `at`: when it has taken it.
+## `now` with a way (house_walk.gd fetch): it goes to the plate for it first.
+func eat(at: float, from: Vector2, way = null, now := 0.0) -> void:
+	_eaten()
+	if way != null:
+		start(way, now)
+		at = now + way.length - Limbs.Cakes.TAKE
+	_fetch = way
+	_fetch_at = walk_at
+	limbs.eat_at = at
+	limbs.eat_to = (from - position) / d
+	limbs.idle = ""
+	cake_from = from
+	cake_at = at + 0.25 if way == null else now + way.takes() + 0.35
+	_bitten = 0
+	var food := Node2D.new()
+	food.draw.connect(func(): Limbs.Cakes.show_one(food, _bitten))
+	_food = food
+	add_child(food)
+	_still = false
+
+
+func eats(now: float) -> bool:
+	if _fetch != null and _fetch == walk and walk_at != _fetch_at:
+		# it goes slower than its plan (house.gd): it has the pancake that much later
+		cake_at += walk_at - _fetch_at
+		limbs.eat_at += walk_at - _fetch_at
+		_fetch_at = walk_at
+	return _food != null and now - limbs.eat_at < Limbs.Cakes.EAT
+
+
+func _eaten() -> void:
+	limbs.eat_at = -99.0
+	if _food != null:
+		_food.queue_free()
+		_food = null
+
+
+func _tick_food(now: float, edge: Vector2) -> void:
+	var u := now - limbs.eat_at
+	if u >= Limbs.Cakes.EAT or moving(now) and walk != _fetch or walk.end["seat"] == "" or not deed.is_empty():
+		if u < Limbs.Cakes.EAT and now >= cake_at:
+			_crumbs(8)
+		_eaten()
+		return
+	var hands_: Vector2 = (limbs.hand_at(true) + limbs.hand_at(false)) * 0.5 - Vector2(0, d * 0.05)
+	var k := smoothstep(0.0, 0.5, now - cake_at)
+	_food.visible = now >= cake_at
+	_food.position = (cake_from - position).lerp(hands_, k) - Vector2(0, d * 0.35 * 4.0 * k * (1.0 - k))
+	# as big as they lie on the plate, all the time; there it is seen from the side
+	_food.scale = Vector2.ONE * Limbs.Cakes.WIDE.x / 50.0 * Vector2(1.0, lerpf(Limbs.Cakes.WIDE.y / Limbs.Cakes.WIDE.x, 1.0, k))
+	# off the table: before it
+	_food.z_as_relative = k > 0.7
+	_food.z_index = 0 if k > 0.7 or scene == null or scene.cakes == null else scene.cakes.z_index + 1
+	var n: int = Limbs.Cakes.bites(u)
+	if n != _bitten:
+		_bitten = n
+		_food.queue_redraw()
+		_crumbs(5)
+
+
+func _crumbs(n: int) -> void:
+	var bits := CPUParticles2D.new()
+	bits.one_shot = true
+	bits.explosiveness = 0.9
+	bits.amount = n
+	bits.lifetime = 0.55
+	bits.direction = Vector2(0, -1)
+	bits.spread = 70.0
+	bits.position = _food.position - Vector2(0, d * 0.12)
+	bits.gravity = Vector2(0, d * 7.0)
+	bits.initial_velocity_min = d * 0.5
+	bits.initial_velocity_max = d * 1.4
+	bits.scale_amount_min = d * 0.022
+	bits.scale_amount_max = d * 0.045
+	bits.color = Color8(224, 154, 74)
+	add_child(bits)
+	bits.emitting = true
+	bits.finished.connect(bits.queue_free)
 
 
 ## Where the ice in its hands is in the picture.
@@ -564,7 +651,7 @@ func tick(now: float) -> void:
 		_still = false
 	if on_head != null and not is_instance_valid(on_head):
 		on_head = null
-	if hand_to != null and hand_to.moving(now) or on_head != null and not on_head._still or not deed.is_empty() or held != null or worm != null or now - limbs.lay_at < 1.2 or lays(now) > 0.0 or now - _cools < 3.0 or carries != null and is_instance_valid(carries) and now - carries.head_at < Limbs.UP + 0.4:
+	if hand_to != null and hand_to.moving(now) or on_head != null and not on_head._still or not deed.is_empty() or held != null or worm != null or _food != null or now - limbs.lay_at < 1.2 or lays(now) > 0.0 or now - _cools < 3.0 or carries != null and is_instance_valid(carries) and now - carries.head_at < Limbs.UP + 0.4:
 		_still = false
 	if DEEDS.has(deed.get("k")) and now - deed["at"] > DEEDS[deed["k"]]:
 		deed = {}
@@ -613,6 +700,8 @@ func tick(now: float) -> void:
 		held.tick_held(now, limbs.snail_side, limbs.snail_high(now))
 		if not limbs.snail and (now - limbs.lay_at >= Limbs.LAID or moving(now) or not deed.is_empty()):
 			unhold()
+	if _food != null:
+		_tick_food(now, pose.get("edge", Vector2.ZERO))
 	squash *= 0.4
 	k *= Limbs.BALL
 	# the step to another one and back
@@ -768,6 +857,8 @@ func pace() -> float:
 	var most := 1.0
 	if walk != null and walk.rolls(_t):
 		most = Limbs.pace(walk, _t) if held == null else Limbs.CAREFUL
+		if _food != null and _clock >= cake_at:
+			most *= 0.7                  # with the big pancake in its hands
 	return most * minf(lerpf(SLOW, 1.0, smoothstep(THAW * 0.55, THAW * 0.95, now - _frozen_at)), lerpf(SLOW, 1.0, smoothstep(4.0, 6.6, now - _pied_at)))
 
 

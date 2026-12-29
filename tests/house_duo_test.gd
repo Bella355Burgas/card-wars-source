@@ -60,6 +60,29 @@ func _bmo() -> void:
 			await _wait(2.0)
 
 
+## Both sit on the sofa and eat; one takes all the rest; Finn brings a new pile to both of them.
+func _cakes(f) -> void:
+	var first: bool = OS.get_cmdline_user_args().has("--does")
+	await _until(func(): return not h.busy and not h.me.moving(h.clock), 10.0)
+	h.go({"k": "seat", "id": "sofa6" if first else "sofa4"})
+	_ok("both on the sofa", await _until(func(): return h._at_pile(h.me) and h._at_pile(f), 20.0), "%s %s" % [h.me.walk.end, f.walk.end])
+	_ok("the server counts them", h._cakes["net"])
+	await _wait(1.0)
+	h._eat_click(h.scene.cakes.AT)
+	_ok("we both eat, both see it", await _until(func(): return h.me.eats(h.clock) and f.eats(h.clock), 4.0))
+	await _wait(3.0)
+	_ok("two are gone", h.scene.cakes.left == 13, str(h.scene.cakes.left))
+	if first:
+		await _wait(1.0)
+		while h.scene.cakes.left > 0:
+			main.social.send_house({"op": "h_eat"})
+			await _wait(1.2)
+	_ok("all gone", await _until(func(): return h.scene.cakes.left == 0, 30.0), str(h.scene.cakes.left))
+	_ok("Finn for both", await _until(func(): return is_instance_valid(h.scene.cakes._finn), 14.0))
+	_ok("a new pile for both", await _until(func(): return h.scene.cakes.left == 15, 5.0))
+	await _wait(2.0)
+
+
 func _run() -> void:
 	await _wait(0.5)
 	h = main.house
@@ -114,6 +137,11 @@ func _run() -> void:
 	_ok("Пупырка sits there", await _until(func(): return h.others.has("пупырка") and h.others["пупырка"].walk != null and h.others["пупырка"].walk.end["seat"] == "sofa2" and h.others["пупырка"].tex != null, 25.0))
 	await _until(func(): return h.others[other].tex != null, 5.0)
 	_ok("the face of the friend", h.others[other].tex != null)
+	if OS.get_cmdline_user_args().has("--cakes"):
+		await _cakes(h.others[other])
+		print("fails=%d" % fails)
+		quit()
+		return
 	if OS.get_cmdline_user_args().has("--does"):
 		var p = h.others["пупырка"]
 		_asks("game", p)

@@ -28,6 +28,11 @@ const ICE := 800                     # ms between two pieces of ice
 const ICE_ALL := 8                   # pieces in the fridge, and so many one may throw in a row
 const ICE_REST := 30000              # ms: the empty box is full again; who has thrown all of theirs waits as long
 var bats := 0.3                    # so many of those at a player Jake bats back, sitting or standing
+const CAKES := 15                    # pancakes in a pile (house_pancakes.gd: ALL, EAT, LANDS)
+const EAT := 8900
+const PILE := 2550
+const FETCH := 3000                  # who does not sit at the plate goes for it (house_walk.gd fetch)
+const NEAR := ["sofa6", "sofa7"]
 const COLD := "cold"                 # in the fridge: there is room for all
 const LINES := ["jake", "swing"]     # one after another: the server gives the numbers
 const AWAY := [0, 6300, 9750, 13200, 13200]      # ms Jake is upstairs with somebody, by the floor (house_jake.gd: gone)
@@ -49,6 +54,8 @@ var line := 0
 var jake := {"f": 0, "at": 0}        # the last ride: the floor and when
 var neptr := {"n": -1, "p": ["", "", ""], "pie": {}}      # the stay and his places: before, now, next ("": not picked yet)
 var unix := func() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
+var cakes := CAKES                   # the pancakes on the table of the kitchen
+var new_pile := -PILE                # when Finn has begun to bring the last pile, or will
 var store := {"n": ICE_ALL, "at": -ICE_REST}      # the ice after the last throw, and when that was
 var clouds := {}                     # nick -> when their cloud came; it stays when they leave
 const MOST := 50                     # jumps on the die in a row, then it is the turn of another one
@@ -214,6 +221,14 @@ func handle(nick: String, d: Dictionary, now: int) -> void:
 				_tell(nick, _pair(led))
 		"h_act":
 			_act(nick, d, now)
+		"h_eat":
+			if p["p"] == "kitchen" and p["at"].get("k", "") == "seat" and str(p["at"]["i"]).begins_with("sofa") and cakes > 0 and now >= new_pile + PILE and now - int(p.get("ate", -EAT)) > 1000 and not _apart(nick, now):
+				p["ate"] = now + (0 if str(p["at"]["i"]) in NEAR else FETCH)
+				cakes -= 1
+				if cakes == 0:
+					for who: String in players:
+						new_pile = maxi(new_pile, int(players[who].get("ate", -EAT)) + EAT + 600)
+				_all_in("kitchen", {"op": "h_eat", "nick": nick, "n": cakes})
 		"h_pie":
 			if now - int(neptr["pie"].get(p["p"], -PIE)) >= PIE:
 				neptr["pie"][p["p"]] = now
@@ -256,6 +271,11 @@ func _room(nick: String, now: int) -> Dictionary:
 		room["v"] = king_says
 	if place == "kitchen":
 		room["ice"] = [store["n"], now - int(store["at"])]
+		var eat := {}
+		for who: String in players:
+			if now - int(players[who].get("ate", -EAT)) < EAT and players[who]["p"] == place:
+				eat[who] = now - int(players[who]["ate"])
+		room["cakes"] = [cakes, eat]
 	var pairs := []
 	for led: String in hands:
 		if [led, hands[led]].any(func(o): return players.has(o) and players[o]["p"] == place):
@@ -637,6 +657,9 @@ func tick(now: int) -> void:
 			leave(nick)
 		elif players[nick].has("come") and now - int(players[nick]["in"]) >= ENTER:
 			handle(nick, players[nick]["come"], now)
+	if cakes == 0 and now >= new_pile:
+		cakes = CAKES
+		_all_in("kitchen", {"op": "h_eat", "new": true, "n": CAKES})
 	if _breaks_at >= 0 and now >= _breaks_at:
 		_breaks(now)
 	if not players.is_empty() and _neptr_goes():
@@ -646,6 +669,12 @@ func tick(now: int) -> void:
 	for nick: String in players:
 		if not players[nick]["wait"].is_empty():
 			_go(nick, now)
+
+
+func _all_in(place: String, d: Dictionary) -> void:
+	for nick: String in players:
+		if players[nick]["p"] == place:
+			send.call(nick, d)
 
 
 func _go(nick: String, now: int) -> void:

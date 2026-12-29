@@ -6,6 +6,7 @@ extends RefCounted
 ## All is made in sizes of the avatar round its foot point, for this moment of the way; it is drawn only while the
 ## avatar moves (nothing runs when it stands still), so it costs what a moving avatar costs anyway.
 
+const Cakes = preload("res://scripts/ui/house/house_pancakes.gd")
 const BALL := 0.74                   # the round one is so much smaller, the legs take the rest
 const HALF := BALL * 0.5
 const STAND := 0.64                  # the middle of the ball over the floor
@@ -68,6 +69,8 @@ var lay_at := -9.0                   # since then it puts it down
 var stroke_at := -9.0
 var stroke_until := -9.0
 var one_arm := -1                    # it throws with this one now (0 left, 1 right), -1: not with one
+var eat_at := -99.0                   # it eats a pancake since then (house_pancakes.gd)
+var eat_to := Vector2(0.6, 0.0)      # ... there is the pile, from its foot point, in sizes of it
 var idle := ""                       # what it does of boredom, since then
 var idle_at := -99.0
 var gold := false                    # the ring of ours
@@ -332,6 +335,8 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 	elif kind in ["ride", "lift"]:
 		p = _sit(-0.35)
 		p["hand"] = [Vector2(-0.46, -0.72 + 0.05 * sin(now * 6.0)), Vector2(0.46, -0.72 - 0.05 * sin(now * 6.0))]
+	elif kind == "take":
+		pass                             # it stands at the plate: _brings
 	elif kind != "" or a.sits:
 		p = _sit()
 	elif not going:
@@ -392,6 +397,11 @@ func tick(a, s: Dictionary, t: float, now: float, squash: float) -> Dictionary:
 	var half := HALF
 	# it gives in the knees, the ball itself only a little
 	p["mid"].y += squash * 0.55
+	if a.eats(now):
+		if going:
+			_brings(p, a, now, t - l["t"] if kind == "take" else -1.0, d)
+		elif p.has("sits"):
+			_eats(p, now - eat_at, Cakes.WIDE.x / d)
 	if now < waves_until and kind != "swing":
 		var u := minf(1.0, (waves_until - now) * 4.0)
 		p["hand"][1] = (p["hand"][1] as Vector2).lerp(p["mid"] + Vector2(0.5 + 0.1 * sin(now * 13.0), -0.36), u)
@@ -1272,6 +1282,52 @@ func _throw(p: Dictionary, u: float) -> void:
 	p["fore"] = [0] if u < 0.3 else [0, 1] if u < 0.57 else [1 if throw_x > 0.0 else 0]
 	p["behind"] = true
 	p["two"] = true
+
+
+## On its way over the table: at the plate (`u` seconds there, -1: not there) it bends down to the pile, then it carries the
+## pancake before it in both hands, on foot and in the jump back to its seat.
+func _brings(p: Dictionary, a, now: float, u: float, d: float) -> void:
+	var has := smoothstep(0.1, 0.45, now - a.cake_at)
+	if u >= 0.0:
+		var far := smoothstep(0.0, 0.3, u) * (1.0 - has)
+		var to: Vector2 = (a.cake_from - a.position) / d
+		var near := 1 if to.x > 0.0 else 0
+		p["mid"] += Vector2(0.08 * signf(to.x), 0.04) * far
+		p["turn"] += 0.16 * signf(to.x) * far
+		p["yaw"] = lerpf(p["yaw"], 0.5 * signf(to.x), far)
+		p["hand"][near] = (p["hand"][near] as Vector2).lerp(to, far)
+	elif now < a.cake_at:
+		return
+	else:
+		# the pancake is nearly as big as itself: it waddles from one foot to the other and leans back under it
+		var sway := sin((now - a.cake_at) * 9.0) * has
+		p["mid"] += Vector2(0.07 * sway, -0.03 * absf(sway))
+		p["turn"] += 0.2 * sway - 0.06 * signf(p["yaw"]) * has
+	for i in 2:
+		var side := i * 2.0 - 1.0
+		p["hand"][i] = (p["hand"][i] as Vector2).lerp(p["mid"] + Vector2(side * Cakes.WIDE.x / d * 0.9, 0.24), has)
+		p["elbow"][i] = lerpf(p["elbow"][i], side * 0.09, has)
+	p["fore"] = [0, 1]
+
+
+## It reaches for the pile, then holds the pancake in both hands: to the mouth, a bite, down again, and chews.
+func _eats(p: Dictionary, u: float, wide: float) -> void:
+	var far := smoothstep(0.0, 0.28, u) * (1.0 - smoothstep(0.42, 0.8, u))
+	var has := smoothstep(0.42, 0.8, u) * (1.0 - smoothstep(Cakes.EAT - 0.35, Cakes.EAT, u))
+	var up := Cakes.at_mouth(u)
+	var eat_side := signf(eat_to.x) if eat_to.x != 0.0 else 1.0
+	var near := 1 if eat_side > 0.0 else 0
+	var chew := sin(u * 15.0) * 0.012 * (1.0 - up) * has
+	p["mid"] += Vector2(0.05 * eat_side * far, chew + 0.02 * up)
+	p["turn"] += 0.1 * eat_side * far + 0.05 * up * p.get("look", 0.3)
+	for i in 2:
+		var side := i * 2.0 - 1.0
+		var holds: Vector2 = p["mid"] + Vector2(side * wide * 0.9, lerpf(0.32, 0.19, up))
+		p["hand"][i] = (p["hand"][i] as Vector2).lerp(holds, has)
+		p["elbow"][i] = lerpf(p["elbow"][i], side * 0.09, has)
+	p["hand"][near] = (p["hand"][near] as Vector2).lerp(eat_to, far)
+	if u > 0.35:
+		p["fore"] = [0, 1]
 
 
 ## How far it leans while it throws with one arm: down for the snow, back, forward.

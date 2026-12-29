@@ -272,6 +272,7 @@ func _seats() -> void:
 				h._to_bed("sit")
 				await _rest()
 			_ok("%s: sits on %s" % [place, s["id"]], h.me.walk.end["seat"] == s["id"] and h.me.position.distance_to(s["at"]) < 1.0, str(h.me.walk.end))
+			await _until(func(): return not h.fate.rolls(h.me) and not h.fate.holds(h.me), 12.0)      # the die: first the number
 		for zone: String in Places.ALL[place]["zones"]:
 			if zone == "floor" or Places.ALL[place]["zones"][zone].has("hidden"):
 				continue

@@ -63,6 +63,7 @@ func _run() -> void:
 	for n in range(int(_arg("from", "1")), int(_arg("to", "1")) + 1):
 		await _evening(n)
 	print("SIM %d s of the house in %d s, did %s" % [T, (Time.get_ticks_msec() - t0) / 1000, done_])
+	print("SIM cakes left ", room.cakes, ", last pile at ", room.new_pile)
 	print("SIM found %s" % count)
 	print("fails=%d" % count.size())
 	quit(0)
@@ -70,6 +71,8 @@ func _run() -> void:
 
 func _new_room() -> void:
 	room = Room.new()
+	if OS.get_cmdline_user_args().has("--few"):
+		room.cakes = 4
 	room.avatar = func(_n): return ""
 	room.unix = func() -> int: return int(h.pet.unix() * 1000.0)
 	room.send = func(nick: String, d: Dictionary): post(nick, d.duplicate(true), false)
@@ -153,6 +156,13 @@ func _seen(g: String):
 
 func _any_goal(place: String) -> Dictionary:
 	var data: Dictionary = h.Places.ALL[place]
+	if place == "kitchen" and OS.get_cmdline_user_args().has("--table"):
+		# all of them round the table and on it
+		if randf() < 0.5:
+			return {"op": "h_go", "k": "seat", "i": "sofa%d" % randi_range(1, 7)}
+		var on: PackedVector2Array = Walk._net(place, "table")["free"]
+		var q := on[randi() % on.size()]
+		return {"op": "h_go", "k": "go", "z": "table", "x": int(q.x), "y": int(q.y)}
 	if randf() < 0.4:
 		return {"op": "h_go", "k": "seat", "i": data["seats"].filter(func(s): return not s.has("hidden")).pick_random()["id"]}
 	var zone: String = "floor" if randf() < 0.7 else data["zones"].keys().pick_random()
@@ -234,6 +244,8 @@ func _follow(g: String) -> void:
 		ghosts[g]["at"] = T + 2.0
 		return
 	for one: Dictionary in h.play.games:
+		if not is_instance_valid(one["a"]) or not is_instance_valid(one["b"]):
+			continue                     # gone in this frame
 		if one["a"].nick == g and not one["ready"] and h.clock - one["at"] > 0.6 and T > one.get("ghost", 0.0) and _seen(g) != null and one["b"].walk != null and h._gap(one["a"], one["b"]) > 2.3 and not one["b"].moving(h.clock):
 			one["ghost"] = T + 1.0
 			post(g, _op(h._beside({"k": "seat", "id": one["b"].walk.end["seat"]} if h.play.at_table(one["b"]) else {"k": "go", "zone": one["b"].walk.end["zone"], "p": one["b"].walk.end["p"]}, one["b"], one["a"]), true), true)
@@ -284,6 +296,10 @@ func _ghost(g: String) -> void:
 				post(g, {"op": "h_hand", "to": s["to"]} if what_ == "hold" else {"op": "h_hand", "to": s["to"], "h": true} if what_ == "head" else {"op": "h_act", "k": what_, "to": s["to"]}, true)
 		else:
 			s["at"] = T + 0.2
+		return
+	if place == "kitchen" and str(room.players[g]["at"].get("i", "")).begins_with("sofa") and randf() < 0.4:
+		post(g, {"op": "h_eat"}, true)
+		done_["eat"] = done_.get("eat", 0) + 1
 		return
 	if luck < 0.5:
 		# often two or three of them want the same one at the same moment
@@ -351,7 +367,10 @@ func _me() -> void:
 		if not g.is_empty() and not g["mine"]:
 			h.play._pick(g, randi_range(1, 3))
 			return
-	if luck < 0.45 and not here.is_empty():
+	if h.place == "kitchen" and h._at_pile(h.me) and randf() < 0.4:
+		done_["я eat"] = done_.get("я eat", 0) + 1
+		h._eat_click(h.scene.cakes.AT)
+	elif luck < 0.45 and not here.is_empty():
 		var a = here.pick_random()
 		var all: Array = h.play.can(a).filter(func(x): return x != "loose")
 		if h.me.sits or h.me.scared or h.play.locked(h.me) or all.is_empty():
@@ -443,6 +462,12 @@ func _look() -> void:
 		_sure("улитка и рука:" + n, a == h.me and a.held != null and a.limbs.snail and (a.hand_to != null or k != "" or on != null), 1.6, func(): return "рука %s, делает %s" % [a.hand_to, k])
 		held += int(a.held != null)
 		worms += int(a.worm != null)
+		if h.scene.cakes != null and on == null and a.walk.end["zone"] == "table" and a.walk.end["seat"] == "" and (not goes or a.walk.rolls(h.clock - a.walk_at)):
+			var off: Vector2 = (a.position - h.scene.cakes.AT) / Vector2(24.0 + a.d * 0.15, 13.0)
+			_sure("стоит в блинах:" + n, off.length() < 1.0, 0.0, func(): return "%s %s %s" % [a.position, a.walk.end, k])
+		if h.scene.cakes != null:
+			_sure("ест не за столом:" + n, a.eats(h.clock) and (goes and a.walk != a._fetch or not a.walk.end["seat"].begins_with("sofa")), 0.1, func(): return str(a.walk.end))
+			done_["ели"] = maxi(done_.get("ели", 0), all.filter(func(x): return x.eats(h.clock)).size())
 		_sure("не виден:" + n, not a.visible, 5.0, func(): return "%s" % [a.walk.end])
 		_sure("не дошёл:" + n, a.has_meta("next") and h.clock - a.get_meta("next")["at"] > 1.0, 0.5, func(): return str(a.get_meta("next")))
 		for b in all:
@@ -474,6 +499,8 @@ func _compare() -> void:
 			_sure("сервер, место:" + n, a.walk.end["seat"] != at["i"], 0.0, func(): return "%s, сервер %s" % [a.walk.end, at])
 		elif at.get("k", "") in ["go", "hit"]:
 			_sure("сервер, точка:" + n, a.walk.end["seat"] != "" or a.walk.end["p"].distance_to(Vector2(at["x"], at["y"])) > a.d, 0.0, func(): return "%s, сервер %s" % [a.walk.end, at])
+	if place == "kitchen":
+		_sure("сервер, блины", h.scene.cakes.left != room.cakes, 6.0, func(): return "%d, сервер %d" % [h.scene.cakes.left, room.cakes])
 	var hands := {}
 	for led: String in room.hands:
 		if led in there and room.hands[led] in there:

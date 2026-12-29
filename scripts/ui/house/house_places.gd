@@ -117,7 +117,8 @@ const KITCHEN := {
 				Vector2(925, 425), Vector2(962, 398), Vector2(985, 380), Vector2(1060, 386), Vector2(1118, 385), Vector2(1100, 455), Vector2(1092, 498), Vector2(1055, 540), Vector2(1072, 592), Vector2(1140, 652),
 				Vector2(1320, 655), Vector2(1320, 735)],
 			"holes": [[Vector2(690, 380), Vector2(905, 350), Vector2(915, 455), Vector2(765, 488), Vector2(695, 440)], [Vector2(1000, 412), Vector2(1052, 412), Vector2(1060, 446), Vector2(1036, 447), Vector2(1008, 430)]]},
-		"table": {"lift": 78.0, "on": "table", "poly": [Vector2(715, 372), Vector2(735, 345), Vector2(800, 326), Vector2(865, 334), Vector2(890, 356), Vector2(870, 385), Vector2(790, 402), Vector2(735, 394)]}},
+		"table": {"lift": 78.0, "on": "table", "poly": [Vector2(715, 372), Vector2(735, 345), Vector2(800, 326), Vector2(840, 330), Vector2(838, 340), Vector2(816, 349),
+			Vector2(815, 394), Vector2(790, 402), Vector2(735, 394)]}},      # not where the pancakes are (house_pancakes.gd)
 	"links": [{"a": "floor", "b": "table", "jump": true}],
 	"seats": [
 		{"id": "sofa1", "at": Vector2(648, 390), "look": 0.9, "edge": Vector2(0, 20), "lift": 62.0, "zone": "floor", "from": Vector2(670, 505), "round": 34.0},
@@ -125,7 +126,7 @@ const KITCHEN := {
 		{"id": "sofa3", "at": Vector2(702, 306), "look": 0.55, "edge": Vector2(4, 16), "lift": 66.0, "zone": "table", "from": Vector2(745, 350), "round": 27.0},
 		{"id": "sofa4", "at": Vector2(754, 290), "look": 0.35, "edge": Vector2(0, 10), "lift": 66.0, "zone": "table", "from": Vector2(775, 338), "round": 27.0},
 		{"id": "sofa5", "at": Vector2(808, 287), "look": -0.2, "edge": Vector2(0, 9), "lift": 66.0, "zone": "table", "from": Vector2(805, 335), "round": 27.0},
-		{"id": "sofa6", "at": Vector2(863, 292), "look": -0.4, "edge": Vector2(0, 8), "lift": 66.0, "zone": "table", "from": Vector2(850, 340), "round": 27.0},
+		{"id": "sofa6", "at": Vector2(863, 292), "look": -0.4, "edge": Vector2(0, 8), "lift": 66.0, "zone": "table", "from": Vector2(836, 338), "round": 27.0},
 		{"id": "sofa7", "at": Vector2(918, 322), "look": -0.4, "edge": Vector2(20, 29), "lift": 62.0, "zone": "floor", "from": Vector2(945, 428), "round": 32.0},
 		# on its front edge, the lid stands open behind: from there one throws ice; "cold": in it, the lid is shut
 		{"id": "cold", "at": Vector2(235, 590), "lift": 15.0, "zone": "floor", "from": Vector2(330, 625), "hidden": true, "click": []},

@@ -21,7 +21,7 @@ func _run() -> void:
 	await h.entered
 	h.me.set_player("Финн", _face(0), true)
 
-	var floor_ := {"walk": "living", "ladder": "living", "trunk": "living", "yard": "street", "swing": "street", "seats": "street", "bored": "living", "ice": "kitchen", "store": "kitchen", "hands": "living", "colors": "living", "settings": "living", "bed": "bedroom", "gait": "living", "stove": "living", "fall": "bedroom", "root": "bedroom", "over": "bedroom", "dive": "street", "many": "living", "five": "living", "crank": "living", "head": "living", "game": "living", "push": "street", "off": "kitchen", "pond": "street", "nysign": "kitchen", "board": "kitchen", "squares": "living", "tree": "tree", "rug": "tree", "snow": "tree", "fire": "tree", "king": "tree", "crowd": "tree", "throws": "tree", "opens": "tree", "guest": "tree", "switch": "kitchen", "snail": "kitchen", "bather": "street", "grab": "kitchen", "passage": "kitchen", "wet": "street", "chairs": "kitchen", "out": "kitchen"}
+	var floor_ := {"walk": "living", "ladder": "living", "trunk": "living", "yard": "street", "swing": "street", "seats": "street", "bored": "living", "ice": "kitchen", "store": "kitchen", "hands": "living", "colors": "living", "settings": "living", "bed": "bedroom", "gait": "living", "stove": "living", "fall": "bedroom", "root": "bedroom", "over": "bedroom", "dive": "street", "many": "living", "five": "living", "crank": "living", "head": "living", "game": "living", "push": "street", "off": "kitchen", "pond": "street", "nysign": "kitchen", "board": "kitchen", "squares": "living", "tree": "tree", "rug": "tree", "snow": "tree", "fire": "tree", "king": "tree", "crowd": "tree", "throws": "tree", "opens": "tree", "guest": "tree", "switch": "kitchen", "snail": "kitchen", "bather": "street", "grab": "kitchen", "passage": "kitchen", "wet": "street", "chairs": "kitchen", "cakes": "kitchen", "out": "kitchen"}
 	h._change(floor_[part], {"living": "boards", "street": "door", "kitchen": "trunk", "bedroom": "boards", "tree": "back"}[floor_[part]])
 	await _wait(0.6)
 	await _rest()
@@ -468,6 +468,74 @@ func _do_crank() -> void:
 	for i in sfx.SONGS.size() + 1:
 		all.append(sfx.next_song()["n"])
 	_ok("all the songs", all == range(1, sfx.SONGS.size() + 1) + [0], str(all))
+
+
+func _do_cakes() -> void:
+	var c = h.scene.cakes
+	var press := func(right: bool):
+		var at: Vector2 = h.world.get_global_transform_with_canvas() * (c.AT - Vector2(0, 8))
+		for down in [true, false]:
+			var e := InputEventMouseButton.new()
+			e.button_index = MOUSE_BUTTON_RIGHT if right else MOUSE_BUTTON_LEFT
+			e.pressed = down
+			e.position = h.root.get_global_transform_with_canvas().affine_inverse() * at
+			h._input(e)
+	var right: bool = not load("res://scripts/ui/touch_input.gd").finger
+	h.me.start(Walk.still("kitchen", "floor", Vector2(700, 560)), h.clock)
+	await _wait(0.3)
+	press.call(right)
+	await _wait(0.2)
+	_ok("from the floor nobody gets one", c.left == 15 and not h.me.eats(h.clock), str(c.left))
+	for n in range(1, 8):
+		h.me._eaten()                    # put there, it has not walked
+		h.me.start(Walk.still("kitchen", "", Vector2.ZERO, "sofa%d" % n), h.clock)
+		await _wait(1.4)
+		var had: int = c.left
+		var clicked: float = h.clock
+		press.call(right)
+		if n < 6:
+			await _until(func(): return h.me.walk.takes() > 0.0 and h.clock - h.me.walk_at > h.me.walk.takes(), 2.0)
+			_ok("sofa%d: it stands on the table at the plate, all lie there yet" % n, h.me.position.distance_to(c.AT) < 75.0 and c.left == had and h.me.walk.end["seat"] == "sofa%d" % n, str(h.me.position))
+			await _until(func(): return not h.me.moving(h.clock), 3.0)
+			_ok("... and sits on its place again", h.me.position.distance_to(h.Places.seat_of("kitchen", "sofa%d" % n)["at"]) < 2.0, "%s, it eats %.2f s after the click" % [h.me.position, h.me.limbs.eat_at - clicked])
+		else:
+			await _wait(1.0)
+			_ok("... it has not got up", h.me.walk.legs.is_empty())
+		_ok("sofa%d: one is taken" % n, c.left == had - 1 and h.me.eats(h.clock), str(c.left))
+		print("eats %.2f s after the click" % (h.me.limbs.eat_at - clicked))
+		press.call(right)
+		_ok("... not two at once", c.left == had - 1)
+	await _wait(8.2)
+	_ok("it is eaten", not h.me.eats(h.clock) and h.me._food == null)
+	press.call(right)
+	await _wait(1.0)
+	h.go({"k": "go", "zone": "floor", "p": Vector2(700, 620)})
+	await _wait(0.4)
+	_ok("who goes away eats no more", not h.me.eats(h.clock) and h.me._food == null)
+	h._cakes["n"] = 1
+	c.put(1)
+	h.me.start(Walk.still("kitchen", "", Vector2.ZERO, "sofa5"), h.clock)
+	await _wait(1.3)
+	press.call(right)
+	await _wait(2.0)
+	_ok("the last one", c.left == 0 and h.me.eats(h.clock))
+	await _until(func(): return is_instance_valid(c._finn), 12.0)
+	_ok("Finn comes when it is eaten", is_instance_valid(c._finn) and not h.me.eats(h.clock))
+	await _wait(1.0)
+	press.call(right)
+	_ok("nothing to take while he brings them", not h.me.eats(h.clock))
+	await _wait(3.4)
+	_ok("a new pile, Finn is gone", c.left == 15 and not is_instance_valid(c._finn), str(c.left))
+	press.call(right)
+	await _wait(2.0)
+	_ok("and it can be eaten", c.left == 14 and h.me.eats(h.clock))
+	# out of the room while Finn is there: nothing is left behind
+	h._new_cakes()
+	await _wait(0.8)
+	h._change("street", "door")
+	await _until(func(): return h.place == "street" and not h.busy, 8.0)
+	await _wait(0.2)
+	_ok("out of the kitchen: no Finn", h.root.get_children().filter(func(x): return x is Control and x.z_index == 4070).is_empty())
 
 
 func _do_five() -> void:

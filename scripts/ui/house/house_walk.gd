@@ -521,6 +521,53 @@ func _to_crank(zone: String, p: Vector2, turn: float, moving: bool) -> void:
 	_go(zone, p)
 
 
+## From a seat of the kitchen sofa over the table to the plate, a pancake off the pile (house_pancakes.gd), and back again onto
+## the same seat. It has that seat all the time: nothing is sent for this way, and nobody else sits down there meanwhile.
+const BY_PLATE := {"sofa1": Vector2(800, 386), "sofa2": Vector2(809, 378), "sofa3": Vector2(812, 364), "sofa4": Vector2(816, 350), "sofa5": Vector2(836, 338)}
+const PICK := 0.8
+
+static func fetch(p_place: String, seat: String):
+	var w = still(p_place, "", Vector2.ZERO, seat)
+	w._now = w._now.duplicate()
+	w.begin = w._now.duplicate()
+	var s := Places.seat_of(p_place, seat)
+	var by: Vector2 = s["from"]
+	if s["zone"] == "table":
+		w._leave_seat(s)
+	else:
+		# its own way is to the floor: but now right onto the table
+		by = nearest(p_place, "table", Vector2(735, 384))
+		w._now["zone"] = "table"
+		w._jump(by, Places.lift(p_place, "table"), 1.0, "", 1.0, CLEAR)
+		w._behind(w.legs[-1], "table", false)
+	w._strolls(nearest(p_place, "table", BY_PLATE[seat]))
+	w._add({"kind": "take"}, PICK)
+	w._strolls(by)
+	w._jump(s["at"], s["lift"], 1.0, "", 1.0, CLEAR)
+	w._behind(w.legs[-1], "table", true)
+	w._now = {"zone": s["zone"], "p": s["at"], "lift": s["lift"], "seat": seat}
+	w.legs[-1].merge({"end": w._now.duplicate(), "seat": seat}, true)
+	w.end = w._now
+	return w
+
+
+## A few steps without haste.
+func _strolls(to: Vector2) -> void:
+	var n := legs.size()
+	_roll_to(to, 0.0, false)
+	if legs.size() > n:
+		length += legs[-1]["s"] * 0.5
+		legs[-1]["s"] *= 1.5
+
+
+## When it stands at the plate, -1: not on this way.
+func takes() -> float:
+	for l: Dictionary in legs:
+		if l["kind"] == "take":
+			return l["t"]
+	return -1.0
+
+
 ## Seconds it has the crank in its hands (or watches it go round), -1: it does not.
 func cranks(t: float) -> float:
 	if queue != "crank" or t < 0.0 or t >= length:
@@ -923,6 +970,9 @@ func at(t: float) -> Dictionary:
 		var r := lap(l["round"], k)
 		var wide := Places.diameter(place, r["p"].y)
 		return {"p": r["p"], "g": r["p"].y, "h": 0.0, "d": wide, "turn": 0.0, "squash": 0.0, "z": "", "leg": i, "a": r["a"], "way": r["a"] * l["round"].size.x * 0.42 / wide / 6.2, "dir": Vector2(cos(r["a"]), 0.0), "cool": k}
+	if l["kind"] == "take":
+		var by_: Dictionary = l["end"]
+		return {"p": by_["p"], "g": by_["p"].y + by_["lift"], "h": 0.0, "d": Places.diameter(place, by_["p"].y + by_["lift"]), "turn": 0.0, "squash": 0.0, "z": "over:table", "leg": i}
 	if l["kind"] == "crank":
 		var on_: Vector2 = Gram.feet(t - l["t"], l["d"])
 		return {"p": on_, "g": Gram.FOOT.y, "h": Gram.FOOT.y - on_.y, "d": l["d"], "turn": 0.0, "squash": 0.0, "z": "", "leg": i, "bare": true}

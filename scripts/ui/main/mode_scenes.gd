@@ -1820,7 +1820,7 @@ class Ride extends Train:
 	const FLOAT := ["cosmic_owl", "party_god", "ghost_princess", "lsp", "prismo"]
 	const SMALL := {"the_snail": 0.5, "gunter": 0.66, "me_mow": 0.5, "cake": 0.72, "jake": 0.86, "bmo": 0.72, "ricardio": 0.66,
 		"hot_dog_princess": 0.62, "peppermint_butler": 0.66, "baby_finn_and_jake": 0.9, "starchy": 0.8, "neptr": 0.82, "pb": 0.95}
-	const HEROES_IN_ORDER := ["finn", "jake", "marceline", "bmo", "tree_trunks", "ice_king", "gunter", "fionna", "cake", "neptr",
+	const ALL := ["finn", "jake", "marceline", "bmo", "tree_trunks", "ice_king", "gunter", "fionna", "cake", "neptr",
 		"pb", "lich", "banana_man", "lsp", "simon_petrikov", "the_snail", "cinnamon_bun", "flame_princess", "huntress_wizard",
 		"james_baxter", "susan_strong", "me_mow", "lemongrab", "prismo", "turtle_princess", "magic_man", "billy", "rainicorn",
 		"peppermint_butler", "ice_queen", "abracadaniel", "cosmic_owl", "betty", "muscle_princess", "charlie", "jake_2x2",
@@ -1837,7 +1837,8 @@ class Ride extends Train:
 	var _u := -1.0
 	var _sheets := {}
 	var _asked := {}
-	var home := 0                        # the place of our hero in the order
+	var home := 0                        # the place of our hero in the order; past its end: nobody is ours
+	static var _last := []               # who went by lately: the next train begins with others
 	var hops := {}                       # a place that was tapped -> how much of its jump is left
 
 	static func _cut(id: String) -> Array:
@@ -1854,11 +1855,7 @@ class Ride extends Train:
 
 	func build() -> void:
 		high_car = float(data.get("high", 88.0))      # room for a title over the riders
-		var who := String(data.get("hero", "finn"))
-		order = HEROES_IN_ORDER.duplicate()
-		if order.has(who):                   # our hero goes first
-			order.erase(who)
-			order.push_front(who)
+		_deal(String(data.get("hero", "")))
 		for i in 6:
 			wind.append(bit(-30, -2, 60, 4, P("M-28,0 H28", "none", " stroke='#ffffff' stroke-opacity='.55' stroke-width='2.4'")))
 		for i in 2:
@@ -1899,6 +1896,19 @@ class Ride extends Train:
 				s += C(-32.0 + 16.0 * j, 8.0 - 9.0 * sin((j + 0.7) / 5.4 * PI), 14, "#3f7a4a", NS)
 			bush.append(bit(-48, -18, 96, 44, s + R(-46, 8, 92, 20, 8, "#3f7a4a", NS)))
 
+	## Another order for every train. Each hero is in it once, so nobody is seen twice at a time, and those
+	## who went by lately are far from its beginning. `who` is our hero: in the middle; "": nobody is.
+	func _deal(who: String) -> void:
+		var fresh := ALL.filter(func(id): return not id in _last and id != who)
+		fresh.shuffle()
+		# The window opens on the places around 0: the first ones and, to the right, the last ones.
+		var far_ones := fresh.slice(20) + _last.filter(func(id): return id != who)
+		far_ones.shuffle()
+		order = fresh.slice(0, 10) + far_ones + fresh.slice(10, 20)
+		if ALL.has(who):
+			order.push_front(who)
+		home = 0 if ALL.has(who) else order.size()
+
 	## Another wagon with other heroes comes into the window.
 	func _board(i: int, n: int) -> void:
 		number[i] = n
@@ -1908,6 +1918,10 @@ class Ride extends Train:
 		body.queue_redraw()
 		var id: String = order[posmod(n, order.size())]
 		var p: Dictionary = riders[i]
+		_last.erase(id)
+		_last.append(id)
+		if _last.size() > 16:
+			_last.pop_front()
 		hops.erase(p["node"])
 		var cut := _cut(id)
 		var from: Rect2 = cut[1]
@@ -1956,6 +1970,7 @@ class Ride extends Train:
 			if old > 0:
 				order[old] = order[0]
 			order[0] = who
+			home = 0
 			return
 		home = posmod(number[near], order.size())
 		if old >= 0:

@@ -38,8 +38,9 @@ static func put(c: Control, x: float, y: float, w: float, h: float) -> void:
 	c.size = Vector2(w, h)
 
 
-## The train that goes through the window of the menu.
-static func ride(hero: String) -> Control:
+## The train that goes through the window of the menu, the heroes in another order every time; `hero` is the
+## one who is picked: in the middle, with a light.
+static func ride(hero := "") -> Control:
 	var a = ModeArt.new()
 	a.mode = "train:run"
 	a.data = {"hero": hero, "high": 72.0 if Phone.active else 86.0}

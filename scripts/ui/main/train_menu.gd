@@ -49,7 +49,7 @@ func open_run() -> void:
 	var bg := Parts.Ground.new()
 	bg.sides([TrainParts.NIGHT])
 	win.add_child(bg)
-	var scene := TrainParts.ride(saved.hero_card if has_run else "finn")
+	var scene := TrainParts.ride()
 	win.add_child(scene)
 	var going := [false]
 	var tickets: Array = []

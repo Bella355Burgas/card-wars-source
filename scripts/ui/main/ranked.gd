@@ -186,20 +186,19 @@ func show_rank() -> void:
 
 	# The hint of the box comes on the board with the rank, in the place of its words: there it
 	# covers neither the sand nor a button.
-	var note := PanelContainer.new()
+	# It is as big as the board whatever its text is: a container that asks a wrapped text for its height
+	# got it for a width of nothing the first time, and the note was as high as the screen.
+	var note := Panel.new()
 	var note_sb := WoodUI.paper(Color("#47286a"), 0.0, 9, 3.0)
 	note_sb.radius = 14.0
-	for side in [SIDE_LEFT, SIDE_RIGHT]:
-		note_sb.set_content_margin(side, 14.0)
-	for side in [SIDE_TOP, SIDE_BOTTOM]:
-		note_sb.set_content_margin(side, 8.0)
 	note.add_theme_stylebox_override("panel", note_sb)
 	note.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var note_l := WoodUI.label_fixed("", 17 if ph else 22, UI.CREAM, 5, UI.UI_FONT)
 	note_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	note_l.label_settings.line_spacing = -6 if ph else 0
+	note_l.label_settings.line_spacing = -9 if ph else 0
 	note_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	note_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note_l.clip_text = true                       # or it is as high as its words one under another
 	note.add_child(note_l)
 	note.hide()
 	var tell := func(t: String):
@@ -208,16 +207,10 @@ func show_rank() -> void:
 		if t == "":
 			return
 		note_l.text = t
-		note_l.custom_minimum_size.x = board.size.x - 28.0
-		note.custom_minimum_size = board.size
-		# The label knows its height only when it has got its width: a frame later.
-		note.modulate.a = 0.0
-		await m.get_tree().process_frame
-		if not is_instance_valid(note) or not note.visible:
-			return
-		note.reset_size()
-		note.modulate.a = 1.0
 		note.position = board.position
+		note.size = board.size
+		note_l.position = Vector2(14, 2)
+		note_l.size = board.size - Vector2(28, 4)
 		var t0: int = note.get_meta("t0")
 		await m.get_tree().create_timer(6.0).timeout
 		if is_instance_valid(note) and int(note.get_meta("t0")) == t0:

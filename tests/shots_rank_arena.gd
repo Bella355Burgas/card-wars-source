@@ -204,12 +204,15 @@ func _checks() -> void:
 	# The hint of the box is on the board: not on the sand nor on a button.
 	var box: Button = main.ranked._rank_ui["all"]
 	box.mouse_entered.emit()
-	await _wait(0.4)
+	await process_frame
 	await _shot("hint")
 	var paper: Control = null
 	for c in box.get_parent().get_parent().get_children():
-		if c is PanelContainer and c.has_meta("t0"):
+		if c is Panel and c.has_meta("t0"):
 			paper = c
+	var words: Label = paper.get_child(0)
+	_ok(paper.size.is_equal_approx(paper.size.min(Vector2(420, 200))) and Rect2(Vector2.ZERO, paper.size).encloses(Rect2(words.position, words.size)), "the hint is a small plate: %s, words %s" % [paper.size, words.size])
+	_ok(words.get_visible_line_count() == words.get_line_count(), "its words are in it: %d lines" % words.get_line_count())
 	var sand: float = f.arena.middle().y - f.arena.shape["r"].y
 	_ok(paper.visible and paper.position.y + paper.size.y < sand, "the hint is over the sand: %s, %s" % [paper.position.y + paper.size.y, sand])
 	for key: String in ["find", "soon"]:

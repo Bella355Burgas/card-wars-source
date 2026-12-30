@@ -1,11 +1,12 @@
 extends SceneTree
-## The arena of the rank window (rank_arena.gd, rank_fights.gd): pictures, checks, the cost of a frame.
+## The clouds of the rank window (rank_sky.gd, rank_fights.gd): pictures, checks, the cost of a frame.
 ##   godot --path . --resolution 1920x1080 -s res://tests/shots_rank_arena.gd -- <output_dir> <pc|phone> <shots|checks|time|board|try> --relay ws://127.0.0.1:9
 ## Made-up players; nothing goes to a server.
 
 const DevAssets = preload("res://scripts/dev_assets.gd")
 const Leaderboard = preload("res://scripts/ui/main/leaderboard.gd")
 const Avatar = preload("res://scripts/net/avatar.gd")
+const Train = preload("res://scripts/ui/main/mode_scenes.gd").Train
 const NICKS := ["Bella", "Gunter", "Ainurito", "непингвин", "KoFoChek", "негусь", "Амогус", "BrownBubbles", "MiMiK", "Doc"]
 const OTHERS := ["gerk", "Скавен", "sleepy", "virloy", "PIZZA", "Очень Длинный Ник Игрока"]
 
@@ -87,7 +88,17 @@ func _login() -> void:
 	main.social.rank = {"op": "r_me", "st": 7, "in": 49, "need": 220, "w": 126, "l": 58, "left": 31 * 86400 + 3600, "code": ""}
 
 
+## The hour of the sky: `h12.5` among the arguments; else the one of the clock.
+func args_hour() -> float:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("h") and a.substr(1).is_valid_float():
+			return a.substr(1).to_float()
+	return -1.0
+
+
 func _open() -> void:
+	if args_hour() >= 0.0:
+		Train.fake_hour = args_hour()
 	main.ranked.show_rank()
 	await _wait(0.4)
 	main.ranked.bubbles_from(Leaderboard.table({"op": "r_top", "players": _top()}))
@@ -208,16 +219,16 @@ func _checks() -> void:
 	await _shot("hint")
 	var paper: Control = null
 	for c in box.get_parent().get_parent().get_children():
-		if c is Panel and c.has_meta("t0"):
+		if c.has_meta("t0"):
 			paper = c
-	var words: Label = paper.get_child(0)
-	_ok(paper.size.is_equal_approx(paper.size.min(Vector2(420, 200))) and Rect2(Vector2.ZERO, paper.size).encloses(Rect2(words.position, words.size)), "the hint is a small plate: %s, words %s" % [paper.size, words.size])
+	var words: Label = paper.get_child(1)
+	_ok(paper.size.is_equal_approx(paper.size.min(Vector2(460, 240))) and Rect2(Vector2.ZERO, paper.size).encloses(Rect2(words.position, words.size)), "the hint is a small plate: %s, words %s" % [paper.size, words.size])
 	_ok(words.get_visible_line_count() == words.get_line_count(), "its words are in it: %d lines" % words.get_line_count())
-	var sand: float = f.arena.middle().y - f.arena.shape["r"].y
+	var sand: float = f.arena.gate().y + f.arena._god_high * 0.2
 	_ok(paper.visible and paper.position.y + paper.size.y < sand, "the hint is over the sand: %s, %s" % [paper.position.y + paper.size.y, sand])
 	for key: String in ["find", "soon"]:
 		var fl: Control = main.ranked._rank_ui[key]
-		_ok(not Rect2(paper.position, paper.size).intersects(Rect2(fl.position, fl.size)), "the hint leaves %s free" % key)
+		_ok(not Rect2(paper.position, paper.size).grow(-14.0).intersects(Rect2(fl.position, fl.size)), "the hint leaves %s free" % key)
 	box.mouse_exited.emit()
 	await _wait(0.1)
 	_ok(not paper.visible, "the hint is gone")
@@ -238,7 +249,7 @@ func _checks() -> void:
 	soon.roll(true)
 	await _wait(0.7)
 	await _shot("flag_soon")
-	await _mouse(main.ranked._fights.get_global_transform_with_canvas() * main.ranked._fights._here(main.ranked._fights.arena.middle()), true)
+	await _mouse(main.ranked._fights.get_global_transform_with_canvas() * main.ranked._fights._here(main.ranked._fights.arena.stand(0)), true)
 	await _mouse(Vector2(5, 5), false)
 	await _wait(0.7)
 	_ok(soon.open == 0.0, "a press beside it rolls it up")
@@ -343,6 +354,10 @@ func _try() -> void:
 	var games := []
 	var next := 0
 	var at := 0.0
+	var quick := OS.get_cmdline_user_args().has("day")      # a day and a night in a minute and a half
+	if quick:
+		Train.fake_hour = 6.0
+		process_frame.connect(func(): Train.fake_hour = fposmod(Train.fake_hour + main.get_process_delta_time() * 24.0 / 90.0, 24.0))
 	while true:
 		await _wait(0.25)
 		at += 0.25

@@ -7,7 +7,7 @@ extends Control
 ## a bubble dragged into it goes flat and squeezes through to the other side.
 ## Where the window takes the whole screen (a phone) they live inside it, in its free places: the
 ## texts and the buttons (`walls`) are walls for them.
-## One whose player is in a ranked game leaves them for the sand of the arena (rank_fights.gd): `take` and
+## One whose player is in a ranked game leaves them for a cloud in the window (rank_fights.gd): `take` and
 ## `give_back`; till then it is in `_away`, moved by the fights, on the layer `front` over the window.
 ## Cheap: a bubble is one quad with a shader (shaders/rank_bubble.gdshader); the crowns, the numbers,
 ## the nicks and the little bubbles are drawn once on one sheet (_sheet); a frame only moves sprites.
@@ -257,7 +257,7 @@ func set_rows(rows: Array) -> void:
 			want.erase(b["nick"])
 		elif _away.has(b):
 			if b["place"] != GUEST:
-				b["place"] = GUEST             # out of the top while it fights: it leaves by the gate
+				b["place"] = GUEST             # out of the top while it fights: it goes to the Party God
 				_dress(b)
 		elif not want.has(b["nick"]):
 			b["gone"] = true                 # out of the top: it shrinks away

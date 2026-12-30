@@ -1,6 +1,6 @@
 extends Button
-## A banner over the arena of the rank window (ranked.gd): a flag rolled up under its arm, so that the
-## arena is seen. It rolls down under the mouse (on a phone by a tap) and shows its button; it rolls up
+## A banner in the sky of the rank window (ranked.gd): a flag rolled up under its little cloud, so that
+## the fights are seen. It rolls down under the mouse (on a phone by a tap) and shows its button; it rolls up
 ## when the mouse leaves, by a press on the cloth or anywhere beside it. The search for an opponent goes on
 ## right on the cloth; the seconds are on the roll too.
 ##   var b := RankBanner.make("Готовые колоды", "Готовые колоды с героями", "Найти соперника", true)
@@ -10,21 +10,21 @@ extends Button
 const UI = preload("res://scripts/ui/ui_kit.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
-const RankArena = preload("res://scripts/ui/main/rank_arena.gd")
+const RankSky = preload("res://scripts/ui/main/rank_sky.gd")
 
-const ROOM := Vector2(210, 306)        # the arm and the cloth under it
-const SWORDS := Rect2(68, 112, 74, 58)
+const ROOM := Vector2(210, 306)        # the cloud and the cloth under it
 const TOP := 0.125                     # where the cloth begins, a part of the height
 const OPEN_TIME := 0.42
 const LEAVE := 0.45                    # seconds without the mouse until it rolls up
 
-## The cloth hangs from the arm and moves in the wind, the more the lower. Under `cut` it is rolled: a
+## The cloth hangs from the cloud and moves in the wind, the more the lower. Under `cut` it is rolled: a
 ## roll `fat` high, lit from above.
 const CLOTH := "shader_type canvas_item;
 uniform float seed = 0.0;
 uniform float cut = 1.2;
 uniform float fat = 0.0;
 uniform float lively = 0.0;
+uniform vec4 tone = vec4(1.0);         // the light of the hour (rank_sky.gd)
 void fragment() {
 	vec2 p = UV;
 	float t = TIME * 1.5 + seed;
@@ -43,12 +43,12 @@ void fragment() {
 			c = vec4(texture(TEXTURE, vec2(clamp(p.x, 0.115, 0.885), 0.42 + 0.06 * v)).rgb, 1.0);
 			c.rgb *= 0.5 + 0.68 * sin(clamp(v * 0.86 + 0.12, 0.0, 1.0) * 3.1416);
 			float line = min(min(v, 1.0 - v) * fat * 1.46, side);
-			c.rgb = mix(vec3(0.12, 0.05, 0.11), c.rgb, smoothstep(0.004, 0.012, line));
+			c.rgb = mix(vec3(0.17, 0.23, 0.46), c.rgb, smoothstep(0.004, 0.012, line));
 		} else if (v < 1.25 && side > 0.02) {
-			c = vec4(0.06, 0.02, 0.1, 0.4 * (1.25 - v) * 4.0);
+			c = vec4(0.1, 0.16, 0.4, 0.3 * (1.25 - v) * 4.0);
 		}
 	}
-	COLOR = c;
+	COLOR = c * tone;
 }"
 static var _shader: Shader = null
 
@@ -64,7 +64,6 @@ var _body: Control                     # everything at the size ROOM, scaled
 var _cloth: TextureRect
 var _inside: Control                   # what is on the cloth
 var _roll_l: Label                     # what is on the roll
-var _swords: TextureRect = null
 var _words: VBoxContainer
 var _head: Label
 var _what: Label
@@ -96,7 +95,7 @@ func _build(short: String, head: String, what: String, live: bool) -> void:
 	if _shader == null:
 		_shader = Shader.new()
 		_shader.code = CLOTH
-	_cloth = RankArena.picture("flag" if live else "grey")
+	_cloth = RankSky.picture("flag" if live else "grey")
 	var mat := ShaderMaterial.new()
 	mat.shader = _shader
 	mat.set_shader_parameter("seed", 0.0 if live else 2.1)
@@ -114,11 +113,6 @@ func _build(short: String, head: String, what: String, live: bool) -> void:
 	_inside.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_inside.size = ROOM
 	_body.add_child(_inside)
-	if live and not Phone.active:
-		_swords = RankArena.picture("swords")
-		_swords.position = SWORDS.position
-		_swords.size = SWORDS.size
-		_inside.add_child(_swords)
 	_words = VBoxContainer.new()
 	_words.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_words.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -172,7 +166,7 @@ func _on_cloth(t: String, col: Color) -> Button:
 
 func _lay_words() -> void:
 	_words.position = Vector2(38, 44)
-	_words.size = Vector2(134, 124 if _stop != null else (66 if _swords != null else (130 if go != null else 150)))
+	_words.size = Vector2(134, 124 if _stop != null else (130 if go != null else 150))
 
 
 func _fit() -> void:
@@ -220,7 +214,7 @@ func _show() -> void:
 			b.visible = a > 0.0 and (b == _stop or _stop == null)
 
 
-## Only the cloth that is down takes the mouse: the arena under a rolled banner is free.
+## Only the cloth that is down takes the mouse: the sky under a rolled banner is free.
 func _has_point(p: Vector2) -> bool:
 	var h := lerpf((TOP * ROOM.y + _fat) * _body.scale.y, size.y, open)
 	return Rect2(0, 0, size.x, maxf(h, Phone.TOUCH if Phone.active else 0.0)).has_point(p)
@@ -247,8 +241,6 @@ func _input(event: InputEvent) -> void:
 
 func start(stop: Callable) -> Control:
 	_head.hide()
-	if _swords != null:
-		_swords.hide()
 	_clock.show()
 	_what.show()
 	_what.text = "Поиск"
@@ -279,8 +271,6 @@ func take_off() -> void:
 	_head.show()
 	_clock.hide()
 	_what.hide()
-	if _swords != null:
-		_swords.show()
 	_lay_words()
 	set_button_text(_says)
 	_show()

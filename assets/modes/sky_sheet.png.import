@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bg54jnkaanqju"
-path="res://.godot/imported/rank_grey.png-466d0eb1a40667c69a2aa61982208071.ctex"
+uid="uid://c70886uh8o3tk"
+path="res://.godot/imported/sky_sheet.png-458d642b4606828114b58cd86b18ff82.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/modes/rank_grey.png"
-dest_files=["res://.godot/imported/rank_grey.png-466d0eb1a40667c69a2aa61982208071.ctex"]
+source_file="res://assets/modes/sky_sheet.png"
+dest_files=["res://.godot/imported/sky_sheet.png-458d642b4606828114b58cd86b18ff82.ctex"]
 
 [params]
 

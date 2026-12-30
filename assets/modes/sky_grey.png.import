@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cdek61r0mif8c"
-path="res://.godot/imported/rank_swords.png-ca657fcaed62f1bcb5ee94ba8b5af3b2.ctex"
+uid="uid://drnxq4oo30k3m"
+path="res://.godot/imported/sky_grey.png-654fa6dd7364b87a45aedc8bd140a36c.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/modes/rank_swords.png"
-dest_files=["res://.godot/imported/rank_swords.png-ca657fcaed62f1bcb5ee94ba8b5af3b2.ctex"]
+source_file="res://assets/modes/sky_grey.png"
+dest_files=["res://.godot/imported/sky_grey.png-654fa6dd7364b87a45aedc8bd140a36c.ctex"]
 
 [params]
 

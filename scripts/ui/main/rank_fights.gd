@@ -1,39 +1,38 @@
 extends Control
-## The ranked games that go on now, as fights on the sand of the arena (rank_arena.gd): two bubbles with
-## the avatars of the players butt each other till the game is over. A player of the top 10 flies there
-## from their own bubble beside the window (rank_bubbles.gd) and back after it; the others come out of the
-## gate and leave by it. The winner jumps in paper rain, the one who lost goes flat.
+## The ranked games that go on now, as fights on the three clouds of the rank window (rank_sky.gd): on
+## each two bubbles with the avatars of the players butt each other till the game is over. A player of
+## the top 10 flies there from their own bubble beside the window (rank_bubbles.gd) and back after it;
+## the others come from the Party God and go back to him. The winner jumps in paper rain, the one who
+## lost goes flat.
 ##   set_games([{"id": "7", "p": [row, row], "win": -2}, ...])   win: -2 it goes on, 0 or 1 who won, -1 nobody
-## Only those who play stand here: nobody comes to the sand while they look for an opponent.
+## Only those who play stand here: nobody comes to a cloud while they look for an opponent.
 ## This control lies over the window and is as big as the bubbles' one: the same places in both.
 ## No class_name: preload it (a new global class would change the patch fingerprint).
 
 const RankBubbles = preload("res://scripts/ui/main/rank_bubbles.gd")
-const RankArena = preload("res://scripts/ui/main/rank_arena.gd")
+const RankSky = preload("res://scripts/ui/main/rank_sky.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
 
-const MOST := 3                        # fights at once; a phone shows one, big
+const MOST := 3                        # fights at once: a cloud for each
 const TURN := 16.0                     # seconds till a fight gives its place to one that waits
 const CLASH := 2.3                     # seconds from one hit to the next
-const FLY := 1.0                       # seconds of the way to the sand and back
+const FLY := 1.0                       # seconds of the way to the cloud and back
 const PAPERS := 26
 const SOFT := 11.0                     # how fast a bubble goes over into a new movement
 
 var bubbles: RankBubbles
-var arena: RankArena
-var idle: Label = null                 # the words on the empty sand
-var _fights: Array = []                # of {"id", "who": [b, b], "t", "phase", "win", "left", "side", "hit"}
+var arena: RankSky
+var idle: Label = null                 # the words on the empty cloud
+var _fights: Array = []                # of {"id", "who": [b, b], "t", "phase", "win", "hit", "cloud"}
 var _games: Array = []                 # the last list
-var _shown_at := {}                    # id -> when it was on the sand last
+var _shown_at := {}                    # id -> when it was on a cloud last
 var _ended := {}                       # ids that are over: not again
 var _shadows: Array = []
 var _bits: Array = []                  # of [sprite, pos, vel, spin, life, whole life, kind]
 var _bit_i := 0
 var _sheet: Texture2D
 var _t := 0.0
-var _size := 0.0                       # the radius of a fighter now, on its way to _r()
-var _size_v := 0.0
 
 
 func _init() -> void:
@@ -42,13 +41,13 @@ func _init() -> void:
 
 
 func _ready() -> void:
-	_sheet = RankArena.keep(RankArena.FOLK)
+	_sheet = RankSky.keep(RankSky.SHEET)
 	for i in MOST * 2:
-		var s := _sprite(RankArena.SHADOW)
+		var s := _sprite(RankSky.SHADOW)
 		s.modulate = Color(1, 1, 1, 0.4)
 		_shadows.append(s)
 	for i in 40:
-		_bits.append([_sprite(RankArena.PUFF), Vector2.ZERO, Vector2.ZERO, 0.0, 0.0, 1.0, 0])
+		_bits.append([_sprite(RankSky.PUFF), Vector2.ZERO, Vector2.ZERO, 0.0, 0.0, 1.0, 0])
 
 
 func _sprite(from: Rect2) -> Sprite2D:
@@ -63,7 +62,7 @@ func _sprite(from: Rect2) -> Sprite2D:
 
 
 static func most() -> int:
-	return 1 if Phone.active else MOST
+	return MOST
 
 
 ## The games of the server. Those with a player of the top first, then those that have not been shown.
@@ -124,8 +123,9 @@ func _start(g: Dictionary) -> void:
 		b["speed"] = Vector2.ZERO
 		b["mood"] = 0.0
 		who.append(b)
-	_fights.append({"id": g["id"], "who": who, "t": 0.0, "phase": "in", "win": -2, "side": 0.0, "hit": false, "at": _spot(_fights.size(), _fights.size() + 1),
-		"next": randf_range(0.2, 0.8), "push": Vector2.ONE, "since": _t, "was": "in", "atv": Vector2.ZERO})
+	_fights.append({"id": g["id"], "who": who, "t": 0.0, "phase": "in", "win": -2, "hit": false, "cloud": _free_cloud(),
+		"next": randf_range(0.2, 0.8), "push": Vector2.ONE, "since": _t, "was": "in"})
+	_fights[-1]["at"] = _spot(_fights[-1]["cloud"])
 
 
 ## The game is over: who won, -1 nobody.
@@ -138,7 +138,7 @@ func _end(f: Dictionary, win: int) -> void:
 	if win >= 0:
 		arena.cheer = 1.6
 		for i in PAPERS:
-			_bit(RankArena.PAPERS[i % 5], f["who"][win]["pos"] + Vector2(randf_range(-0.3, 0.3), -0.8) * _r(),
+			_bit(RankSky.PAPERS[i % 5], f["who"][win]["pos"] + Vector2(randf_range(-0.3, 0.3), -0.8) * _r(),
 				Vector2(randf_range(-2.6, 2.6), randf_range(-7.0, -3.4)) * _r(), randf_range(1.5, 2.3), 0.62, 1)
 
 
@@ -162,18 +162,22 @@ func _scale() -> float:
 	return arena.get_global_transform().get_scale().x / maxf(get_global_transform().get_scale().x, 0.001)
 
 
-## The radius of a fighter: smaller when there are more of them.
+## The radius of a fighter.
 func _r() -> float:
-	var n := _fights.filter(func(f): return f["phase"] != "out").size()
-	return (43.0 if Phone.active else [58.0, 58.0, 46.0, 41.0][mini(n, 3)]) * _scale()
+	return (30.0 if Phone.active else 43.0) * _scale()
 
 
-## The middle of the fight i of n.
-func _spot(i: int, n: int) -> Vector2:
-	var half: Vector2 = arena.shape["r"]
-	var at: Vector2 = [[Vector2(0, 0.06)], [Vector2(-0.47, 0.02), Vector2(0.47, 0.12)],
-		[Vector2(-0.53, -0.34), Vector2(0.53, -0.34), Vector2(0, 0.6)]][clampi(n, 1, 3) - 1][clampi(i, 0, clampi(n, 1, 3) - 1)]
-	return _here(arena.middle() + half * at)
+## The first cloud nobody is on; those who leave it are in the air already.
+func _free_cloud() -> int:
+	for i in MOST:
+		if not _fights.any(func(f): return f["phase"] != "out" and f["cloud"] == i):
+			return i
+	return 0
+
+
+## The middle of the fight on the cloud i: the bubbles stand on it.
+func _spot(i: int) -> Vector2:
+	return _here(arena.stand(i)) - Vector2(0.0, _r())
 
 
 func _process(delta: float) -> void:
@@ -184,22 +188,12 @@ func _process(delta: float) -> void:
 	_choose()
 	if idle != null:
 		idle.modulate.a = move_toward(idle.modulate.a, 0.85 if _fights.is_empty() else 0.0, dt * 2.5)
-	var on := _fights.filter(func(f): return f["phase"] != "out")
-	# The size that all of them have grows and shrinks softly too: their places depend on it.
-	var goal := _r()
-	if _size <= 0.0 or _fights.is_empty():
-		_size = goal
-		_size_v = 0.0
-	var off := _size - goal
-	var pull := _size_v + off * 7.0
-	_size = goal + (off + pull * dt) * exp(-7.0 * dt)
-	_size_v = (_size_v - pull * 7.0 * dt) * exp(-7.0 * dt)
-	var r := _size
+	var r := _r()
 	var used := 0
 	for f: Dictionary in _fights.duplicate():
 		f["t"] += dt
 		if f["phase"] != "out":
-			_drift(f, _spot(on.find(f), on.size()), dt)
+			f["at"] = _spot(f["cloud"])
 		if f["phase"] != f["was"]:
 			f["was"] = f["phase"]
 			for b: Dictionary in f["who"]:
@@ -217,16 +211,16 @@ func _process(delta: float) -> void:
 				var s: Sprite2D = _shadows[used]
 				used += 1
 				var high: float = clampf(b.get("up", 0.0) / (r * 3.0), 0.0, 1.0)
-				s.visible = b["node"].visible and f["phase"] != "out" and (f["phase"] != "in" or b["place"] == RankBubbles.GUEST or f["t"] > FLY * 0.6)
+				s.visible = b["node"].visible and f["phase"] != "out" and (f["phase"] != "in" or f["t"] > FLY * 0.6)
 				s.position = Vector2(b["pos"].x, b["pos"].y + b.get("up", 0.0) + b["r"] * 1.0)
 				s.scale = Vector2.ONE * b["r"] * 2.0 / 132.0 * lerpf(1.0, 0.55, high)
-				s.modulate.a = lerpf(0.45, 0.12, high) * b["a"]
+				s.modulate.a = lerpf(0.4, 0.12, high) * b["a"]
 	for i in range(used, _shadows.size()):
 		_shadows[i].visible = false
 	_fly_bits(dt)
 
 
-## New fights come while there is room; a fight on the sand for long gives it to one that waits.
+## New fights come while there is room; a fight that has been seen for long gives it to one that waits.
 func _choose() -> void:
 	var on := _fights.filter(func(f): return f["phase"] != "out")
 	var g := _next()
@@ -244,15 +238,6 @@ func _choose() -> void:
 		if f["phase"] == "fight" and _t - f["since"] > TURN:
 			_leave(f)
 			return
-
-
-## The place of a fight moves when there are more or fewer of them: it starts and stops softly.
-func _drift(f: Dictionary, to: Vector2, dt: float) -> void:
-	var off: Vector2 = f["at"] - to
-	var pull: Vector2 = f["atv"] + off * 6.0
-	var fade := exp(-6.0 * dt)
-	f["at"] = to + (off + pull * dt) * fade
-	f["atv"] = (f["atv"] - pull * 6.0 * dt) * fade
 
 
 ## Where the two stand: side 0 at the left.
@@ -288,7 +273,7 @@ func _put(b: Dictionary, foot: Vector2, up: float, r: float, dt: float, press :=
 	bubbles.spring(b, press, dt)
 
 
-## On the way: one of the top in a high arc from beside the window, a guest in hops from the gate.
+## On the way: in a high arc, one of the top from beside the window, a guest small from the Party God.
 func _come(f: Dictionary, r: float, dt: float) -> void:
 	var there := true
 	for i in 2:
@@ -297,18 +282,14 @@ func _come(f: Dictionary, r: float, dt: float) -> void:
 		var q := clampf((f["t"] - late) / FLY, 0.0, 1.0)
 		var to := _stand(f, i, r)
 		there = there and q >= 1.0
-		if b["place"] == RankBubbles.GUEST:
-			var foot: Vector2 = b["start"].lerp(to, q)
-			_put(b, foot, absf(sin(q * PI * 3.0)) * r * 0.7, lerpf(r * 0.4, r, q), dt)
-			b["r"] = lerpf(r * 0.4, r, minf(q * 1.4, 1.0))
-		else:
-			var e := q * q * (3.0 - 2.0 * q)
-			_put(b, b["start"].lerp(to, e), sin(e * PI) * r * 2.6, r, dt)
-			b["r"] = lerpf(b["start_r"], r, e)
+		var e := q * q * (3.0 - 2.0 * q)
+		_put(b, b["start"].lerp(to, e), sin(e * PI) * r * (1.6 if b["place"] == RankBubbles.GUEST else 2.6), r, dt)
+		b["r"] = lerpf(b["start_r"], r, e)
 		if q >= 1.0 and not b["dust"]:
 			b["dust"] = true
 			b["qv"] += Vector2(-2.4, 0.0)
 			_dust(to + Vector2(0, r), 5)
+			arena.press(f["cloud"], 60.0)
 	if there:
 		f["phase"] = "fight"
 		f["t"] = 0.0
@@ -329,8 +310,9 @@ func _fight(f: Dictionary, r: float, dt: float) -> void:
 		var strong := randi() % 2
 		f["push"] = Vector2(0.35, 1.25) if strong == 0 else Vector2(1.25, 0.35)
 		var mid: Vector2 = (f["who"][0]["pos"] + f["who"][1]["pos"]) * 0.5
-		_bit(RankArena.STAR, mid, Vector2.ZERO, 0.34, 1.15, 2)
+		_bit(RankSky.STAR, mid, Vector2.ZERO, 0.34, 1.15, 2)
 		_dust(mid + Vector2(0, r * 0.9), 4)
+		arena.press(f["cloud"], 38.0)
 		arena.cheer = maxf(arena.cheer, 0.42)
 		for b: Dictionary in f["who"]:
 			b["qv"] += Vector2(2.6, 0.0)
@@ -374,8 +356,8 @@ func _go(f: Dictionary, dt: float) -> void:
 		b["node"].rotation = lerpf(b["node"].rotation, 0.0, 0.2)
 		if b["place"] == RankBubbles.GUEST:
 			var r0: float = b["start_r"]
-			_put(b, b["start"].lerp(b["to"], q), absf(sin(q * PI * 3.0)) * r0 * 0.5, r0, dt)
-			b["r"] = lerpf(r0, r0 * 0.4, q)
+			_put(b, b["start"].lerp(b["to"], e), sin(e * PI) * r0 * 1.4, r0, dt)
+			b["r"] = lerpf(r0, r0 * 0.4, e)
 			b["a"] = 1.0 - smoothstep(0.75, 1.0, q)
 		else:
 			b["node"].modulate = Color(b["node"].modulate, 1.0).lerp(Color.WHITE, 0.15)
@@ -405,7 +387,7 @@ func _bit(from: Rect2, at: Vector2, vel: Vector2, life: float, big: float, kind:
 	s.scale = Vector2.ONE * big * _r() / 46.0
 	s.set_meta("big", s.scale.x)
 	s.rotation = randf() * TAU if kind != 0 else 0.0
-	s.modulate = Color.WHITE
+	s.modulate = arena.tint if kind == 0 else Color.WHITE
 	s.visible = true
 	move_child(s, -1)
 	o[1] = at
@@ -418,7 +400,7 @@ func _bit(from: Rect2, at: Vector2, vel: Vector2, life: float, big: float, kind:
 
 func _dust(at: Vector2, n: int) -> void:
 	for i in n:
-		_bit(RankArena.PUFF, at + Vector2(randf_range(-0.5, 0.5), 0.0) * _r(), Vector2(lerpf(-2.4, 2.4, float(i) / maxi(n - 1, 1)), randf_range(-0.7, -0.2)) * _r(),
+		_bit(RankSky.PUFF, at + Vector2(randf_range(-0.5, 0.5), 0.0) * _r(), Vector2(lerpf(-2.4, 2.4, float(i) / maxi(n - 1, 1)), randf_range(-0.7, -0.2)) * _r(),
 			randf_range(0.35, 0.6), randf_range(0.22, 0.4), 0)
 
 

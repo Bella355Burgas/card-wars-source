@@ -2,8 +2,8 @@ extends RefCounted
 ## The leaderboard of the ranked games: «Лидерборд» in the rank window (ranked.gd). Every player with more
 ## than one ranked game this season, by place: the mark of the place (a gold crown, a silver «2», a
 ## bronze «3», then the number), the avatar, the nick, the stage and the points of the season; our own
-## row is lit, and pinned under the list when it is not in it. Behind the list is the empty arena of the rank
-## window (rank_arena.gd), in the dark.
+## row is lit, and pinned under the list when it is not in it. Behind the list is the sky of the rank
+## window (rank_sky.gd).
 ## The server keeps the table (relay_server.gd «Ranked games», rank_store.gd):
 ##   -> {"op": "r_top", "n": 100}
 ##   <- {"op": "r_top", "players": [{"nick", "av", "st", "pts", "w", "l", "rb", "col"}, ...],
@@ -19,7 +19,7 @@ const Phone = preload("res://scripts/ui/phone.gd")
 const Avatar = preload("res://scripts/net/avatar.gd")
 const AvatarView = preload("res://scripts/ui/avatar_view.gd")
 const NickStyle = preload("res://scripts/ui/nick_style.gd")
-const RankArena = preload("res://scripts/ui/main/rank_arena.gd")
+const RankSky = preload("res://scripts/ui/main/rank_sky.gd")
 const TrainParts = preload("res://scripts/ui/main/train_parts.gd")
 const PlaceBadge = preload("res://scripts/ui/place_badge.gd")
 
@@ -28,6 +28,8 @@ const MIN_GAMES := 2                 # «more than one game»
 const SIZE := Vector2(1030, 790)      # of the window on a PC; on a phone it is the whole screen
 ## The tint of the rows of the first three places (gold, silver, bronze) and of our own row.
 const PODIUM := [Color(0.55, 0.42, 0.08), Color(0.36, 0.4, 0.46), Color(0.46, 0.27, 0.12)]
+const ROW := Color("#5479b8")          # the others: a deeper piece of the sky
+const LINE := Color("#2f4a87")
 const MINE := Color(0.2, 0.42, 0.24)
 const RANK_COLORS := [Color(0.85, 0.55, 0.32), Color(0.78, 0.82, 0.88), Color(1.0, 0.8, 0.3), Color(0.5, 0.88, 1.0)]
 const NO_SERVER := "Лидерборд заработает после обновления сервера"
@@ -127,9 +129,9 @@ func show() -> void:
 	var win := Control.new()
 	win.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(win)
-	var arena := RankArena.new()
-	arena.quiet = true
-	win.add_child(arena)
+	var sky := RankSky.new()
+	sky.quiet = true
+	win.add_child(sky)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
 	win.add_child(v)
@@ -156,16 +158,16 @@ func show() -> void:
 	var back := WoodUI.button("Назад", WoodUI.BACK, 22 if ph else 26, Vector2(200, 58), false)
 	back.pressed.connect(close)
 	win.add_child(back)
-	var title := RankArena.title(win, "Лидерборд")
+	var title := sky.title(win, "Лидерборд")
 	m.ranked.scene_window(root, win, SIZE, func(sz: Vector2):
-		RankArena.lay_title(title, sz.x * 0.5)
+		RankSky.lay_title(title, sz.x * 0.5)
 		if ph:
-			arena.lay(sz, Vector2(sz.x * 0.5, maxf(368.0, sz.y - 172.0)))
+			sky.lay(sz)
 			TrainParts.put(v, sz.x * 0.5 - 450.0, 54.0, 900.0, sz.y - 54.0 - 84.0)
 			TrainParts.put(again, sz.x * 0.5 - 230.0, sz.y - 76.0, 220.0, 58.0)
 			TrainParts.put(back, sz.x * 0.5 + 10.0, sz.y - 76.0, 220.0, 58.0)
 		else:
-			arena.lay(sz, Vector2(sz.x * 0.5, 505.0))
+			sky.lay(sz)
 			TrainParts.put(v, 90.0, 62.0, sz.x - 180.0, 636.0)
 			TrainParts.put(again, sz.x * 0.5 - 230.0, 716.0, 220.0, 58.0)
 			TrainParts.put(back, sz.x * 0.5 + 10.0, 716.0, 220.0, 58.0))
@@ -241,6 +243,8 @@ func _row(r: Dictionary, mine: bool) -> Control:
 	var podium := place <= 3
 	var panel := PanelContainer.new()
 	var sb := WoodUI.inset(place * 7, 12, 4)
+	sb.fill = ROW
+	sb.line = LINE
 	if podium:
 		sb.fill = PODIUM[place - 1]
 	if mine:

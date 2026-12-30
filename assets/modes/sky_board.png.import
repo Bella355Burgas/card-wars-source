@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dxvech4gusmmj"
-path="res://.godot/imported/rank_beam.png-ef31a04b35c758cbc480f4b27fa2e748.ctex"
+uid="uid://c88rwwy6r3rr4"
+path="res://.godot/imported/sky_board.png-67edd0f48ce832a82e66f195ba2818cb.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/modes/rank_beam.png"
-dest_files=["res://.godot/imported/rank_beam.png-ef31a04b35c758cbc480f4b27fa2e748.ctex"]
+source_file="res://assets/modes/sky_board.png"
+dest_files=["res://.godot/imported/sky_board.png-67edd0f48ce832a82e66f195ba2818cb.ctex"]
 
 [params]
 

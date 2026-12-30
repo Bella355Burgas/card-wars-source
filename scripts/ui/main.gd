@@ -33,7 +33,7 @@ const Updater = preload("res://scripts/net/updater.gd")
 const AILevels = preload("res://scripts/ai/ai_levels.gd")
 const Backdrop = preload("res://scripts/ui/backdrop.gd")
 const Winter = preload("res://scripts/ui/winter.gd")
-const RankArena = preload("res://scripts/ui/main/rank_arena.gd")
+const RankSky = preload("res://scripts/ui/main/rank_sky.gd")
 const TrainRun = preload("res://scripts/train/train_run.gd")
 const RunScreen = preload("res://scripts/ui/run_screen.gd")
 const DailyBoard = preload("res://scripts/net/daily_board.gd")
@@ -642,7 +642,7 @@ func show_play_menu() -> void:
 		return
 	var root := _overlay_root(Color(0.02, 0.01, 0.05, 0.6))
 	_play_root = root
-	RankArena.warm()
+	RankSky.warm()
 	var center := FitCenter.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(center)

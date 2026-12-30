@@ -13,13 +13,15 @@ const Phone = preload("res://scripts/ui/phone.gd")
 const Leaderboard = preload("res://scripts/ui/main/leaderboard.gd")
 const RankDraft = preload("res://scripts/ui/main/rank_draft.gd")
 const RankBubbles = preload("res://scripts/ui/main/rank_bubbles.gd")
-const RankArena = preload("res://scripts/ui/main/rank_arena.gd")
+const RankSky = preload("res://scripts/ui/main/rank_sky.gd")
+const Winter = preload("res://scripts/ui/winter.gd")
 const RankBanner = preload("res://scripts/ui/main/rank_banner.gd")
 const RankFights = preload("res://scripts/ui/main/rank_fights.gd")
 const Avatar = preload("res://scripts/net/avatar.gd")
 
 const RANK_COLORS := [Color(0.85, 0.55, 0.32), Color(0.78, 0.82, 0.88), Color(1.0, 0.8, 0.3), Color(0.5, 0.88, 1.0)]
 const GREY := Color(0.5, 0.5, 0.52)
+const DEEP := Color("#2b3f7a")         # the words on a cloud
 const ALL_RANKS := "Игра со всеми рангами"
 const ALL_RANKS_HINT := "Соперник найдётся быстрее, но может быть сильнее.
 Победа над старшим рангом даёт больше очков, поражение отнимает меньше."
@@ -35,7 +37,7 @@ var m: Main
 var _root: Control = null           # the rank window or the quick game window
 var _rank_ui := {}                  # its labels: "name", "bar", "points", "record", "season", "find", "soon"
 var _bubbles: RankBubbles = null    # the top 10 floating behind the rank window (rank_bubbles.gd)
-var _fights: RankFights = null      # the ranked games of now on its arena (rank_fights.gd)
+var _fights: RankFights = null      # the ranked games of now on its clouds (rank_fights.gd)
 # The search goes on in the open window, where it was started: the chat, the leaderboard and the bubbles
 # stay free meanwhile. The window closed in any way (or a game started) stops it.
 var _plate: Control = null          # what tells of the search: say(found, seconds), take_off()
@@ -105,9 +107,9 @@ func _close_window() -> void:
 	_fights = null
 
 
-## The arena of the Combatarium in the window: two banners over it («Найти соперника» and «Скоро»), the
-## board with our rank between them, the ranked games of now as fights on the sand, the top 10 as soap
-## bubbles around it (on a phone at its two sides).
+## The sky in the window: two banners in it («Найти соперника» and «Скоро»), a cloud with our rank between
+## them, the ranked games of now as fights on three big clouds, the top 10 as soap bubbles around it (on
+## a phone at its two sides).
 func show_rank() -> void:
 	if _need_account():
 		return
@@ -117,8 +119,8 @@ func show_rank() -> void:
 	var win := Control.new()
 	win.mouse_filter = Control.MOUSE_FILTER_PASS
 	root.add_child(win)
-	var arena := RankArena.new()
-	win.add_child(arena)
+	var sky := RankSky.new()
+	win.add_child(sky)
 	_bubbles = RankBubbles.new()
 	_bubbles.inside = ph
 	_bubbles.my_nick = m.account.nick
@@ -126,7 +128,7 @@ func show_rank() -> void:
 	_fights = RankFights.new()
 	_bubbles.front = _fights
 	_fights.bubbles = _bubbles
-	_fights.arena = arena
+	_fights.arena = sky
 	if ph:
 		win.add_child(_bubbles)
 		_bubbles.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -136,28 +138,21 @@ func show_rank() -> void:
 		_bubbles.shade = root.get_child(0)
 		root.move_child(_bubbles, 1)              # over the shade, under the window
 
-	var idle := WoodUI.label_fixed("Арена ждёт бойцов", 26, Color("#8a4d2e"), 0)
+	var idle := WoodUI.label_fixed("Ждём бойцов" if ph else "Облака ждут бойцов", 20 if ph else 26, UI.CREAM, 6)
 	idle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	idle.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	idle.modulate.a = 0.0
 	win.add_child(idle)
 	_fights.idle = idle
 
-	var board := Control.new()
-	board.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var plank := WoodUI.paper(Color("#47286a"), 0.0, 9, 3.0)
-	plank.radius = 14.0
-	board.draw.connect(func():
-		for at: float in [44.0, board.size.x - 44.0]:       # it hangs on two ropes
-			board.draw_line(Vector2(at, -board.position.y + 20.0), Vector2(at, 8.0), WoodUI.INK, 8.0, true)
-			board.draw_line(Vector2(at, -board.position.y + 20.0), Vector2(at, 8.0), Color("#a07a55"), 4.0, true)
-		board.draw_style_box(plank, Rect2(Vector2.ZERO, board.size)))
+	var board := RankSky.picture("boardp" if ph else "board")      # a cloud, its puffs go over the plate
+	sky.light(board)
 	win.add_child(board)
 	var name_l := WoodUI.label_fixed("…", 36 if ph else 46, Color.WHITE, 10)
 	var bar := ProgressBar.new()
 	bar.show_percentage = false
 	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0.09, 0.03, 0.12, 0.9)
+	bg.bg_color = Color("#33498a")
 	bg.set_corner_radius_all(10)
 	bg.border_color = WoodUI.INK
 	bg.set_border_width_all(3)
@@ -169,9 +164,9 @@ func show_rank() -> void:
 	bar.add_theme_stylebox_override("background", bg)
 	bar.add_theme_stylebox_override("fill", fill)
 	var small := 17 if ph else 21
-	var pts := WoodUI.label_fixed("", small, UI.CREAM, 5, UI.UI_FONT)
-	var rec := WoodUI.label_fixed("", small, UI.CREAM, 5, UI.UI_FONT)
-	var season := WoodUI.label_fixed("", small, Color(1, 0.85, 0.5), 5, UI.UI_FONT)
+	var pts := WoodUI.label_fixed("", small, UI.CREAM if ph else DEEP, 5 if ph else 0)
+	var rec := WoodUI.label_fixed("", small, DEEP, 0)
+	var season := WoodUI.label_fixed("", small, Color("#a8481a"), 0)
 	for c: Control in [name_l, bar, pts, rec, season]:
 		win.add_child(c)
 		if c is Label:
@@ -183,17 +178,20 @@ func show_rank() -> void:
 	win.add_child(find)
 	var soon := RankBanner.make("Свои колоды", "Свои колоды", "Скоро", false)
 	win.add_child(soon)
+	for b: Button in [find, soon]:
+		sky.light(b._cloth)
 
 	# The hint of the box comes on the board with the rank, in the place of its words: there it
-	# covers neither the sand nor a button.
+	# covers neither the fights nor a button.
 	# It is as big as the board whatever its text is: a container that asks a wrapped text for its height
 	# got it for a width of nothing the first time, and the note was as high as the screen.
-	var note := Panel.new()
-	var note_sb := WoodUI.paper(Color("#47286a"), 0.0, 9, 3.0)
-	note_sb.radius = 14.0
-	note.add_theme_stylebox_override("panel", note_sb)
+	var note := Control.new()
+	var note_cloud := RankSky.picture("boardp" if ph else "board")
+	note_cloud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sky.light(note_cloud)
+	note.add_child(note_cloud)
 	note.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var note_l := WoodUI.label_fixed("", 17 if ph else 22, UI.CREAM, 5, UI.UI_FONT)
+	var note_l := WoodUI.label_fixed("", 17 if ph else 21, DEEP, 0)
 	note_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	note_l.label_settings.line_spacing = -9 if ph else 0
 	note_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -209,8 +207,8 @@ func show_rank() -> void:
 		note_l.text = t
 		note.position = board.position
 		note.size = board.size
-		note_l.position = Vector2(14, 2)
-		note_l.size = board.size - Vector2(28, 4)
+		note_l.position = Vector2(32, 21)
+		note_l.size = board.size - Vector2(64, 42)
 		var t0: int = note.get_meta("t0")
 		await m.get_tree().create_timer(6.0).timeout
 		if is_instance_valid(note) and int(note.get_meta("t0")) == t0:
@@ -218,11 +216,15 @@ func show_rank() -> void:
 
 	# «Игра со всеми рангами»: the server matches this one with any rank; a hint by a hover or a tap.
 	var all_box := PanelContainer.new()
-	var all_sb := WoodUI.paper(Color("#47286a"), 0.0, 21, 3.0)
-	all_sb.radius = 14.0
+	# As the button beside it: the same paper.
+	var all_sb := WoodUI.paper(WoodUI.ORANGE, 0.0, 21)
+	all_sb.radius = 12.0
+	all_sb.shadow = Vector2(0, 5)
+	all_sb.shadow_color = Color(WoodUI.INK, 0.85)
 	all_sb.content_margin_left = 12.0
 	all_sb.content_margin_right = 12.0
 	all_box.add_theme_stylebox_override("panel", all_sb)
+	Winter.cap(all_box, 21)
 	var all_ranks: Button = m.lobby._check_button(ALL_RANKS, m._load_setting("rank", "all", false))
 	all_box.add_child(all_ranks)
 	win.add_child(all_box)
@@ -252,7 +254,7 @@ func show_rank() -> void:
 	else:
 		root.add_child(_fights)
 	_fights.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var title := RankArena.title(win, "Рейтинг")
+	var title := sky.title(win, "Рейтинг")
 	win.move_child(title[0], board.get_index())
 
 	var middle := Control.new()                    # a phone: the bubbles stay out of it
@@ -264,12 +266,12 @@ func show_rank() -> void:
 	root.set_meta("search", func(_kind: String) -> Control: return find.start(_stop_search))
 	scene_window(root, win, Vector2(1030, 790), func(sz: Vector2):
 		var x := sz.x * 0.5
-		RankArena.lay_title(title, x)
+		RankSky.lay_title(title, x)
 		if ph:
-			arena.lay(sz, Vector2(x, maxf(368.0, sz.y - 172.0)))
+			sky.lay(sz)
 			TrainParts.put(back, 10.0, 10.0, 150.0, 58.0)
 			TrainParts.put(chat, sz.x - 140.0, 10.0, 130.0, 58.0)
-			TrainParts.put(board, x - 170.0, 46.0, 340.0, 132.0)
+			TrainParts.put(board, x - 190.0, 26.0, 380.0, 172.0)
 			# The points stand on the bar: a phone has room for one line less.
 			var y := 52.0
 			for q: Array in [[name_l, 38.0], [bar, 28.0], [rec, 25.0], [season, 25.0]]:
@@ -283,8 +285,8 @@ func show_rank() -> void:
 			TrainParts.put(top, x + 14.0, sz.y - 76.0, 298.0, 58.0)
 			TrainParts.put(middle, x - 358.0, 0.0, 716.0, sz.y)
 		else:
-			arena.lay(sz, Vector2(x, 505.0))
-			TrainParts.put(board, x - 206.0, 58.0, 412.0, 192.0)
+			sky.lay(sz)
+			TrainParts.put(board, x - 226.0, 36.0, 452.0, 232.0)
 			var y := 66.0
 			for q: Array in [[name_l, 54.0], [bar, 24.0], [pts, 28.0], [rec, 28.0], [season, 28.0]]:
 				var in_ := 62.0 if q[0] == bar else 30.0
@@ -295,7 +297,7 @@ func show_rank() -> void:
 			TrainParts.put(all_box, x - 388.0, 646.0, 380.0, 58.0)
 			TrainParts.put(top, x + 12.0, 646.0, 340.0, 58.0)
 			TrainParts.put(back, x - 120.0, 722.0, 240.0, 56.0)
-		TrainParts.put(idle, x - 200.0, arena.middle().y - 22.0, 400.0, 44.0)
+		TrainParts.put(idle, x - 200.0, sky._spots[0].y - 16.0, 400.0, 44.0)
 		for c: Control in [name_l, pts, rec, season]:
 			WoodUI.fit_text(c))
 	_rank_ui = {"all": all_ranks, "name": name_l, "bar": bar, "points": pts, "record": rec, "season": season, "find": find, "soon": soon}
@@ -308,11 +310,11 @@ func show_rank() -> void:
 		_fill_rank(answer)
 
 
-## The ranked games that go on now, for the arena:
+## The ranked games that go on now, for the clouds:
 ##   -> {"op": "r_live"}
 ##   <- {"op": "r_live", "games": [{"id", "p": [{"nick", "av", "rb", "col"}, {...}], "win"}, ...]}
 ## "win": absent while the game goes on; 0 or 1 (who of "p" won), -1 (nobody) for some seconds after its
-## end. Only games that are played: who looks for an opponent is not in the answer. A server without r_live does not answer: the arena is empty then, asked again once a minute.
+## end. Only games that are played: who looks for an opponent is not in the answer. A server without r_live does not answer: the clouds are empty then, asked again once a minute.
 func _live_loop(root: Control) -> void:
 	while root == _root and is_instance_valid(root):
 		var pause := LIVE_EVERY
@@ -327,7 +329,7 @@ func _live_loop(root: Control) -> void:
 		await m.get_tree().create_timer(pause).timeout
 
 
-## The answer of r_live to the arena of the open rank window; what is not as it should be is left out.
+## The answer of r_live to the clouds of the open rank window; what is not as it should be is left out.
 func live_from(answer: Dictionary) -> void:
 	if _fights == null or not is_instance_valid(_fights):
 		return
@@ -583,7 +585,7 @@ func scene_window(root: Control, win: Control, big: Vector2, lay: Callable) -> v
 		var sz := safe.size * maxf(1.0, maxf(1080.0 / safe.size.x, 520.0 / safe.size.y)) if Phone.active else big
 		win.size = sz
 		win.pivot_offset = sz * 0.5
-		# The ribbon with the name sticks out over the window (rank_arena.gd title).
+		# The ribbon with the name sticks out over the window (rank_sky.gd title).
 		var over := 0.0 if Phone.active else 20.0
 		win.scale = Vector2.ONE * minf(1.0, minf(safe.size.x / sz.x, safe.size.y / (sz.y + over * 2.0)))
 		win.position = (safe.get_center() - sz * 0.5).floor()

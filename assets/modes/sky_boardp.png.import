@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bw6wk4nm36t3d"
-path="res://.godot/imported/rank_beamp.png-6381a2c452b432328e88b599bb0a2789.ctex"
+uid="uid://cdknprtkhye63"
+path="res://.godot/imported/sky_boardp.png-2932e5920bb13ae4e22b223086fe7430.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/modes/rank_beamp.png"
-dest_files=["res://.godot/imported/rank_beamp.png-6381a2c452b432328e88b599bb0a2789.ctex"]
+source_file="res://assets/modes/sky_boardp.png"
+dest_files=["res://.godot/imported/sky_boardp.png-2932e5920bb13ae4e22b223086fe7430.ctex"]
 
 [params]
 

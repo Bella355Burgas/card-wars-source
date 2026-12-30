@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c7wivevypq1uf"
-path="res://.godot/imported/arena_phone.jpg-01d474ac9dac8eacefee6a514ae10316.ctex"
+uid="uid://dhmyp5wk3dg1b"
+path="res://.godot/imported/sky_beam.png-96c7ef65910c7460d51f947bc751d521.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/modes/arena_phone.jpg"
-dest_files=["res://.godot/imported/arena_phone.jpg-01d474ac9dac8eacefee6a514ae10316.ctex"]
+source_file="res://assets/modes/sky_beam.png"
+dest_files=["res://.godot/imported/sky_beam.png-96c7ef65910c7460d51f947bc751d521.ctex"]
 
 [params]
 

@@ -604,7 +604,6 @@ class Train extends Scene:
 	var sky_stars: Bit
 	var far := Node2D.new()              # the clouds
 	var land := Node2D.new()             # the hills and the rails
-	var _bias := 60.0 * float(Time.get_time_zone_from_system().bias)
 
 	func _init() -> void:
 		period = 12.0
@@ -681,11 +680,12 @@ class Train extends Scene:
 				wheels.append(bit(-7.6, -7.6, 15.2, 15.2, s, Vector2(x * part, -7.6), car))
 			cars.append([car, o, n * (w + 6.0), n])
 
-	## The sun or the moon at its hour, the colours of the sky and of the land.
-	func _look_at_the_clock() -> void:
+	## The hour of the player's own clock as light: whether it is day, how far the sun (at night the moon) has
+	## gone and how high it is, how lit and how full the day is (0 .. 1), the colours of the sky.
+	static func clock() -> Dictionary:
 		var now := Time.get_datetime_dict_from_system()
 		# With the parts of a second: it moves all the time, not in steps.
-		var hour := fposmod((Time.get_unix_time_from_system() + _bias) / 3600.0, 24.0)
+		var hour := fposmod((Time.get_unix_time_from_system() + 60.0 * float(Time.get_time_zone_from_system().bias)) / 3600.0, 24.0)
 		if fake_hour >= 0.0:
 			hour = fake_hour
 		# The middle of the day at 12:30, 8 hours of light in December, 16 in June.
@@ -694,6 +694,22 @@ class Train extends Scene:
 		var day := since < light
 		var way := since / light if day else (since - light) / (24.0 - light)
 		var high := sin(way * PI)
+		var up := high if day else -high
+		var edge: Array = DAWN if (way < 0.5) == day else DUSK
+		var lit := smoothstep(-0.45, 0.0, up)
+		var full := smoothstep(0.05, 0.6, up)
+		return {"day": day, "way": way, "high": high, "lit": lit, "full": full,
+			"sky": [NIGHT[0].lerp(edge[0], lit).lerp(DAY[0], full), NIGHT[1].lerp(edge[1], lit).lerp(DAY[1], full)]}
+
+	## The sun or the moon at its hour, the colours of the sky and of the land.
+	func _look_at_the_clock() -> void:
+		var c := clock()
+		var day: bool = c["day"]
+		var way: float = c["way"]
+		var high: float = c["high"]
+		var lit: float = c["lit"]
+		var full: float = c["full"]
+		var sky_now: Array = c["sky"]
 		var at := Vector2(lerpf(l * 0.86, r * 0.86, way), -14.0 - 60.0 * pow(high, 0.7))
 		sun.visible = day
 		moon.visible = not day
@@ -701,11 +717,6 @@ class Train extends Scene:
 		moon.position = at
 		beams.position = at
 		beams.modulate = Color(1.0, 0.97, 0.85, 1.0) if day else Color(0.75, 0.82, 1.0, 0.35)
-		var up := high if day else -high
-		var edge: Array = DAWN if (way < 0.5) == day else DUSK
-		var lit := smoothstep(-0.45, 0.0, up)
-		var full := smoothstep(0.05, 0.6, up)
-		var sky_now := [NIGHT[0].lerp(edge[0], lit).lerp(DAY[0], full), NIGHT[1].lerp(edge[1], lit).lerp(DAY[1], full)]
 		if not (colors[0].is_equal_approx(sky_now[0]) and colors[1].is_equal_approx(sky_now[1])):
 			colors = sky_now
 			air.queue_redraw()

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://djfxnp36scvpk"
-path="res://.godot/imported/arena_folk.png-ecb6fb0b518bfc443a041425aac9bbfc.ctex"
+uid="uid://c4ukwnsi2hn4u"
+path="res://.godot/imported/sky_flag.png-234184673c7324ccf82b3ab0a7b14e80.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/modes/arena_folk.png"
-dest_files=["res://.godot/imported/arena_folk.png-ecb6fb0b518bfc443a041425aac9bbfc.ctex"]
+source_file="res://assets/modes/sky_flag.png"
+dest_files=["res://.godot/imported/sky_flag.png-234184673c7324ccf82b3ab0a7b14e80.ctex"]
 
 [params]
 
